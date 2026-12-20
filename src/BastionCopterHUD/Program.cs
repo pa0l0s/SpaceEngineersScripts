@@ -113,11 +113,13 @@ namespace ScriptingClass
         // Fuel reserve on the battery bar (ice -> O2/H2 generator -> H2 ->
         // H2 engine -> battery): green = charge, blue = what the H2 in the
         // tanks can add, dark blue = what the ice in cargo can add. Ice is gray
-        // when no generator is on. Values from the game files:
+        // when no generator is on. Values measured in game (BuildInfo):
         static readonly bool ShowFuelReserve = true;
-        const double IceToH2LitersPerKg = 20;  // small O2/H2 generator
-        const double H2MWhPerLiter = 0.001556; // hydrogen energy density
-        const double H2EngineEfficiency = 1.0; // lower it if the estimate is too optimistic
+        const double IceToH2LitersPerKg = 20;  // O2/H2 generator: 5 kg ice/s -> 100 L/s H2
+        // Small H2 engine: 500 kW at 50 L/s -> 0.01 MJ = 2.78e-6 MWh per liter.
+        // (The gas "energy density" 0.001556 MWh/L is NOT what the engine gets.)
+        const double H2EngineMWhPerLiter = 0.5 / 50 / 3600;
+        const double BatteryChargeEfficiency = 0.8;   // battery "Charge Efficiency: 80%"
         // Battery / H2 bar color: green = rising, orange = falling,
         // base color = steady, red = below the warning level.
         const double BatTrendMW = 0.001;       // net MW counted as charging/draining
@@ -1408,8 +1410,8 @@ namespace ScriptingClass
                     if (ShowFuelReserve && _h2Engines.Count > 0 && _batMax > 0)
                     {
                         // What H2 in tanks and ice in cargo can still put into the battery.
-                        double h2MWh = _h2Liters * H2MWhPerLiter * H2EngineEfficiency;
-                        double iceMWh = _ice * IceToH2LitersPerKg * H2MWhPerLiter * H2EngineEfficiency;
+                        double h2MWh = _h2Liters * H2EngineMWhPerLiter * BatteryChargeEfficiency;
+                        double iceMWh = _ice * IceToH2LitersPerKg * H2EngineMWhPerLiter * BatteryChargeEfficiency;
                         bool genOn = false;
                         for (int i = 0; i < _generators.Count; i++)
                             if (!_generators[i].Closed && _generators[i].IsWorking) genOn = true;
