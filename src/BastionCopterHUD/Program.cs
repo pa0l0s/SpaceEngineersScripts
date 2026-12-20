@@ -41,7 +41,9 @@ namespace ScriptingClass
         ///             C connector, AI autopilot/AI, T turrets, Z eco; then only
         ///             the sources the ship has: R reactor, H2 engine (green
         ///             making power, cyan idle, yellow no fuel, red broken),
-        ///             O2/H2 generator (green producing, cyan idle), then alert groups
+        ///             O2/H2 generator (green producing, cyan idle, steel blue
+        ///             switched off by the script: H2 full), S solar
+        ///             (green strong sun, yellow weak, dark night), then alert groups
         ///             as icons: arrow = flight (ground/mass), bolt = power,
         ///             crosshair = combat (hit/threat/enemy/ammo/damage)
         ///   load    - power load vs what sources can give (yellow -> red)
@@ -109,16 +111,25 @@ namespace ScriptingClass
         const double EcoMinUraniumKg = 1.0;
         static readonly bool EcoLightsOff = true;
         static readonly bool EcoTurretsOff = false;      // true = turrets sleep too
+        // O2/H2 generator control: the game keeps it at full 100 kW even with
+        // the H2 tanks full (it still makes a trickle of O2 when there is no O2
+        // tank). Off at GenH2Off, on again below GenH2On, when the cockpit's
+        // O2 drops below GenO2On, or in a fight. Args "gen off" / "gen auto".
+        static readonly bool GenControl = true;
+        const double GenH2Off = 0.95;
+        const double GenH2On = 0.50;
+        const double GenO2On = 0.50;
         const double UTrendPerSec = 0.000001;  // uranium kg/s counted as burning
         // Fuel reserve on the battery bar (ice -> O2/H2 generator -> H2 ->
         // H2 engine -> battery): green = charge, blue = what the H2 in the
         // tanks can add, dark blue = what the ice in cargo can add. Ice is gray
-        // when no generator is on. Values measured in game (BuildInfo):
+        // when no generator is on. Battery capacity is read from the blocks;
+        // what the PB API cannot read comes from the game files (checked with
+        // BuildInfo in game) and is picked per block type in EngineMJPerLiter():
+        //   small H2 engine 500 kW at 50 L/s, large 5 MW at 1000 L/s.
+        // Only working blocks count: add, remove or break one and it follows.
         static readonly bool ShowFuelReserve = true;
-        const double IceToH2LitersPerKg = 20;  // O2/H2 generator: 5 kg ice/s -> 100 L/s H2
-        // Small H2 engine: 500 kW at 50 L/s -> 0.01 MJ = 2.78e-6 MWh per liter.
-        // (The gas "energy density" 0.001556 MWh/L is NOT what the engine gets.)
-        const double H2EngineMWhPerLiter = 0.5 / 50 / 3600;
+        const double IceToH2LitersPerKg = 20;         // every O2/H2 generator
         const double BatteryChargeEfficiency = 0.8;   // battery "Charge Efficiency: 80%"
         // Battery / H2 bar color: green = rising, orange = falling,
         // base color = steady, red = below the warning level.
@@ -239,6 +250,7 @@ namespace ScriptingClass
         readonly List<IMyPowerProducer> _otherProducers = new List<IMyPowerProducer>();
         readonly List<IMyGasTank> _h2Tanks = new List<IMyGasTank>();
         readonly List<IMyPowerProducer> _h2Engines = new List<IMyPowerProducer>();
+        readonly List<IMySolarPanel> _solars = new List<IMySolarPanel>();
         readonly List<IMyGasGenerator> _generators = new List<IMyGasGenerator>();
         readonly List<IMyFlightMovementBlock> _autopilots = new List<IMyFlightMovementBlock>();
         readonly List<IMyUserControllableGun> _guns = new List<IMyUserControllableGun>();
@@ -262,7 +274,10 @@ namespace ScriptingClass
 
         // ---- power ----
         double _batStored, _batMax, _h2Fill = -1, _load, _capacity, _uranium;
-        double _batNet, _h2Liters;                          // MW, + charging, - draining
+        bool _genAllowed = true, _genOn = true, _genKnown;
+        double _genNext;
+        double _batNet, _h2Liters, _solarNow, _solarRated, _h2MJPerLiter;
+        int _solarBroken;                          // MW, + charging, - draining
         double _h2Rate, _h2LastFill = -1, _h2LastTime;  // fill ratio change per second
         int _batRecharge;
         bool _docked;
@@ -370,6 +385,8 @@ namespace ScriptingClass
                 case "nomissile": _missile = false; break;
                 case "eco off": _ecoAllowed = false; if (_eco) EcoExit(); _status = "ECO wylaczone"; break;
                 case "eco on": _ecoAllowed = true; _status = "ECO wlaczone"; break;
+                case "gen off": _genAllowed = false; GenSet(true); _status = "Generator: reczny"; break;
+                case "gen auto": _genAllowed = true; _status = "Generator: auto"; break;
             }
 
             try
@@ -388,6 +405,7 @@ namespace ScriptingClass
                 if (_jobs.Count == 0) BuildRound();
                 if (_jobs.Count > 0) _jobs.Dequeue().Run();
                 EcoTick();
+                if (_now >= _genNext) { _genNext = _now + 1; GenTick(); }
                 UpdateAlerts();
                 UpdateSound();
             }
@@ -466,7 +484,7 @@ namespace ScriptingClass
             _allBlocks.Clear();
             GridTerminalSystem.GetBlocksOfType(_allBlocks, b => b.IsSameConstructAs(Me));
 
-            _thrusters.Clear(); _reactors.Clear(); _batteries.Clear(); _otherProducers.Clear();
+            _thrusters.Clear(); _reactors.Clear(); _batteries.Clear(); _otherProducers.Clear(); _solars.Clear();
             _h2Tanks.Clear(); _h2Engines.Clear(); _generators.Clear(); _autopilots.Clear(); _guns.Clear(); _turrets.Clear(); _inventoryBlocks.Clear();
             _turretControls.Clear(); _sensors.Clear(); _aiDefensive.Clear(); _aiOffensive.Clear();
             _gears.Clear(); _connectors.Clear(); _displays.Clear(); _grids.Clear(); _cameras.Clear();
@@ -492,6 +510,8 @@ namespace ScriptingClass
                 if (prod != null)
                 {
                     _otherProducers.Add(prod);
+                    var sol = prod as IMySolarPanel;
+                    if (sol != null) _solars.Add(sol);
                     if (prod.BlockDefinition.TypeIdString.Contains("HydrogenEngine")) _h2Engines.Add(prod);
                     continue;
                 }
@@ -808,8 +828,30 @@ namespace ScriptingClass
                 if (p.Closed || !p.IsWorking) continue;
                 _load += p.CurrentOutput;
                 _capacity += p.MaxOutput;
-                if (_h2Fill > 0.001) fuelSource = true;
+                if (p is IMySolarPanel) { if (p.MaxOutput > 0.0001) fuelSource = true; }
+                else if (_h2Fill > 0.001) fuelSource = true;
             }
+
+            // Solar: MaxOutput is what the sun gives now; rated from the game files.
+            _solarNow = _solarRated = 0; _solarBroken = 0;
+            for (int i = 0; i < _solars.Count; i++)
+            {
+                var sp = _solars[i];
+                if (sp.Closed || !sp.IsFunctional) { _solarBroken++; continue; }
+                _solarRated += SolarRatedMW(sp.BlockDefinition.SubtypeId);
+                if (sp.IsWorking) _solarNow += sp.MaxOutput;
+            }
+
+            // H2 engine energy per liter, averaged over working engines by size.
+            double eW = 0, eSum = 0;
+            for (int i = 0; i < _h2Engines.Count; i++)
+            {
+                var e = _h2Engines[i];
+                if (e.Closed || !e.IsFunctional) continue;
+                double rated, mj = EngineMJPerLiter(e.BlockDefinition.SubtypeId, out rated);
+                eW += rated; eSum += mj * rated;
+            }
+            _h2MJPerLiter = eW > 0 ? eSum / eW : 0;
 
             double batPct = _batMax > 0 ? _batStored / _batMax * 100 : 0;
             bool noPower = _capacity <= 0.0001;
@@ -1407,14 +1449,20 @@ namespace ScriptingClass
                     double pct = _batMax > 0 ? _batStored / _batMax : 0;
                     Color ec = EngineColor();
                     Color bc = pct < _batWarnPct / 100 ? CRed : TrendColor(_batNet, BatTrendMW, CSteelBlue);
-                    if (ShowFuelReserve && _h2Engines.Count > 0 && _batMax > 0)
+                    if (ShowFuelReserve && _h2MJPerLiter > 0 && _batMax > 0)
                     {
                         // What H2 in tanks and ice in cargo can still put into the battery.
-                        double h2MWh = _h2Liters * H2EngineMWhPerLiter * BatteryChargeEfficiency;
-                        double iceMWh = _ice * IceToH2LitersPerKg * H2EngineMWhPerLiter * BatteryChargeEfficiency;
-                        bool genOn = false;
+                        double mwhPerL = _h2MJPerLiter / 3600 * BatteryChargeEfficiency;
+                        double h2MWh = _h2Liters * mwhPerL;
+                        bool genOn = false, genOk = false;
                         for (int i = 0; i < _generators.Count; i++)
-                            if (!_generators[i].Closed && _generators[i].IsWorking) genOn = true;
+                        {
+                            var g = _generators[i];
+                            if (g.Closed || !g.IsFunctional) continue;
+                            genOk = true;
+                            if (g.IsWorking) genOn = true;
+                        }
+                        double iceMWh = genOk ? _ice * IceToH2LitersPerKg * mwhPerL : 0;
                         double l2 = (_batStored + h2MWh) / _batMax;
                         double l3 = (_batStored + h2MWh + iceMWh) / _batMax;
                         Row(f, d, r, "IconEnergy", "E", ec == CBarBg ? CGray : ec, pct, bc, Pct(pct), 0f,
@@ -1538,6 +1586,35 @@ namespace ScriptingClass
         // ECO: power save while landed with no pilot
         // =====================================================================
 
+        // Hysteresis on H2 fill; the cockpit O2 and a fight force it on.
+        void GenTick()
+        {
+            if (!GenControl || !_genAllowed || _generators.Count == 0 || _h2Fill < 0) return;
+            if (!_genKnown)
+            {
+                _genKnown = true; _genOn = false;
+                for (int i = 0; i < _generators.Count; i++) if (_generators[i].Enabled) _genOn = true;
+            }
+            var pit = _cockpit as IMyCockpit;
+            bool needO2 = pit != null && pit.OxygenCapacity > 0 && pit.OxygenFilledRatio < GenO2On;
+            bool fight = _missile || _alerts[AHit].Active || _alerts[AThreat].Active;
+            bool want = _genOn;
+            if (_h2Fill >= GenH2Off) want = false;
+            else if (_h2Fill < GenH2On) want = true;
+            if (needO2 || (fight && _h2Fill < GenH2Off)) want = true;
+            if (want != _genOn) { _genOn = want; GenSet(want); }
+            else GenSet(want);   // also catches a generator turned on by hand
+        }
+
+        void GenSet(bool on)
+        {
+            for (int i = 0; i < _generators.Count; i++)
+            {
+                var g = _generators[i];
+                if (!g.Closed && g.Enabled != on) g.Enabled = on;
+            }
+        }
+
         void EcoTick()
         {
             if (_cockpit == null) return;
@@ -1632,6 +1709,32 @@ namespace ScriptingClass
             }
         }
 
+        // Game-file values the PB API does not expose.
+        // H2 engine: MaxPowerOutput / (FuelCapacity * FuelProductionToCapacityMultiplier).
+        static double EngineMJPerLiter(string subtype, out double ratedMW)
+        {
+            if (subtype.Contains("Prototech")) { ratedMW = 400; return 400.0 / (150000 * 0.4); }
+            if (subtype.StartsWith("Large")) { ratedMW = 5; return 5.0 / 1000; }
+            ratedMW = 0.5; return 0.5 / 50;
+        }
+
+        static double SolarRatedMW(string subtype)
+        {
+            bool large = subtype.StartsWith("Large");
+            bool half = subtype.Contains("Corner");   // corner / slope panels give half
+            return (large ? 0.16 : 0.04) * (half ? 0.5 : 1);
+        }
+
+        // S lamp: green strong sun, yellow weak sun, red one broken, dark night.
+        Color SolarColor()
+        {
+            if (_solarBroken > 0) return CRed;
+            if (_solarRated <= 0) return CBarBg;
+            double k = _solarNow / _solarRated;
+            if (k >= 0.5) return CGreen;
+            return k > 0.05 ? CYellow : CBarBg;
+        }
+
         Color GeneratorColor()
         {
             if (_generators.Count == 0) return CGray;
@@ -1645,6 +1748,7 @@ namespace ScriptingClass
             }
             if (producing) return CGreen;
             if (broken) return CRed;
+            if (!on && GenControl && _genAllowed && !_genOn) return CSteelBlue;   // parked by script: tanks full
             return on ? CCyan : CGray;
         }
 
@@ -1749,6 +1853,7 @@ namespace ScriptingClass
                     labels.Add("G"); icons.Add(null); colors.Add(cG == CGray ? dark : cG);
                 }
                 if (_reactors.Count > 0) { labels.Add("R"); icons.Add(null); colors.Add(ReactorColor()); }
+                if (_solars.Count > 0) { labels.Add("S"); icons.Add(null); colors.Add(SolarColor()); }
                 labels.AddRange(new[] { "L", "E", "W" });
                 icons.AddRange(new[] { "Arrow", "IconEnergy", "AH_BoreSight" });
                 colors.AddRange(new[] { cL, cE, cW });
