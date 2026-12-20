@@ -87,6 +87,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PaoloAtmoDrone", "PaoloAtmo
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RoverHUD", "RoverHUD\RoverHUD.csproj", "{E3A71C52-6B94-4F0D-9C28-7D15B4A0F6E2}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CopterHUD", "CopterHUD\CopterHUD.csproj", "{7F8BE10C-FF39-4C9F-9308-59758A6F9B81}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BastionCopterHUD", "BastionCopterHUD\BastionCopterHUD.csproj", "{65A458EC-271D-41ED-B0A8-9CFF1565FC9F}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -261,6 +265,14 @@ Global
 		{E3A71C52-6B94-4F0D-9C28-7D15B4A0F6E2}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{E3A71C52-6B94-4F0D-9C28-7D15B4A0F6E2}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{E3A71C52-6B94-4F0D-9C28-7D15B4A0F6E2}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7F8BE10C-FF39-4C9F-9308-59758A6F9B81}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7F8BE10C-FF39-4C9F-9308-59758A6F9B81}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7F8BE10C-FF39-4C9F-9308-59758A6F9B81}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7F8BE10C-FF39-4C9F-9308-59758A6F9B81}.Release|Any CPU.Build.0 = Release|Any CPU
+		{65A458EC-271D-41ED-B0A8-9CFF1565FC9F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{65A458EC-271D-41ED-B0A8-9CFF1565FC9F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{65A458EC-271D-41ED-B0A8-9CFF1565FC9F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{65A458EC-271D-41ED-B0A8-9CFF1565FC9F}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
