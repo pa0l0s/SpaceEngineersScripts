@@ -87,7 +87,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PaoloAtmoDrone", "PaoloAtmo
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RoverHUD", "RoverHUD\RoverHUD.csproj", "{E3A71C52-6B94-4F0D-9C28-7D15B4A0F6E2}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CopterHUD", "CopterHUD\CopterHUD.csproj", "{7F8BE10C-FF39-4C9F-9308-59758A6F9B81}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MicroBarrleCopterHUD", "MicroBarrleCopterHUD\MicroBarrleCopterHUD.csproj", "{7F8BE10C-FF39-4C9F-9308-59758A6F9B81}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BastionCopterHUD", "BastionCopterHUD\BastionCopterHUD.csproj", "{65A458EC-271D-41ED-B0A8-9CFF1565FC9F}"
 EndProject

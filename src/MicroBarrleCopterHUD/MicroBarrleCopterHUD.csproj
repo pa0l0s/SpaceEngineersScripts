@@ -7,8 +7,8 @@
     <ProjectGuid>{7F8BE10C-FF39-4C9F-9308-59758A6F9B81}</ProjectGuid>
     <OutputType>Library</OutputType>
     <AppDesignerFolder>Properties</AppDesignerFolder>
-    <RootNamespace>CopterHUD</RootNamespace>
-    <AssemblyName>CopterHUD</AssemblyName>
+    <RootNamespace>MicroBarrleCopterHUD</RootNamespace>
+    <AssemblyName>MicroBarrleCopterHUD</AssemblyName>
     <TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>
     <Deterministic>true</Deterministic>
@@ -62,6 +62,9 @@
     </Reference>
     <Reference Include="VRage">
       <HintPath>$(SEBin)\VRage.dll</HintPath>
+    </Reference>
+    <Reference Include="SpaceEngineers.ObjectBuilders" Condition="Exists('$(SEBin)\SpaceEngineers.ObjectBuilders.dll')">
+      <HintPath>$(SEBin)\SpaceEngineers.ObjectBuilders.dll</HintPath>
     </Reference>
     <Reference Include="netstandard" />
     <Reference Include="VRage.Math">

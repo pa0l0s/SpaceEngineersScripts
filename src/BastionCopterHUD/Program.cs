@@ -31,10 +31,13 @@ namespace ScriptingClass
         ///             steel blue = steady, red = low
         ///   h2      - hydrogen tanks; bar green = filling, orange = emptying,
         ///             cyan = steady, red = low
+        ///   reactor - uranium in reactors; icon = reactor state (green making
+        ///             power, cyan idle, yellow no fuel, red broken)
         ///   ice     - ice in all inventories; icon color = O2/H2 generator:
         ///             green producing, cyan on but idle, gray off, red broken
         ///   lamps   - 2 rows of status lamps: D dampeners, P landing gear,
-        ///             C connector, A autopilot/AI, T turrets; H2 engine (green
+        ///             C connector, A autopilot/AI, T turrets, Z eco; then only
+        ///             the sources the ship has: R reactor, H2 engine (green
         ///             making power, cyan idle, yellow no fuel, red broken),
         ///             O2/H2 generator (green producing, cyan idle), then alert groups
         ///             as icons: arrow = flight (ground/mass), bolt = power,
@@ -69,23 +72,42 @@ namespace ScriptingClass
         /// that have it as target, else a camera raycast along the cockpit nose.
         /// "lock"/"unlock" also work from a toolbar button without the controller.
         ///
+        /// ECO (power save): landed + no pilot + no fight for EcoDelaySec ->
+        ///   thrusters, gyros, lights, projectors off; H2 engine / reactor run
+        ///   only to recharge the battery when fuel allows. Lamp Z, alert box
+        ///   "ECO". Restored when a pilot sits in or the ship is unlocked.
+        ///
         /// Arguments: "mute", "refresh", "reset" (hull baseline), "test" (sound),
-        ///            "lock", "unlock", "missile", "nomissile".
+        ///            "lock", "unlock", "missile", "nomissile", "eco on", "eco off".
         /// Server-friendly: Update10, flight check every tick, everything else one
         /// small task per run.
         /// </summary>
 
         // ------- CONFIG -------
         // Target lock + sound - change here:
-        const bool TargetScreenOnLock = true;  // false = horizon stays when locked
+        static readonly bool TargetScreenOnLock = true;  // false = horizon stays when locked
         const int TargetScreen = 0;            // cockpit screen for target details
         const double LockScanRange = 3000;     // camera raycast range, m
         const double TargetStaleSec = 3;       // older target data shown gray
         const double MissileForgetSec = 60;    // "missile" without "nomissile"
-        const bool SoundOn = true;             // false = screens only, no sound
+        static readonly bool SoundOn = true;             // false = screens only, no sound
         const float SoundVolume = 1f;
-        const bool SoundOnLock = true;         // short sound when a target is locked
-        const bool SoundOnMissile = true;      // alarm on incoming missile lock
+        static readonly bool SoundOnLock = true;         // short sound when a target is locked
+        static readonly bool SoundOnMissile = true;      // alarm on incoming missile lock
+        // ECO / power save: landed (gear locked or connector) + nobody in the
+        // cockpit + no fight -> after EcoDelaySec thrusters, gyros, lights,
+        // projectors go off; the H2 engine / reactor runs only to recharge the
+        // battery (below EcoBatResume, until EcoBatFull) and only with fuel.
+        // Everything is restored the moment a pilot sits in or the ship moves.
+        static readonly bool EcoMode = true;
+        const double EcoDelaySec = 30;
+        const double EcoBatResume = 0.90;      // start charging below this
+        const double EcoBatFull = 0.98;        // stop charging (save fuel) above
+        const double EcoMinH2 = 0.20;          // keep this much H2 for flying
+        const double EcoMinUraniumKg = 1.0;
+        static readonly bool EcoLightsOff = true;
+        static readonly bool EcoTurretsOff = false;      // true = turrets sleep too
+        const double UTrendPerSec = 0.000001;  // uranium kg/s counted as burning
         // Battery / H2 bar color: green = rising, orange = falling,
         // base color = steady, red = below the warning level.
         const double BatTrendMW = 0.001;       // net MW counted as charging/draining
@@ -117,7 +139,7 @@ namespace ScriptingClass
         static readonly Color CBg = new Color(0, 0, 0);
         // ----------------------
 
-        enum W { Alert, Lamps, Ice, Pwr, H2, Load, Alt, Spd, Lift, Thr, Hull, Ammo, Enemy, Enemies }
+        enum W { Alert, Lamps, Ice, Reactor, Pwr, H2, Load, Alt, Spd, Lift, Thr, Hull, Ammo, Enemy, Enemies }
 
         class Display
         {
@@ -231,6 +253,17 @@ namespace ScriptingClass
         bool _docked;
 
         // ---- ammo (per ammo subtype) ----
+        // ---- ECO ----
+        bool _eco, _ecoAllowed = true, _ecoCharging;
+        double _ecoCandidate = -1, _ecoNextCharge;
+        readonly List<IMyFunctionalBlock> _ecoOff = new List<IMyFunctionalBlock>();
+        readonly List<IMyFunctionalBlock> _ecoSources = new List<IMyFunctionalBlock>();
+        string _ecoPending;   // restored from Storage after a recompile
+        readonly List<IMyGyro> _gyros = new List<IMyGyro>();
+        readonly List<IMyLightingBlock> _lights = new List<IMyLightingBlock>();
+        readonly List<IMyProjector> _projectors = new List<IMyProjector>();
+        double _uMax, _uRate, _uLast = -1, _uLastTime;
+
         readonly Dictionary<string, int> _ammo = new Dictionary<string, int>();
         readonly Dictionary<string, int> _ammoScan = new Dictionary<string, int>();
         readonly Dictionary<string, int> _ammoMax = new Dictionary<string, int>();
@@ -280,9 +313,20 @@ namespace ScriptingClass
         public Program()
         {
             Runtime.UpdateFrequency = UpdateFrequency.Update10;
+            if (Storage.StartsWith("ECO|")) _ecoPending = Storage;
         }
 
-        public void Save() { }
+        // ECO state survives a recompile / world reload, so what ECO switched
+        // off still gets switched back on.
+        public void Save()
+        {
+            if (!_eco) { Storage = ""; return; }
+            var sb = new StringBuilder("ECO|");
+            for (int i = 0; i < _ecoOff.Count; i++) sb.Append(_ecoOff[i].EntityId).Append(',');
+            sb.Append('|');
+            for (int i = 0; i < _ecoSources.Count; i++) sb.Append(_ecoSources[i].EntityId).Append(',');
+            Storage = sb.ToString();
+        }
 
         public void Main(string argument, UpdateType updateSource)
         {
@@ -309,6 +353,8 @@ namespace ScriptingClass
                     break;
                 case "missile": _missile = true; _missileSince = _now; break;
                 case "nomissile": _missile = false; break;
+                case "eco off": _ecoAllowed = false; if (_eco) EcoExit(); _status = "ECO wylaczone"; break;
+                case "eco on": _ecoAllowed = true; _status = "ECO wlaczone"; break;
             }
 
             try
@@ -326,6 +372,7 @@ namespace ScriptingClass
                 }
                 if (_jobs.Count == 0) BuildRound();
                 if (_jobs.Count > 0) _jobs.Dequeue().Run();
+                EcoTick();
                 UpdateAlerts();
                 UpdateSound();
             }
@@ -408,6 +455,7 @@ namespace ScriptingClass
             _h2Tanks.Clear(); _h2Engines.Clear(); _generators.Clear(); _autopilots.Clear(); _guns.Clear(); _turrets.Clear(); _inventoryBlocks.Clear();
             _turretControls.Clear(); _sensors.Clear(); _aiDefensive.Clear(); _aiOffensive.Clear();
             _gears.Clear(); _connectors.Clear(); _displays.Clear(); _grids.Clear(); _cameras.Clear();
+            _gyros.Clear(); _lights.Clear(); _projectors.Clear();
 
             IMyShipController named = null, main = null, first = null, anyCtrl = null;
             IMySoundBlock namedSound = null, firstSound = null;
@@ -458,6 +506,12 @@ namespace ScriptingClass
                 if (aiD != null) { _aiDefensive.Add(aiD); continue; }
                 var aiO = b as IMyOffensiveCombatBlock;
                 if (aiO != null) { _aiOffensive.Add(aiO); continue; }
+                var gyro = b as IMyGyro;
+                if (gyro != null) { _gyros.Add(gyro); continue; }
+                var light = b as IMyLightingBlock;
+                if (light != null) { _lights.Add(light); continue; }
+                var proj = b as IMyProjector;
+                if (proj != null) { _projectors.Add(proj); continue; }
                 var cam = b as IMyCameraBlock;
                 if (cam != null) { _cameras.Add(cam); cam.EnableRaycast = true; continue; }
                 var gear = b as IMyLandingGear;
@@ -514,6 +568,7 @@ namespace ScriptingClass
             }
 
             _status = _cockpit == null ? "Brak kokpitu!" : "OK";
+            if (_ecoPending != null) EcoRestoreFromStorage();
         }
 
         void ReadConfig()
@@ -566,6 +621,7 @@ namespace ScriptingClass
                     case "alert": into.Add(W.Alert); break;
                     case "lamps": into.Add(W.Lamps); break;
                     case "ice": into.Add(W.Ice); break;
+                    case "reactor": into.Add(W.Reactor); break;
                     case "pwr": into.Add(W.Pwr); break;
                     case "h2": into.Add(W.H2); break;
                     case "load": into.Add(W.Load); break;
@@ -702,6 +758,10 @@ namespace ScriptingClass
                 h2Cap += t.Capacity;
                 h2Have += t.Capacity * t.FilledRatio;
             }
+            if (_uranium > _uMax) _uMax = _uranium;
+            if (_reactors.Count > 0 && _uLast >= 0 && _now - _uLastTime > 0.1)
+                _uRate = _uRate * 0.5 + (_uranium - _uLast) / (_now - _uLastTime) * 0.5;
+            if (_reactors.Count > 0) { _uLast = _uranium; _uLastTime = _now; }
             _h2Fill = h2Cap > 0 ? h2Have / h2Cap : -1;
             if (_h2Fill >= 0 && _h2LastFill >= 0 && _now - _h2LastTime > 0.1)
             {
@@ -1306,6 +1366,15 @@ namespace ScriptingClass
                 case W.Alert: DrawAlert(f, d, r); break;
                 case W.Lamps: DrawLamps(f, d, r, sub); break;
 
+                case W.Reactor:
+                {
+                    Color rc = ReactorColor();
+                    double ratio = _uMax > 0 ? _uranium / _uMax : 0;
+                    Color bc = _uranium < UraniumWarnKg ? CRed : TrendColor(_uRate, UTrendPerSec, CYellow);
+                    string txt = _uranium < 10 ? _uranium.ToString("0.00") + "kg" : Mass(_uranium);
+                    Row(f, d, r, "MyObjectBuilder_Ingot/Uranium", "U", rc == CBarBg ? CGray : rc, _reactors.Count > 0 ? ratio : -1, bc, txt);
+                    break;
+                }
                 case W.Ice:
                 {
                     Color gc = GeneratorColor();
@@ -1361,7 +1430,7 @@ namespace ScriptingClass
                 {
                     int all = _thrusters.Count;
                     double ratio = all > 0 ? (double)_thrOk / all : 0;
-                    Color c = ratio < 0.999 ? (ratio < 0.8 ? CRed : CYellow) : CGreen;
+                    Color c = _eco ? CSteelBlue : (ratio < 0.999 ? (ratio < 0.8 ? CRed : CYellow) : CGreen);
                     Row(f, d, r, "Circle", "T", c, ratio, c, _thrOk + "/" + all);
                     break;
                 }
@@ -1411,6 +1480,124 @@ namespace ScriptingClass
             if (rate > threshold) return CGreen;
             if (rate < -threshold) return COrange;
             return steady;
+        }
+
+        // Reactor: green making power, cyan on but idle, yellow on without
+        // uranium, red broken, dark off / none.
+        Color ReactorColor()
+        {
+            if (_reactors.Count == 0) return CBarBg;
+            bool producing = false, idle = false, noFuel = false, broken = false;
+            for (int i = 0; i < _reactors.Count; i++)
+            {
+                var r = _reactors[i];
+                if (r.Closed || !r.IsFunctional) { broken = true; continue; }
+                if (!r.Enabled) continue;
+                if (!r.IsWorking || r.MaxOutput <= 0.0001) { noFuel = true; continue; }
+                if (r.CurrentOutput > 0.0001) producing = true; else idle = true;
+            }
+            if (broken) return CRed;
+            if (producing) return CGreen;
+            if (noFuel) return CYellow;
+            return idle ? CCyan : CBarBg;
+        }
+
+        // =====================================================================
+        // ECO: power save while landed with no pilot
+        // =====================================================================
+
+        void EcoTick()
+        {
+            if (_cockpit == null) return;
+            bool hostile = false;
+            foreach (var kv in _enemies) if (kv.Value.Hostile) { hostile = true; break; }
+            bool fight = hostile || _missile || _alerts[AHit].Active || _alerts[AThreat].Active;
+            bool canSleep = EcoMode && _ecoAllowed && _parked && !_cockpit.IsUnderControl && !fight;
+
+            if (!canSleep)
+            {
+                _ecoCandidate = -1;
+                if (_eco) EcoExit();
+                return;
+            }
+            if (_ecoCandidate < 0) _ecoCandidate = _now;
+            if (!_eco && _now - _ecoCandidate >= EcoDelaySec) EcoEnter();
+            if (_eco && _now >= _ecoNextCharge) { _ecoNextCharge = _now + 1; EcoCharge(); }
+        }
+
+        void EcoEnter()
+        {
+            _eco = true;
+            _ecoCharging = false;
+            _ecoOff.Clear(); _ecoSources.Clear();
+            for (int i = 0; i < _thrusters.Count; i++) EcoSwitchOff(_thrusters[i]);
+            for (int i = 0; i < _gyros.Count; i++) EcoSwitchOff(_gyros[i]);
+            for (int i = 0; i < _projectors.Count; i++) EcoSwitchOff(_projectors[i]);
+            if (EcoLightsOff) for (int i = 0; i < _lights.Count; i++) EcoSwitchOff(_lights[i]);
+            if (EcoTurretsOff) for (int i = 0; i < _turrets.Count; i++) EcoSwitchOff(_turrets[i]);
+            // Power sources that were on: ECO decides when they run.
+            for (int i = 0; i < _h2Engines.Count; i++)
+                if (!_h2Engines[i].Closed && _h2Engines[i].Enabled) _ecoSources.Add(_h2Engines[i]);
+            for (int i = 0; i < _reactors.Count; i++)
+                if (!_reactors[i].Closed && _reactors[i].Enabled) _ecoSources.Add(_reactors[i]);
+            EcoCharge();
+            _status = "ECO: oszczedzanie energii";
+        }
+
+        void EcoSwitchOff(IMyFunctionalBlock b)
+        {
+            if (b == null || b.Closed || !b.Enabled) return;
+            b.Enabled = false;
+            _ecoOff.Add(b);
+        }
+
+        void EcoExit()
+        {
+            for (int i = 0; i < _ecoOff.Count; i++) if (!_ecoOff[i].Closed) _ecoOff[i].Enabled = true;
+            for (int i = 0; i < _ecoSources.Count; i++) if (!_ecoSources[i].Closed) _ecoSources[i].Enabled = true;
+            _ecoOff.Clear(); _ecoSources.Clear();
+            _eco = false;
+            _ecoCharging = false;
+            _status = "ECO: koniec, wszystko wlaczone";
+        }
+
+        // Run the H2 engine / reactor only to top the battery up, and only
+        // while there is fuel to spare. Batteries stay in Auto: they charge
+        // from any surplus by themselves.
+        void EcoCharge()
+        {
+            if (_batMax <= 0 || _ecoSources.Count == 0) return;
+            double pct = _batStored / _batMax;
+            bool h2Ok = _h2Engines.Count == 0 || _h2Fill >= EcoMinH2;
+            bool uOk = _reactors.Count == 0 || _uranium >= EcoMinUraniumKg;
+            bool fuel = h2Ok && uOk;
+            if (_ecoCharging) { if (pct >= EcoBatFull || !fuel) _ecoCharging = false; }
+            else if (fuel && pct < EcoBatResume) _ecoCharging = true;
+            for (int i = 0; i < _ecoSources.Count; i++)
+                if (!_ecoSources[i].Closed && _ecoSources[i].Enabled != _ecoCharging) _ecoSources[i].Enabled = _ecoCharging;
+        }
+
+        void EcoRestoreFromStorage()
+        {
+            var parts = _ecoPending.Split('|');
+            _ecoPending = null;
+            if (parts.Length < 3) return;
+            _ecoOff.Clear(); _ecoSources.Clear();
+            EcoParseIds(parts[1], _ecoOff);
+            EcoParseIds(parts[2], _ecoSources);
+            _eco = true;   // EcoTick restores them as soon as the ship is in use
+        }
+
+        void EcoParseIds(string csv, List<IMyFunctionalBlock> into)
+        {
+            var ids = csv.Split(',');
+            for (int i = 0; i < ids.Length; i++)
+            {
+                long id;
+                if (!long.TryParse(ids[i], out id)) continue;
+                var b = GridTerminalSystem.GetBlockWithId(id) as IMyFunctionalBlock;
+                if (b != null) into.Add(b);
+            }
         }
 
         Color GeneratorColor()
@@ -1496,35 +1683,49 @@ namespace ScriptingClass
                 working++;
                 if (t.HasTarget) engaging = true;
             }
+            for (int i = 0; i < _turretControls.Count; i++)
+            {
+                var t = _turretControls[i];
+                if (t.Closed || !t.IsFunctional) { broken++; continue; }
+                if (!t.IsWorking) continue;
+                working++;
+                if (t.HasTarget) engaging = true;
+            }
             if (engaging) cT = CRed; else if (broken > 0) cT = CYellow; else if (working > 0) cT = CGreen;
+            // Z - ECO: blue sleeping, cyan counting down to sleep
+            Color cZ = _eco ? CSteelBlue : (_ecoCandidate >= 0 ? CCyan : dark);
             // alert groups
             Color cL = (_alerts[AGround].Active || _alerts[AOverweight].Active) ? CRed : dark;
             Color cE = (_alerts[AOverload].Active || _alerts[APowerLow].Active) ? CRed : (_alerts[ARecharge].Active ? CYellow : dark);
             Color cW = (_alerts[AHit].Active || _alerts[AThreat].Active || _alerts[AMissile].Active) ? CRed
                      : ((_alerts[AEnemy].Active || _alerts[AAmmo].Active || _alerts[ABroken].Active) ? CYellow : dark);
 
-            Color cG = GeneratorColor();
-            if (cG == CGray) cG = dark;
-            Color cH = EngineColor();
-
-            string[] labels, icons; Color[] colors;
+            var labels = new List<string>(); var icons = new List<string>(); var colors = new List<Color>();
             if (row == 0)
             {
-                labels = new[] { "D", "P", "C", "A", "T" };
-                icons = new string[] { null, null, null, null, null };
-                colors = new[] { cD, cP, cC, cA, cT };
+                labels.AddRange(new[] { "D", "P", "C", "A", "T", "Z" });
+                icons.AddRange(new string[] { null, null, null, null, null, null });
+                colors.AddRange(new[] { cD, cP, cC, cA, cT, cZ });
             }
             else
             {
-                labels = new[] { "H", "G", "L", "E", "W" };
-                icons = new[] { "IconHydrogen", "MyObjectBuilder_Ore/Ice", "Arrow", "IconEnergy", "AH_BoreSight" };
-                colors = new[] { cH, cG, cL, cE, cW };
+                // Only the power sources this ship has, then the alert groups.
+                if (_h2Engines.Count > 0) { labels.Add("H"); icons.Add("IconHydrogen"); colors.Add(EngineColor()); }
+                if (_generators.Count > 0)
+                {
+                    Color cG = GeneratorColor();
+                    labels.Add("G"); icons.Add("MyObjectBuilder_Ore/Ice"); colors.Add(cG == CGray ? dark : cG);
+                }
+                if (_reactors.Count > 0) { labels.Add("R"); icons.Add("MyObjectBuilder_Ingot/Uranium"); colors.Add(ReactorColor()); }
+                labels.AddRange(new[] { "L", "E", "W" });
+                icons.AddRange(new[] { "Arrow", "IconEnergy", "AH_BoreSight" });
+                colors.AddRange(new[] { cL, cE, cW });
             }
             float gap = r.Height * 0.08f;
-            float w = (r.Width - gap * (labels.Length + 1)) / labels.Length;
+            float w = (r.Width - gap * (labels.Count + 1)) / labels.Count;
             float h = r.Height * 0.84f;
             float x = r.X + gap;
-            for (int i = 0; i < labels.Length; i++)
+            for (int i = 0; i < labels.Count; i++)
             {
                 var center = new Vector2(x + w / 2, r.Center.Y);
                 bool lit = colors[i] != dark;
@@ -1548,6 +1749,14 @@ namespace ScriptingClass
         {
             int top = TopAlert(true);
             Vector2 c = r.Center;
+            if (top < 0 && _eco)
+            {
+                f.Add(new MySprite(SpriteType.TEXTURE, "SquareSimple", c, r.Size * 0.96f, CSteelBlue));
+                string et = "ECO " + (_ecoCharging ? "laduje" : "sen");
+                float es = FitText(d, et, r.Width * 0.9f, r.Height * 0.7f);
+                Text(f, et, new Vector2(c.X, c.Y - es * d.LineH / 2), es, CBg, TextAlignment.CENTER);
+                return;
+            }
             if (top < 0)
             {
                 float dot = r.Height * 0.35f;
