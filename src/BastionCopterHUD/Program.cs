@@ -28,7 +28,9 @@ namespace ScriptingClass
         /// top center: tss:TSS_ArtificialHorizon). Widgets (one row each):
         ///   alert   - flashing red box with the top alert, green dot when all OK
         ///   pwr     - battery charge; bar green = charging, orange = draining,
-        ///             steel blue = steady, red = low
+        ///             steel blue = steady, red = low; behind it (ShowFuelReserve)
+        ///             blue = charge the H2 in tanks can add, dark blue = charge
+        ///             the ice in cargo can add (gray: no generator running)
         ///   h2      - hydrogen tanks; bar green = filling, orange = emptying,
         ///             cyan = steady, red = low
         ///   reactor - uranium in reactors; icon = reactor state (green making
@@ -108,6 +110,14 @@ namespace ScriptingClass
         static readonly bool EcoLightsOff = true;
         static readonly bool EcoTurretsOff = false;      // true = turrets sleep too
         const double UTrendPerSec = 0.000001;  // uranium kg/s counted as burning
+        // Fuel reserve on the battery bar (ice -> O2/H2 generator -> H2 ->
+        // H2 engine -> battery): green = charge, blue = what the H2 in the
+        // tanks can add, dark blue = what the ice in cargo can add. Ice is gray
+        // when no generator is on. Values from the game files:
+        static readonly bool ShowFuelReserve = true;
+        const double IceToH2LitersPerKg = 20;  // small O2/H2 generator
+        const double H2MWhPerLiter = 0.001556; // hydrogen energy density
+        const double H2EngineEfficiency = 1.0; // lower it if the estimate is too optimistic
         // Battery / H2 bar color: green = rising, orange = falling,
         // base color = steady, red = below the warning level.
         const double BatTrendMW = 0.001;       // net MW counted as charging/draining
@@ -133,6 +143,9 @@ namespace ScriptingClass
         static readonly Color CRed = new Color(255, 60, 45);
         static readonly Color COrange = new Color(255, 130, 20);
         static readonly Color CSteelBlue = new Color(110, 150, 190);
+        static readonly Color CH2Layer = new Color(40, 110, 200);
+        static readonly Color CIceLayer = new Color(20, 45, 110);
+        static readonly Color CIceOff = new Color(60, 60, 65);
         static readonly Color CWhite = new Color(220, 230, 235);
         static readonly Color CGray = new Color(110, 120, 125);
         static readonly Color CBarBg = new Color(35, 40, 45);
@@ -247,7 +260,7 @@ namespace ScriptingClass
 
         // ---- power ----
         double _batStored, _batMax, _h2Fill = -1, _load, _capacity, _uranium;
-        double _batNet;                          // MW, + charging, - draining
+        double _batNet, _h2Liters;                          // MW, + charging, - draining
         double _h2Rate, _h2LastFill = -1, _h2LastTime;  // fill ratio change per second
         int _batRecharge;
         bool _docked;
@@ -765,6 +778,7 @@ namespace ScriptingClass
             if (_reactors.Count > 0 && _uLast >= 0 && _now - _uLastTime > 0.1)
                 _uRate = _uRate * 0.5 + (_uranium - _uLast) / (_now - _uLastTime) * 0.5;
             if (_reactors.Count > 0) { _uLast = _uranium; _uLastTime = _now; }
+            _h2Liters = h2Have;
             _h2Fill = h2Cap > 0 ? h2Have / h2Cap : -1;
             if (_h2Fill >= 0 && _h2LastFill >= 0 && _now - _h2LastTime > 0.1)
             {
@@ -1391,7 +1405,20 @@ namespace ScriptingClass
                     double pct = _batMax > 0 ? _batStored / _batMax : 0;
                     Color ec = EngineColor();
                     Color bc = pct < _batWarnPct / 100 ? CRed : TrendColor(_batNet, BatTrendMW, CSteelBlue);
-                    Row(f, d, r, "IconEnergy", "E", ec == CBarBg ? CGray : ec, pct, bc, Pct(pct));
+                    if (ShowFuelReserve && _h2Engines.Count > 0 && _batMax > 0)
+                    {
+                        // What H2 in tanks and ice in cargo can still put into the battery.
+                        double h2MWh = _h2Liters * H2MWhPerLiter * H2EngineEfficiency;
+                        double iceMWh = _ice * IceToH2LitersPerKg * H2MWhPerLiter * H2EngineEfficiency;
+                        bool genOn = false;
+                        for (int i = 0; i < _generators.Count; i++)
+                            if (!_generators[i].Closed && _generators[i].IsWorking) genOn = true;
+                        double l2 = (_batStored + h2MWh) / _batMax;
+                        double l3 = (_batStored + h2MWh + iceMWh) / _batMax;
+                        Row(f, d, r, "IconEnergy", "E", ec == CBarBg ? CGray : ec, pct, bc, Pct(pct), 0f,
+                            l2, CH2Layer, l3, genOn ? CIceLayer : CIceOff);
+                    }
+                    else Row(f, d, r, "IconEnergy", "E", ec == CBarBg ? CGray : ec, pct, bc, Pct(pct));
                     break;
                 }
                 case W.H2:
@@ -1788,7 +1815,8 @@ namespace ScriptingClass
 
         // One row: icon at left, optional bar, number right-aligned.
         void Row(MySpriteDrawFrame f, Display d, RectangleF r, string icon, string fallback, Color iconColor,
-                 double ratio, Color barColor, string text, float iconRot = 0f)
+                 double ratio, Color barColor, string text, float iconRot = 0f,
+                 double layer2 = -1, Color? layer2Color = null, double layer3 = -1, Color? layer3Color = null)
         {
             float pad = r.Height * 0.1f;
             float iconSize = Math.Min(r.Height * 0.8f, r.Width * 0.18f);
@@ -1810,9 +1838,18 @@ namespace ScriptingClass
             float barH = r.Height * 0.45f;
             var bg = new Vector2(left + barW / 2, r.Center.Y);
             f.Add(new MySprite(SpriteType.TEXTURE, "SquareSimple", bg, new Vector2(barW, barH), CBarBg));
+            // Reserve layers behind the main fill, widest first.
+            if (layer3 > 0 && layer3Color.HasValue) BarLayer(f, left, barW, barH, r.Center.Y, layer3, layer3Color.Value);
+            if (layer2 > 0 && layer2Color.HasValue) BarLayer(f, left, barW, barH, r.Center.Y, layer2, layer2Color.Value);
             float fill = (float)MathHelper.Clamp(ratio, 0, 1) * barW;
             if (fill > 0.5f)
                 f.Add(new MySprite(SpriteType.TEXTURE, "SquareSimple", new Vector2(left + fill / 2, r.Center.Y), new Vector2(fill, barH), barColor));
+        }
+
+        static void BarLayer(MySpriteDrawFrame f, float left, float barW, float barH, float y, double ratio, Color c)
+        {
+            float w = (float)MathHelper.Clamp(ratio, 0, 1) * barW;
+            if (w > 0.5f) f.Add(new MySprite(SpriteType.TEXTURE, "SquareSimple", new Vector2(left + w / 2, y), new Vector2(w, barH), c));
         }
 
         void Icon(MySpriteDrawFrame f, Display d, string name, string fallback, Vector2 pos, float size, Color color, float rot)
