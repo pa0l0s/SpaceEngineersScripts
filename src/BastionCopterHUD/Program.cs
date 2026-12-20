@@ -27,8 +27,10 @@ namespace ScriptingClass
         /// alone; "tss:<name>" puts a built-in game app there (default for the
         /// top center: tss:TSS_ArtificialHorizon). Widgets (one row each):
         ///   alert   - flashing red box with the top alert, green dot when all OK
-        ///   pwr     - battery charge (green)
-        ///   h2      - hydrogen tanks (cyan)
+        ///   pwr     - battery charge; bar green = charging, orange = draining,
+        ///             steel blue = steady, red = low
+        ///   h2      - hydrogen tanks; bar green = filling, orange = emptying,
+        ///             cyan = steady, red = low
         ///   ice     - ice in all inventories; icon color = O2/H2 generator:
         ///             green producing, cyan on but idle, gray off, red broken
         ///   lamps   - 2 rows of status lamps: D dampeners, P landing gear,
@@ -54,12 +56,40 @@ namespace ScriptingClass
         ///   ENERGIA (battery + H2 low), RECHARGE (battery in Recharge undocked),
         ///   WROG (new enemy), AMMO (low), USZKODZENIA (broken block).
         ///
-        /// Arguments: "mute", "refresh", "reset" (hull baseline), "test" (sound).
+        /// TARGET LOCK + INCOMING MISSILE (the PB API can not see either directly,
+        /// an Event Controller passes them in as arguments):
+        ///   Event Controller #1, event "Distance to Locked Target", block = the
+        ///     cockpit, threshold e.g. 10000 m, condition "<=":
+        ///     slot 1 = this PB Run "lock", slot 2 = this PB Run "unlock".
+        ///   Event Controller #2, event "Incoming Missile", distance e.g. 3000 m:
+        ///     slot 1 = PB Run "missile", slot 2 = PB Run "nomissile".
+        /// While locked, screen TargetScreen shows the target instead of the
+        /// horizon: name / relation, distance + closing speed, direction arrow,
+        /// target speed, time to contact, size. Target data comes from turrets
+        /// that have it as target, else a camera raycast along the cockpit nose.
+        /// "lock"/"unlock" also work from a toolbar button without the controller.
+        ///
+        /// Arguments: "mute", "refresh", "reset" (hull baseline), "test" (sound),
+        ///            "lock", "unlock", "missile", "nomissile".
         /// Server-friendly: Update10, flight check every tick, everything else one
         /// small task per run.
         /// </summary>
 
         // ------- CONFIG -------
+        // Target lock + sound - change here:
+        const bool TargetScreenOnLock = true;  // false = horizon stays when locked
+        const int TargetScreen = 0;            // cockpit screen for target details
+        const double LockScanRange = 3000;     // camera raycast range, m
+        const double TargetStaleSec = 3;       // older target data shown gray
+        const double MissileForgetSec = 60;    // "missile" without "nomissile"
+        const bool SoundOn = true;             // false = screens only, no sound
+        const float SoundVolume = 1f;
+        const bool SoundOnLock = true;         // short sound when a target is locked
+        const bool SoundOnMissile = true;      // alarm on incoming missile lock
+        // Battery / H2 bar color: green = rising, orange = falling,
+        // base color = steady, red = below the warning level.
+        const double BatTrendMW = 0.001;       // net MW counted as charging/draining
+        const double H2TrendPerSec = 0.00002;  // tank fill change/s (0.002 %/s)
         const int InventoriesPerTick = 8;
         const int CellsPerTick = 300;
         const int SlimsPerTick = 40;
@@ -79,6 +109,8 @@ namespace ScriptingClass
         static readonly Color CCyan = new Color(70, 190, 255);
         static readonly Color CYellow = new Color(255, 200, 40);
         static readonly Color CRed = new Color(255, 60, 45);
+        static readonly Color COrange = new Color(255, 130, 20);
+        static readonly Color CSteelBlue = new Color(110, 150, 190);
         static readonly Color CWhite = new Color(220, 230, 235);
         static readonly Color CGray = new Color(110, 120, 125);
         static readonly Color CBarBg = new Color(35, 40, 45);
@@ -94,6 +126,9 @@ namespace ScriptingClass
             public RectangleF View;
             public float LineH;   // text height in px at scale 1
             public bool Toggle;
+            public int Index;
+            public string App;        // built-in game app (tss:...) or null
+            public bool ShowedTarget;
         }
 
         class Alert
@@ -104,11 +139,12 @@ namespace ScriptingClass
             { Text = text; Short = shortText; Sound = sound; Repeat = repeat; }
         }
 
-        const int AGround = 0, AHit = 1, AThreat = 2, AOverweight = 3, AOverload = 4,
-                  APowerLow = 5, ARecharge = 6, AEnemy = 7, AAmmo = 8, ABroken = 9;
+        const int AGround = 0, AMissile = 1, AHit = 2, AThreat = 3, AOverweight = 4, AOverload = 5,
+                  APowerLow = 6, ARecharge = 7, AEnemy = 8, AAmmo = 9, ABroken = 10, ALock = 11;
         readonly Alert[] _alerts =
         {
             new Alert("ZIEMIA - HAMUJ", "ZIEMIA", "Alert1", 1.5),
+            new Alert("RAKIETA - LOCK!", "RAKIETA", SoundOnMissile ? "Alert1" : null, 2),
             new Alert("TRAFIENIE", "TRAF", "Alert2", 3),
             new Alert("ZAGROZENIE", "ZAGR", "EnemyDetected", 5),
             new Alert("MASA > UDZWIG", "MASA", "Alert3", 10),
@@ -118,6 +154,7 @@ namespace ScriptingClass
             new Alert("WROG", "WROG", "EnemyDetected", 0),
             new Alert("MALO AMMO", "AMMO", "Alert2", 0),
             new Alert("USZKODZENIA", "USZK", "Alert2", 0),
+            new Alert("CEL ZALOCKOWANY", "CEL", SoundOnLock ? "ObjectiveComplete" : null, 0),
         };
 
         class Enemy
@@ -127,6 +164,20 @@ namespace ScriptingClass
         }
 
         class HullEntry { public IMyCubeGrid Grid; public IMySlimBlock Slim; }
+
+        class Target
+        {
+            public long Id; public string Name; public MyDetectedEntityType Type;
+            public MyRelationsBetweenPlayerAndBlock Rel;
+            public Vector3D Pos, Vel; public double Size, Seen; public string Src;
+        }
+
+        bool _lockOn, _missile;
+        double _lockSince, _missileSince;
+        Target _tgt;
+        int _scanIdx, _tick;
+        readonly List<IMyCameraBlock> _cameras = new List<IMyCameraBlock>();
+        static readonly float[] ScanPattern = { 0, 0, 1, 0, -1, 0, 0, 1, 0, -1, 2, 2, -2, 2, 2, -2, -2, -2 };
 
         class Job
         {
@@ -174,6 +225,8 @@ namespace ScriptingClass
 
         // ---- power ----
         double _batStored, _batMax, _h2Fill = -1, _load, _capacity, _uranium;
+        double _batNet;                          // MW, + charging, - draining
+        double _h2Rate, _h2LastFill = -1, _h2LastTime;  // fill ratio change per second
         int _batRecharge;
         bool _docked;
 
@@ -246,12 +299,31 @@ namespace ScriptingClass
                     _status = "Muted";
                     break;
                 case "test": PlaySound("Alert1"); break;
+                case "lock":
+                    if (!_lockOn) { _lockOn = true; _lockSince = _now; _tgt = null; _scanIdx = 0; }
+                    break;
+                case "unlock":
+                    _lockOn = false; _tgt = null;
+                    for (int i = 0; i < _displays.Count; i++)
+                        if (_displays[i].Index == TargetScreen) Render(_displays[i]);   // horizon back now
+                    break;
+                case "missile": _missile = true; _missileSince = _now; break;
+                case "nomissile": _missile = false; break;
             }
 
             try
             {
                 if (_refreshRequested || _cockpit == null || _cockpit.Closed) DoRefresh();
                 FlightTick();
+                _tick++;
+                if (_lockOn)
+                {
+                    TrackTarget();
+                    // Target screen refreshes ~3x/s, not once per round.
+                    if (TargetScreenOnLock && _tick % 2 == 0)
+                        for (int i = 0; i < _displays.Count; i++)
+                            if (_displays[i].Index == TargetScreen) Render(_displays[i]);
+                }
                 if (_jobs.Count == 0) BuildRound();
                 if (_jobs.Count > 0) _jobs.Dequeue().Run();
                 UpdateAlerts();
@@ -335,7 +407,7 @@ namespace ScriptingClass
             _thrusters.Clear(); _reactors.Clear(); _batteries.Clear(); _otherProducers.Clear();
             _h2Tanks.Clear(); _h2Engines.Clear(); _generators.Clear(); _autopilots.Clear(); _guns.Clear(); _turrets.Clear(); _inventoryBlocks.Clear();
             _turretControls.Clear(); _sensors.Clear(); _aiDefensive.Clear(); _aiOffensive.Clear();
-            _gears.Clear(); _connectors.Clear(); _displays.Clear(); _grids.Clear();
+            _gears.Clear(); _connectors.Clear(); _displays.Clear(); _grids.Clear(); _cameras.Clear();
 
             IMyShipController named = null, main = null, first = null, anyCtrl = null;
             IMySoundBlock namedSound = null, firstSound = null;
@@ -386,6 +458,8 @@ namespace ScriptingClass
                 if (aiD != null) { _aiDefensive.Add(aiD); continue; }
                 var aiO = b as IMyOffensiveCombatBlock;
                 if (aiO != null) { _aiOffensive.Add(aiO); continue; }
+                var cam = b as IMyCameraBlock;
+                if (cam != null) { _cameras.Add(cam); cam.EnableRaycast = true; continue; }
                 var gear = b as IMyLandingGear;
                 if (gear != null) { _gears.Add(gear); continue; }
                 var conn = b as IMyShipConnector;
@@ -420,24 +494,21 @@ namespace ScriptingClass
                 {
                     var s = provider.GetSurface(i);
                     if (s == null || i >= _screenConfig.Length) continue;
-                    var d = new Display { Surface = s };
+                    var d = new Display { Surface = s, Index = i };
                     ParseWidgets(_screenConfig[i], d.Widgets);
                     string cfg = _screenConfig[i];
                     if (cfg.StartsWith("tss:", StringComparison.OrdinalIgnoreCase))
                     {
-                        // Built-in game app (e.g. horizon); also wipes stale text
-                        // another script may have left on this screen.
-                        string app = cfg.Substring(4).Trim();
-                        if (s.ContentType != ContentType.SCRIPT || s.Script != app)
-                        {
-                            s.WriteText("");
-                            s.ContentType = ContentType.SCRIPT;
-                            s.Script = app;
-                        }
-                        continue;
+                        d.App = cfg.Substring(4).Trim();
+                        ApplyApp(d);
                     }
-                    if (d.Widgets.Count == 0) continue;   // "off": leave it alone
-                    SetupSurface(d);
+                    else if (d.Widgets.Count == 0)
+                    {
+                        // "off": leave it alone (unless it is the target screen,
+                        // which gets set up only while a target is locked).
+                        if (!(TargetScreenOnLock && i == TargetScreen)) continue;
+                    }
+                    else SetupSurface(d);
                     _displays.Add(d);
                 }
             }
@@ -533,7 +604,7 @@ namespace ScriptingClass
             if (_sound == null) return;
             var names = new List<string>();
             _sound.GetSounds(names);
-            string[] keys = { "Alert1", "Alert2", "Alert3", "EnemyDetected" };
+            string[] keys = { "Alert1", "Alert2", "Alert3", "EnemyDetected", "ObjectiveComplete" };
             for (int k = 0; k < keys.Length; k++)
             {
                 string found = null;
@@ -605,6 +676,7 @@ namespace ScriptingClass
         void ScanPower()
         {
             _batStored = _batMax = _load = _capacity = _uranium = 0;
+            _batNet = 0;
             _batRecharge = 0;
             bool fuelSource = false;
 
@@ -631,12 +703,19 @@ namespace ScriptingClass
                 h2Have += t.Capacity * t.FilledRatio;
             }
             _h2Fill = h2Cap > 0 ? h2Have / h2Cap : -1;
+            if (_h2Fill >= 0 && _h2LastFill >= 0 && _now - _h2LastTime > 0.1)
+            {
+                double rate = (_h2Fill - _h2LastFill) / (_now - _h2LastTime);
+                _h2Rate = _h2Rate * 0.5 + rate * 0.5;   // light smoothing
+            }
+            if (_h2Fill >= 0) { _h2LastFill = _h2Fill; _h2LastTime = _now; }
 
             for (int i = 0; i < _batteries.Count; i++)
             {
                 var b = _batteries[i];
                 if (b.Closed || !b.IsFunctional) continue;
                 _batStored += b.CurrentStoredPower;
+                _batNet += b.CurrentInput - b.CurrentOutput;
                 _batMax += b.MaxStoredPower;
                 _load += b.CurrentOutput;
                 if (b.ChargeMode == ChargeMode.Recharge) _batRecharge++;
@@ -921,6 +1000,9 @@ namespace ScriptingClass
 
         void UpdateAlerts()
         {
+            if (_missile && _now - _missileSince > MissileForgetSec) _missile = false;
+            SetAlert(AMissile, _missile);
+            SetAlert(ALock, _lockOn);
             SetAlert(AHit, _now - _lastHit < HitAlertSec);
             SetAlert(AEnemy, _now - _lastNewEnemy < NewEnemyAlertSec);
             foreach (var kv in _enemies) if (kv.Value.Hostile) { _lastAnyEnemy = _now; break; }
@@ -933,6 +1015,14 @@ namespace ScriptingClass
             return -1;
         }
 
+        // Highest active alert that has a sound and is not muted.
+        int TopSoundAlert()
+        {
+            for (int i = 0; i < _alerts.Length; i++)
+                if (_alerts[i].Active && !_alerts[i].Muted && _alerts[i].Sound != null) return i;
+            return -1;
+        }
+
         string TopAlertText()
         {
             int t = TopAlert(true);
@@ -941,8 +1031,8 @@ namespace ScriptingClass
 
         void UpdateSound()
         {
-            if (_sound == null || _sound.Closed) return;
-            int top = TopAlert(false);
+            if (!SoundOn || _sound == null || _sound.Closed) return;
+            int top = TopSoundAlert();
             if (top < 0)
             {
                 if (_playingAlert >= 0) { _sound.Stop(); _playingAlert = -1; }
@@ -962,6 +1052,7 @@ namespace ScriptingClass
             string name;
             if (!_soundNames.TryGetValue(key, out name)) name = "SoundBlock" + key;
             _sound.Stop();
+            _sound.Volume = SoundVolume;
             _sound.SelectedSound = name;
             _sound.LoopPeriod = 2f;
             _sound.Play();
@@ -972,6 +1063,176 @@ namespace ScriptingClass
         // Sprite rendering: rows of [icon][bar][number]
         // =====================================================================
 
+        // =====================================================================
+        // Locked target: turrets first, camera raycast along the nose second
+        // =====================================================================
+
+        void TrackTarget()
+        {
+            if (_cockpit == null) return;
+            Vector3D myPos = _cockpit.GetPosition();
+            Vector3D fwd = _cockpit.WorldMatrix.Forward;
+
+            // 1) turrets / turret controllers that have a target
+            MyDetectedEntityInfo best = new MyDetectedEntityInfo();
+            double bestAngle = 0.35;   // ~20 deg off the nose at most
+            bool same = false;
+            for (int i = 0; i < _turrets.Count + _turretControls.Count && !same; i++)
+            {
+                MyDetectedEntityInfo info;
+                if (i < _turrets.Count)
+                {
+                    var t = _turrets[i];
+                    if (t.Closed || !t.IsWorking || !t.HasTarget) continue;
+                    info = t.GetTargetedEntity();
+                }
+                else
+                {
+                    var tc = _turretControls[i - _turrets.Count];
+                    if (tc.Closed || !tc.IsWorking || !tc.HasTarget) continue;
+                    info = tc.GetTargetedEntity();
+                }
+                if (info.IsEmpty()) continue;
+                if (_tgt != null && info.EntityId == _tgt.Id) { best = info; same = true; break; }
+                Vector3D dir = Vector3D.Normalize(info.Position - myPos);
+                double ang = Math.Acos(MathHelper.Clamp(Vector3D.Dot(dir, fwd), -1, 1));
+                if (_tgt == null && ang < bestAngle) { bestAngle = ang; best = info; }
+            }
+            if (!best.IsEmpty()) { SetTarget(best, "TUR"); return; }
+
+            // 2) one camera raycast per tick
+            if (_tgt != null && _now - _tgt.Seen < 0.5) return;
+            for (int i = 0; i < _cameras.Count; i++)
+            {
+                var cam = _cameras[i];
+                if (cam.Closed || !cam.IsWorking) continue;
+                Vector3D camPos = cam.GetPosition();
+                Vector3D aim;
+                if (_tgt != null)
+                {
+                    Vector3D pred = _tgt.Pos + _tgt.Vel * (_now - _tgt.Seen);
+                    Vector3D d = pred - camPos;
+                    double len = d.Length();
+                    if (len > LockScanRange * 1.5) continue;
+                    aim = pred + d / Math.Max(len, 1) * 10;   // a bit past the center
+                }
+                else
+                {
+                    var m = _cockpit.WorldMatrix;
+                    int k = (_scanIdx % (ScanPattern.Length / 2)) * 2;
+                    double yaw = MathHelper.ToRadians(ScanPattern[k]), pitch = MathHelper.ToRadians(ScanPattern[k + 1]);
+                    Vector3D dir = Vector3D.Normalize(m.Forward + m.Right * Math.Tan(yaw) + m.Up * Math.Tan(pitch));
+                    aim = camPos + dir * LockScanRange;
+                }
+                if (!cam.CanScan(aim)) continue;
+                var hit = cam.Raycast(aim);
+                if (_tgt == null) _scanIdx++;
+                if (hit.IsEmpty() || hit.Type == MyDetectedEntityType.Planet || hit.Type == MyDetectedEntityType.Asteroid) return;
+                if (IsOwnGrid(hit.EntityId)) return;
+                if (_tgt == null || hit.EntityId == _tgt.Id) SetTarget(hit, "CAM");
+                return;
+            }
+        }
+
+        bool IsOwnGrid(long id)
+        {
+            for (int i = 0; i < _grids.Count; i++) if (_grids[i].EntityId == id) return true;
+            return false;
+        }
+
+        void SetTarget(MyDetectedEntityInfo info, string src)
+        {
+            if (_tgt == null || _tgt.Id != info.EntityId) _tgt = new Target { Id = info.EntityId };
+            _tgt.Name = string.IsNullOrEmpty(info.Name) ? info.Type.ToString() : info.Name;
+            _tgt.Type = info.Type;
+            _tgt.Rel = info.Relationship;
+            _tgt.Pos = info.Position;
+            _tgt.Vel = info.Velocity;
+            _tgt.Size = info.BoundingBox.Size.Max();
+            _tgt.Seen = _now;
+            _tgt.Src = src;
+        }
+
+        void DrawTarget(Display d)
+        {
+            var f = d.Surface.DrawFrame();
+            if (d.Toggle) f.Add(new MySprite());
+            d.Toggle = !d.Toggle;
+
+            RectangleF v = d.View;
+            float rowH = v.Height / 5;
+            Func<int, RectangleF> row = i => new RectangleF(v.X, v.Y + rowH * i, v.Width, rowH);
+
+            if (_tgt == null || _cockpit == null)
+            {
+                bool cam = false;
+                for (int i = 0; i < _cameras.Count; i++) if (!_cameras[i].Closed && _cameras[i].IsWorking) cam = true;
+                DrawHeader(f, d, row(0), "CEL ZALOCKOWANY", CCyan, "");
+                Row(f, d, row(2), "AH_BoreSight", "X", CCyan, -1, CCyan, "szukam...");
+                Row(f, d, row(3), "Circle", "C", cam ? CGreen : CRed, -1, CGray, cam ? "kamera + wiezyczki" : "brak kamery");
+                f.Dispose();
+                return;
+            }
+
+            var t = _tgt;
+            Vector3D myPos = _cockpit.GetPosition();
+            Vector3D myVel = _cockpit.GetShipVelocities().LinearVelocity;
+            double age = _now - t.Seen;
+            Vector3D pos = t.Pos + t.Vel * age;   // dead-reckoned
+            Vector3D rel = pos - myPos;
+            double dist = rel.Length();
+            Vector3D dir = dist > 0.1 ? rel / dist : _cockpit.WorldMatrix.Forward;
+            double closing = -Vector3D.Dot(t.Vel - myVel, dir);
+            bool stale = age > TargetStaleSec;
+
+            Color relC = t.Rel == MyRelationsBetweenPlayerAndBlock.Enemies ? CRed
+                : (t.Rel == MyRelationsBetweenPlayerAndBlock.Owner || t.Rel == MyRelationsBetweenPlayerAndBlock.FactionShare || t.Rel == MyRelationsBetweenPlayerAndBlock.Friends) ? CGreen
+                : CYellow;
+            Color txt = stale ? CGray : CWhite;
+
+            DrawHeader(f, d, row(0), Cut(t.Name, 16), relC, t.Src + (stale ? " " + age.ToString("0") + "s" : ""));
+            Row(f, d, row(1), "AH_BoreSight", "X", relC, -1, stale ? CGray : relC,
+                Dist(dist) + "  " + closing.ToString("+0;-0") + " m/s");
+
+            // Direction: arrow on the cockpit's screen plane, angle off the nose.
+            var m = _cockpit.WorldMatrix;
+            double x = Vector3D.Dot(dir, m.Right), y = Vector3D.Dot(dir, m.Up), z = Vector3D.Dot(dir, m.Forward);
+            double off = MathHelper.ToDegrees(Math.Acos(MathHelper.Clamp(z, -1, 1)));
+            float rot = (float)Math.Atan2(x, y);
+            if (off < 3) Row(f, d, row(2), "Circle", "o", CGreen, -1, CGreen, "na wprost");
+            else Row(f, d, row(2), "Arrow", "^", off > 90 ? CRed : CWhite, -1, txt, off.ToString("0") + " st", rot);
+
+            string tti = closing > 1 ? "  T " + (dist / closing).ToString("0") + "s" : "";
+            Row(f, d, row(3), "AH_VelocityVector", ">", txt, -1, txt, "V " + t.Vel.Length().ToString("0") + tti);
+            Row(f, d, row(4), "SquareHollow", "#", txt, -1, txt, TypeShort(t.Type) + "  " + t.Size.ToString("0") + "m");
+            f.Dispose();
+        }
+
+        void DrawHeader(MySpriteDrawFrame f, Display d, RectangleF r, string text, Color bg, string tag)
+        {
+            f.Add(new MySprite(SpriteType.TEXTURE, "SquareSimple", r.Center, r.Size * 0.96f, bg));
+            float pad = r.Height * 0.15f;
+            float sc = FitText(d, text, r.Width * 0.72f, r.Height * 0.75f);
+            Text(f, text, new Vector2(r.X + pad, r.Center.Y - sc * d.LineH / 2), sc, CBg, TextAlignment.LEFT);
+            if (tag.Length == 0) return;
+            float ts = FitText(d, tag, r.Width * 0.24f, r.Height * 0.6f);
+            Text(f, tag, new Vector2(r.Right - pad, r.Center.Y - ts * d.LineH / 2), ts, CBg, TextAlignment.RIGHT);
+        }
+
+        static string TypeShort(MyDetectedEntityType t)
+        {
+            switch (t)
+            {
+                case MyDetectedEntityType.SmallGrid: return "maly grid";
+                case MyDetectedEntityType.LargeGrid: return "duzy grid";
+                case MyDetectedEntityType.CharacterHuman:
+                case MyDetectedEntityType.CharacterOther: return "postac";
+                case MyDetectedEntityType.Missile: return "rakieta";
+                case MyDetectedEntityType.Meteor: return "meteor";
+                default: return t.ToString();
+            }
+        }
+
         int RowsOf(W w)
         {
             if (w == W.Ammo) return Math.Max(1, _ammoTypes.Count);
@@ -980,11 +1241,38 @@ namespace ScriptingClass
             return 1;
         }
 
+        // Built-in game app (e.g. horizon); also wipes stale text another
+        // script may have left on this screen.
+        void ApplyApp(Display d)
+        {
+            var s = d.Surface;
+            if (s.ContentType == ContentType.SCRIPT && s.Script == d.App) return;
+            s.WriteText("");
+            s.ContentType = ContentType.SCRIPT;
+            s.Script = d.App;
+        }
+
         void Render(Display d)
         {
             var s = d.Surface;
-            if (s.ContentType != ContentType.SCRIPT) SetupSurface(d);
             _renderCount++;
+
+            if (TargetScreenOnLock && _lockOn && d.Index == TargetScreen)
+            {
+                if (s.ContentType != ContentType.SCRIPT || s.Script != "") SetupSurface(d);
+                d.ShowedTarget = true;
+                DrawTarget(d);
+                return;
+            }
+            if (d.App != null) { d.ShowedTarget = false; ApplyApp(d); return; }
+            if (d.Widgets.Count == 0)
+            {
+                // "off" screen that showed a target: blank it again.
+                if (d.ShowedTarget) { d.ShowedTarget = false; s.ContentType = ContentType.TEXT_AND_IMAGE; s.WriteText(""); }
+                return;
+            }
+            d.ShowedTarget = false;
+            if (s.ContentType != ContentType.SCRIPT || s.Script != "") SetupSurface(d);
 
             int rows = 0;
             for (int i = 0; i < d.Widgets.Count; i++) rows += RowsOf(d.Widgets[i]);
@@ -1030,13 +1318,15 @@ namespace ScriptingClass
                 {
                     double pct = _batMax > 0 ? _batStored / _batMax : 0;
                     Color ec = EngineColor();
-                    Row(f, d, r, "IconEnergy", "E", ec == CBarBg ? CGray : ec, pct, pct < _batWarnPct / 100 ? CRed : CGreen, Pct(pct));
+                    Color bc = pct < _batWarnPct / 100 ? CRed : TrendColor(_batNet, BatTrendMW, CSteelBlue);
+                    Row(f, d, r, "IconEnergy", "E", ec == CBarBg ? CGray : ec, pct, bc, Pct(pct));
                     break;
                 }
                 case W.H2:
                 {
                     double h = Math.Max(0, _h2Fill);
-                    Row(f, d, r, "IconHydrogen", "H", CCyan, _h2Fill < 0 ? -1 : h, h < 0.1 ? CRed : CCyan, _h2Fill < 0 ? "-" : Pct(h));
+                    Color hc = h < 0.1 ? CRed : TrendColor(_h2Rate, H2TrendPerSec, CCyan);
+                    Row(f, d, r, "IconHydrogen", "H", CCyan, _h2Fill < 0 ? -1 : h, hc, _h2Fill < 0 ? "-" : Pct(h));
                     break;
                 }
                 case W.Load:
@@ -1114,6 +1404,13 @@ namespace ScriptingClass
                     break;
                 }
             }
+        }
+
+        static Color TrendColor(double rate, double threshold, Color steady)
+        {
+            if (rate > threshold) return CGreen;
+            if (rate < -threshold) return COrange;
+            return steady;
         }
 
         Color GeneratorColor()
@@ -1203,7 +1500,7 @@ namespace ScriptingClass
             // alert groups
             Color cL = (_alerts[AGround].Active || _alerts[AOverweight].Active) ? CRed : dark;
             Color cE = (_alerts[AOverload].Active || _alerts[APowerLow].Active) ? CRed : (_alerts[ARecharge].Active ? CYellow : dark);
-            Color cW = (_alerts[AHit].Active || _alerts[AThreat].Active) ? CRed
+            Color cW = (_alerts[AHit].Active || _alerts[AThreat].Active || _alerts[AMissile].Active) ? CRed
                      : ((_alerts[AEnemy].Active || _alerts[AAmmo].Active || _alerts[ABroken].Active) ? CYellow : dark);
 
             Color cG = GeneratorColor();
@@ -1264,9 +1561,14 @@ namespace ScriptingClass
                 return;
             }
             bool on = (_renderCount / 2) % 2 == 0;
-            f.Add(new MySprite(SpriteType.TEXTURE, "SquareSimple", c, r.Size * 0.96f, on ? CRed : CYellow));
             var a = _alerts[top];
             string txt = a.Text;
+            if (top == ALock)
+            {
+                f.Add(new MySprite(SpriteType.TEXTURE, "SquareSimple", c, r.Size * 0.96f, CCyan));
+                if (_tgt != null && _cockpit != null) txt = "CEL " + Dist(Vector3D.Distance(_tgt.Pos, _cockpit.GetPosition()));
+            }
+            else f.Add(new MySprite(SpriteType.TEXTURE, "SquareSimple", c, r.Size * 0.96f, on ? CRed : CYellow));
             float scale = FitText(d, txt, r.Width * 0.92f, r.Height * 0.7f);
             if (scale * d.LineH < r.Height * 0.4f) { txt = a.Short; scale = FitText(d, txt, r.Width * 0.92f, r.Height * 0.7f); }
             Text(f, txt, new Vector2(c.X, c.Y - scale * d.LineH / 2), scale, CBg, TextAlignment.CENTER);
