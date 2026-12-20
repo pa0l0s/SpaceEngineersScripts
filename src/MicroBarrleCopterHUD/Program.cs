@@ -37,7 +37,7 @@ namespace ScriptingClass
         ///   ice     - ice in all inventories; icon color = O2/H2 generator:
         ///             green producing, cyan on but idle, gray off, red broken
         ///   lamps   - 2 rows of status lamps: D dampeners, P landing gear,
-        ///             C connector, A autopilot/AI, T turrets, Z eco; then only
+        ///             C connector, AI autopilot/AI, T turrets, Z eco; then only
         ///             the sources the ship has: R reactor, H2 engine (green
         ///             making power, cyan idle, yellow no fuel, red broken),
         ///             O2/H2 generator (green producing, cyan idle), then alert groups
@@ -1717,7 +1717,7 @@ namespace ScriptingClass
             var labels = new List<string>(); var icons = new List<string>(); var colors = new List<Color>();
             if (row == 0)
             {
-                labels.AddRange(new[] { "D", "P", "C", "A", "T", "Z" });
+                labels.AddRange(new[] { "D", "P", "C", "AI", "T", "Z" });
                 icons.AddRange(new string[] { null, null, null, null, null, null });
                 colors.AddRange(new[] { cD, cP, cC, cA, cT, cZ });
             }
