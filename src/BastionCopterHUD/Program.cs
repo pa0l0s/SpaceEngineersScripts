@@ -694,7 +694,10 @@ namespace ScriptingClass
             for (int i = 0; i < _thrusters.Count; i++)
             {
                 var t = _thrusters[i];
-                if (t.Closed || !t.IsWorking) continue;
+                if (t.Closed) continue;
+                // Thrusters ECO switched off still count: they come back on take-off.
+                bool ecoOff = _eco && t.IsFunctional && !t.Enabled && _ecoOff.Contains(t);
+                if (!t.IsWorking && !ecoOff) continue;
                 _thrOk++;
                 // Thrust pushes the ship toward the block's Backward.
                 Vector3D dir = t.WorldMatrix.Backward;
@@ -1422,7 +1425,7 @@ namespace ScriptingClass
                 {
                     double maxMass = _hasGravity ? _liftLevelN / _g : 0;
                     double ratio = maxMass > 0 ? _mass / maxMass : 1;
-                    Color c = ratio > 0.95 ? CRed : (ratio > 0.8 ? CYellow : CGreen);
+                    Color c = _eco ? CSteelBlue : (ratio > 0.95 ? CRed : (ratio > 0.8 ? CYellow : CGreen));
                     Row(f, d, r, "Triangle", "M", c, _hasGravity ? ratio : -1, c, (_mass / 1000).ToString("0.0") + "t");
                     break;
                 }
@@ -1710,13 +1713,13 @@ namespace ScriptingClass
             else
             {
                 // Only the power sources this ship has, then the alert groups.
-                if (_h2Engines.Count > 0) { labels.Add("H"); icons.Add("IconHydrogen"); colors.Add(EngineColor()); }
+                if (_h2Engines.Count > 0) { labels.Add("H"); icons.Add(null); colors.Add(EngineColor()); }
                 if (_generators.Count > 0)
                 {
                     Color cG = GeneratorColor();
-                    labels.Add("G"); icons.Add("MyObjectBuilder_Ore/Ice"); colors.Add(cG == CGray ? dark : cG);
+                    labels.Add("G"); icons.Add(null); colors.Add(cG == CGray ? dark : cG);
                 }
-                if (_reactors.Count > 0) { labels.Add("R"); icons.Add("MyObjectBuilder_Ingot/Uranium"); colors.Add(ReactorColor()); }
+                if (_reactors.Count > 0) { labels.Add("R"); icons.Add(null); colors.Add(ReactorColor()); }
                 labels.AddRange(new[] { "L", "E", "W" });
                 icons.AddRange(new[] { "Arrow", "IconEnergy", "AH_BoreSight" });
                 colors.AddRange(new[] { cL, cE, cW });
