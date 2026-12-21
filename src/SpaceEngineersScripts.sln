@@ -91,6 +91,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MicroBarrleCopterHUD", "Mic
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BastionCopterHUD", "BastionCopterHUD\BastionCopterHUD.csproj", "{65A458EC-271D-41ED-B0A8-9CFF1565FC9F}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SunChaser", "SunChaser\SunChaser.csproj", "{AE8E852D-5A92-495F-A12D-BE6969E1FCCF}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -273,6 +275,10 @@ Global
 		{65A458EC-271D-41ED-B0A8-9CFF1565FC9F}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{65A458EC-271D-41ED-B0A8-9CFF1565FC9F}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{65A458EC-271D-41ED-B0A8-9CFF1565FC9F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{AE8E852D-5A92-495F-A12D-BE6969E1FCCF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{AE8E852D-5A92-495F-A12D-BE6969E1FCCF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{AE8E852D-5A92-495F-A12D-BE6969E1FCCF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{AE8E852D-5A92-495F-A12D-BE6969E1FCCF}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
