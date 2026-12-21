@@ -59,9 +59,9 @@ Skrypt rysuje na 3 pierwszych ekranach głównego kokpitu (w Industrial Cockpit 
 
 Fotel z 1-2 ekranami (np. Suspended Control Seat) dostaje jeden wspólny widok z ikonkami: bateria i strzałka bilansu, słońce, pobór, wysokość, prędkość, kompas słońca. Pokazuje "chmura", gdy burza przygasi panele - statek leci wtedy wg zapamiętanego kierunku słońca (najwyżej `CloudMemorySec` = 10 min; tylko statki bez tylnej ściany). Po przebudowie kokpitu lub kamery skrypt sam znajduje nowy blok w kilka sekund.
 
-- **Lewy - ENERGIA:** SL = moc ze słońca (pasek względem mocy nominalnej), ZAW = moc potrzebna do zawisu (zielony do 90% mocy słońca, żółty do 100%, czerwony powyżej), BAT = bateria z białym znacznikiem progu lądowania, +/- = bilans słońce minus thrustery.
+- **Lewy - ENERGIA (ikonki):** bateria (ikona wypełnia się, %, strzałka bilansu w górę/w dół zmienia kolor, kW, czas do pełna / do progu lądowania), słońce w kW, pobór w kW (thrustery na tle całego statku), ładunek (masa towaru jak w inwentarzu i zapas w tonach towaru), gaz (ikona generatora świeci gdy włączony, czerwona bez lodu; O2 %, H2 %, lód).
 - **Środek - stan:** nazwa stanu (miga na czerwono przy alarmie), komunikat lub brak bloku, prędkość / zadana, wysokość.
-- **Prawy - LOT:** V = prędkość / zadana, PION = prędkość pionowa, strzałka = kierunek słońca widziany z góry (w górę = dziób) i kąt od pionu (zielony w strefie martwej), PRZ = przechył.
+- **Prawy - LOT (ikonki):** prędkość / zadana i prędkość pionowa w jednej linii, mini kompas słońca (w górę = dziób) z podpowiedzią LEWO/PRAWO i kątem od pionu, przechył, wysokość nad poziomem morza i gęstość powietrza (pow %).
 
 ## Dokowanie (konektor)
 

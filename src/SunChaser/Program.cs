@@ -26,7 +26,7 @@ namespace ScriptingClass
         const double WarnBatPct = 0.40;        // alarm in flight below this
         const double SunZenithDeg = 15;        // keep the sun this far from straight up, ahead of the ship
         const double SunDeadbandDeg = 3;
-        const double SunMaxZenithDeg = 60;     // lower sun: light gets under the roof onto the walls' inner faces, bearing unreliable       // no speed change while the sun is this close to SunZenithDeg
+        const double SunMaxZenithDeg = 70;     // lower sun: light gets under the roof onto the walls' inner faces, bearing unreliable
         const double SpeedGain = 0.1;          // m/s per degree of sun error, per second
         const double SpeedStep = 0.5;          // max speed change per second (gentle on the horizontal thrusters)
         const double MinSpeed = 3;             // slower than this: RC off, hover on dampeners
@@ -1189,48 +1189,91 @@ namespace ScriptingClass
         {
             RectangleF v; float rh;
             var f = Frame(s, "ENERGIA", CSun, 6, out v, out rh);
-            if (Live)
+            if (!Live)
             {
-                double land = LandThresholdPct(), net = _batNet;
-                double pctMin = _batMax > 0 ? net / _batMax / 60 * 100 : 0;   // % of the battery per minute
-                Row(f, s, RowRect(v, rh, 0), "SL", _solarRatedMW > 0 ? _solarMW / _solarRatedMW : 0, CSun, _solarMW.ToString("0.00") + "MW");
-                // POB: front = thrusters, behind (steel blue) = whole ship; scale = sun now.
-                // Color = whole use vs sun; the layer behind is the same color, darker.
-                // Scale = the bigger of sun and use, so an overload still shows the split.
-                double thr = _liftMW + _horizMW, sun = Math.Max(_solarMW, 0.01), sc = Math.Max(sun, _useMW);
-                double hr = _useMW / sun;
-                Color pc = hr < 0.9 ? CGreen : hr < 1 ? CYellow : CRed;
-                Row(f, s, RowRect(v, rh, 1), "POB", thr / sc, pc,
-                    thr.ToString("0.00") + "/" + _useMW.ToString("0.00"), -1, _useMW / sc, new Color(pc.R / 2, pc.G / 2, pc.B / 2));
-                Color bc = _batPct > WarnBatPct ? CGreen : _batPct > land ? CYellow : CRed;
-                Row(f, s, RowRect(v, rh, 2), "BAT", _batPct, bc, (_batPct * 100).ToString("0") + "%", land);
-                // Cargo: how many more tonnes the sun alone carries now (- = overload, paid by
-                // the battery) and how long the battery lasts until the landing threshold.
-                double perT = _mass > 0 ? _hoverMW / (_mass / 1000) : 0;       // MW per tonne of hover
-                double spare = net > 0 ? net / 0.8 : net;                       // MW before the charging loss
-                double moreT = perT > 0 ? spare / perT * _invMult : 0;         // tonnes of items
-                string ct = (_cargo / 1000).ToString("0.0") + "t " + (moreT >= 0 ? "+" : "") + moreT.ToString("0.0") + "t";
-                Color cc = CGreen;
-                if (net < 0)
-                {
-                    double min = (_batPct - land) * _batMax / -net * 60;
-                    ct += " " + Math.Max(0, min).ToString("0") + "min";
-                    cc = min > 30 ? CYellow : CRed;
-                }
-                double maxKg = _rc.GetNaturalGravity().Length() > 0 ? _liftRated * _atmEff / _rc.GetNaturalGravity().Length() : 0;
-                if (_tanks.Count > 0 || _gens.Count > 0)
-                {
-                    string gt = (_o2Fill >= 0 ? "O2 " + (_o2Fill * 100).ToString("0") + "% " : "") + (_h2Fill >= 0 ? "H2 " + (_h2Fill * 100).ToString("0") + "% " : "")
-                        + (_gens.Count > 0 ? (_genOn ? "GEN " : "gen off ") : "")
-                        + "lod " + (_iceKg >= 1000 ? (_iceKg / 1000).ToString("0.0") + "t" : _iceKg.ToString("0") + "kg");
-                    Row(f, s, RowRect(v, rh, 5), "GAZ", -1, _iceKg <= 0 && _gens.Count > 0 ? CRed : _genOn ? CCyan : CGray, gt);
-                }
-                Row(f, s, RowRect(v, rh, 4), "CRG", maxKg > 0 ? _mass / maxKg : 0, cc, ct);
-                Row(f, s, RowRect(v, rh, 3), "+/-", -1, net >= 0 ? CGreen : CRed,
-                    (net >= 0 ? "+" : "") + net.ToString("0.00") + "MW " + (pctMin >= 0 ? "+" : "") + pctMin.ToString("0.0") + "%/min");
+                Txt(f, s, "brak danych", v.Center.X, v.Center.Y, v.Width * 0.8f, rh, CGray, TextAlignment.CENTER);
+                f.Dispose(); return;
             }
-            else Txt(f, s, "brak danych", v.Center.X, v.Center.Y, v.Width * 0.8f, rh, CGray, TextAlignment.CENTER);
+            float pad = v.Width * 0.02f, h = v.Height / 5.6f, h1 = h * 1.6f;
+            float ic = h * 1.4f, ix = v.X + pad + ic / 2, x = v.X + pad * 2 + ic, w = v.Right - pad - x;
+            float y = v.Y + h1 / 2;
+            double net = _batNet;
+            BatRow(f, s, ix, ic, x, w, y, h1);
+
+            // Sun power, then use (thrusters / whole ship) on the same scale.
+            y = v.Y + h1 + h / 2;
+            SunIcon(f, ix, y, h * 0.85f, CSun);
+            double thr = _liftMW + _horizMW, sun = Math.Max(_solarMW, 0.01), hr = _useMW / sun;
+            double sc = Math.Max(Math.Max(sun, _useMW), _solarRatedMW * 0.5);
+            IconBar(f, s, x, y, w, h, _solarMW / sc, 0, CSun, (_solarMW * 1000).ToString("0") + " kW");
+            y += h;
+            Color pc = hr < 0.9 ? CGreen : hr < 1 ? CYellow : CRed;
+            Box(f, "IconEnergy", ix, y, h * 0.8f, h * 0.8f, pc);
+            IconBar(f, s, x, y, w, h, thr / sc, _useMW / sc, pc, (_useMW * 1000).ToString("0") + " kW");
+
+            // Cargo: bar = mass vs what the lift thruster holds; items as the inventory shows (x multiplier ignored) and the spare, same units.
+            y += h;
+            double perT = _mass > 0 ? _hoverMW / (_mass / 1000) : 0;
+            double moreT = perT > 0 ? (net > 0 ? net / 0.8 : net) / perT * _invMult : 0;
+            double g = _rc.GetNaturalGravity().Length(), maxKg = g > 0 ? _liftRated * _atmEff / g : 0;
+            Color cc = moreT >= 0 ? CGreen : CRed;
+            Box(f, "SquareSimple", ix, y, h * 0.75f, h * 0.6f, CSteel);
+            Box(f, "SquareSimple", ix, y, h * 0.61f, h * 0.46f, Color.Black);
+            Box(f, "SquareSimple", ix, y, h * 0.75f, h * 0.1f, CSteel);
+            IconBar(f, s, x, y, w, h, maxKg > 0 ? _mass / maxKg : 0, 0, cc,
+                (_cargo / 1000).ToString("0.0") + "t " + moreT.ToString("+0.0;-0.0;0.0") + "t");
+
+            // Gas: generator lights up when on, O2 / H2 fill, ice left.
+            if (_tanks.Count > 0 || _gens.Count > 0)
+            {
+                y += h;
+                Color gc = _iceKg <= 0 && _gens.Count > 0 ? CRed : _genOn ? CCyan : new Color(70, 70, 70);
+                if (_gens.Count > 0) GenIcon(f, ix, y, h * 0.8f, gc);
+                float cw = w / 3, ih = h * 0.7f;
+                GasCell(f, s, x, y, cw, ih, "IconOxygen", _o2Fill >= 0 ? (_o2Fill * 100).ToString("0") + "%" : "-", CWhite);
+                GasCell(f, s, x + cw, y, cw, ih, "IconHydrogen", _h2Fill >= 0 ? (_h2Fill * 100).ToString("0") + "%" : "-", CWhite);
+                GasCell(f, s, x + cw * 2, y, cw, ih, "MyObjectBuilder_Ore/Ice",
+                    _iceKg >= 1000 ? (_iceKg / 1000).ToString("0.0") + "t" : _iceKg.ToString("0") + "kg", _iceKg <= 0 ? CRed : CWhite);
+            }
             f.Dispose();
+        }
+
+        void GasCell(MySpriteDrawFrame f, IMyTextSurface s, float x, float cy, float w, float ih, string icon, string text, Color c)
+        {
+            Box(f, icon, x + ih / 2, cy, ih, ih, CWhite);
+            Txt(f, s, text, x + ih * 1.15f, cy, w - ih * 1.3f, ih * 0.95f, c, TextAlignment.LEFT);
+        }
+
+        // Gas generator: box with bubbles and a pipe; color = on / off / no ice.
+        void GenIcon(MySpriteDrawFrame f, float cx, float cy, float sz, Color c)
+        {
+            Box(f, "SquareSimple", cx, cy + sz * 0.1f, sz * 0.8f, sz * 0.7f, c);
+            Box(f, "SquareSimple", cx, cy + sz * 0.1f, sz * 0.64f, sz * 0.54f, Color.Black);
+            Box(f, "Circle", cx - sz * 0.13f, cy + sz * 0.2f, sz * 0.2f, sz * 0.2f, c);
+            Box(f, "Circle", cx + sz * 0.12f, cy + sz * 0.05f, sz * 0.14f, sz * 0.14f, c);
+            Box(f, "SquareSimple", cx + sz * 0.2f, cy - sz * 0.3f, sz * 0.12f, sz * 0.2f, c);
+        }
+
+        // Battery: icon fills up; arrow up = charging, down = draining; kW and time on the right.
+        void BatRow(MySpriteDrawFrame f, IMyTextSurface s, float ix, float ic, float x, float w, float y, float h1)
+        {
+            double land = LandThresholdPct(), net = _batNet;
+            Color bc = _batPct > WarnBatPct ? CGreen : _batPct > land ? CYellow : CRed;
+            float bw = ic * 0.88f, bh = h1 * 0.55f, t = Math.Max(2f, bh * 0.1f), bx = ix - ic * 0.04f;
+            Box(f, "SquareSimple", bx, y, bw, bh, CWhite);
+            Box(f, "SquareSimple", bx + bw / 2 + t, y, t * 2, bh * 0.45f, CWhite);
+            Box(f, "SquareSimple", bx, y, bw - 2 * t, bh - 2 * t, Color.Black);
+            float fw = (bw - 4 * t) * (float)MathHelper.Clamp(_batPct, 0, 1);
+            if (fw > 0.5f) Box(f, "SquareSimple", bx - bw / 2 + 2 * t + fw / 2, y, fw, bh - 4 * t, bc);
+            Txt(f, s, (_batPct * 100).ToString("0") + "%", x, y, w * 0.32f, h1 * 0.6f, bc, TextAlignment.LEFT);
+            double k = MathHelper.Clamp(net / Math.Max(_hoverMW * 0.3, 0.02), -1, 1);
+            Color nc = k >= 0 ? Color.Lerp(CYellow, CGreen, (float)Math.Min(1, k * 2)) : Color.Lerp(CYellow, CRed, (float)Math.Min(1, -k * 2));
+            float al = Math.Min(h1 * 0.75f, w * 0.2f);
+            Arrow(f, x + w * 0.44f, y, al, nc, k >= 0 ? 0 : Math.PI);
+            Txt(f, s, (net * 1000).ToString("+0;-0;0") + " kW", x + w, y - h1 * 0.2f, w * 0.42f, h1 * 0.38f, nc, TextAlignment.RIGHT);
+            if (Math.Abs(net) > 0.002)
+                Txt(f, s, net > 0 ? "pelna " + Dur((1 - _batPct) * _batMax / net * 60) : "zostalo " + Dur((_batPct - land) * _batMax / -net * 60),
+                    x + w, y + h1 * 0.2f, w * 0.42f, h1 * 0.34f, CWhite, TextAlignment.RIGHT);
         }
 
         void HudState(IMyTextSurface s)
@@ -1290,7 +1333,7 @@ namespace ScriptingClass
             float l = (float)MathHelper.Clamp(layer, 0, 1) * bw, r = (float)MathHelper.Clamp(ratio, 0, 1) * bw;
             if (l > 0.5f) Box(f, "SquareSimple", x + l / 2, cy, l, bh, new Color(c.R / 2, c.G / 2, c.B / 2));
             if (r > 0.5f) Box(f, "SquareSimple", x + r / 2, cy, r, bh, c);
-            Txt(f, s, text, x + w, cy, w * 0.41f, h * 0.68f, c, TextAlignment.RIGHT);
+            Txt(f, s, text, x + w, cy, w * 0.41f, h * 0.8f, c, TextAlignment.RIGHT);
         }
 
         // Everything on one screen: energy with icons on the left, sun compass on the right.
@@ -1314,24 +1357,8 @@ namespace ScriptingClass
             float x = v.X + pad * 2 + ic, w = v.X + v.Width * 0.6f - x; // values
             float y = v.Y + h1 / 2;
 
-            // Battery: icon fills up; arrow up = charging, down = draining.
             double land = LandThresholdPct(), net = _batNet;
-            Color bc = _batPct > WarnBatPct ? CGreen : _batPct > land ? CYellow : CRed;
-            float bw = ic * 0.88f, bh = h1 * 0.55f, t = Math.Max(2f, bh * 0.1f), bx = ix - ic * 0.04f;
-            Box(f, "SquareSimple", bx, y, bw, bh, CWhite);
-            Box(f, "SquareSimple", bx + bw / 2 + t, y, t * 2, bh * 0.45f, CWhite);
-            Box(f, "SquareSimple", bx, y, bw - 2 * t, bh - 2 * t, Color.Black);
-            float fw = (bw - 4 * t) * (float)MathHelper.Clamp(_batPct, 0, 1);
-            if (fw > 0.5f) Box(f, "SquareSimple", bx - bw / 2 + 2 * t + fw / 2, y, fw, bh - 4 * t, bc);
-            Txt(f, s, (_batPct * 100).ToString("0") + "%", x, y, w * 0.32f, h1 * 0.6f, bc, TextAlignment.LEFT);
-            double k = MathHelper.Clamp(net / Math.Max(_hoverMW * 0.3, 0.02), -1, 1);
-            Color nc = k >= 0 ? Color.Lerp(CYellow, CGreen, (float)Math.Min(1, k * 2)) : Color.Lerp(CYellow, CRed, (float)Math.Min(1, -k * 2));
-            float al = Math.Min(h1 * 0.75f, w * 0.2f);
-            Arrow(f, x + w * 0.44f, y, al, nc, k >= 0 ? 0 : Math.PI);
-            Txt(f, s, (net * 1000).ToString("+0;-0;0") + " kW", x + w, y - h1 * 0.2f, w * 0.42f, h1 * 0.38f, nc, TextAlignment.RIGHT);
-            if (Math.Abs(net) > 0.002)
-                Txt(f, s, net > 0 ? "pelna " + Dur((1 - _batPct) * _batMax / net * 60) : "zostalo " + Dur((_batPct - land) * _batMax / -net * 60),
-                    x + w, y + h1 * 0.2f, w * 0.42f, h1 * 0.34f, CWhite, TextAlignment.RIGHT);
+            BatRow(f, s, ix, ic, x, w, y, h1);
 
             // Sun power, then use (thrusters / whole ship) on the same scale.
             y = v.Y + h1 + h / 2;
@@ -1385,29 +1412,54 @@ namespace ScriptingClass
         void HudFlight(IMyTextSurface s)
         {
             RectangleF v; float rh;
-            var f = Frame(s, "LOT", CCyan, 5, out v, out rh);
-            if (Live)
+            var f = Frame(s, "LOT", CCyan, 4, out v, out rh);
+            if (!Live)
             {
-                Row(f, s, RowRect(v, rh, 0), "V", _speed / MaxSpeed, CWhite, _speed.ToString("0") + "/" + _vCmd.ToString("0"));
-                Row(f, s, RowRect(v, rh, 1), "PION", -1, Math.Abs(_vVert) > DescentSpeed * 1.5 ? CRed : CWhite, _vVert.ToString("+0.0;-0.0") + "m/s");
-                var r = RowRect(v, rh, 2);
-                if (_sunDir)
-                {
-                    // Arrow = sun direction seen from above (up = ship's nose).
-                    float sz = r.Height * 0.7f;
-                    f.Add(new MySprite(SpriteType.TEXTURE, "Triangle", new Vector2(r.X + r.Width * 0.12f, r.Center.Y), new Vector2(sz * 0.7f, sz), CSun, null, TextAlignment.CENTER, (float)MathHelper.ToRadians(SunBearing())));
-                    double err = _zenithDeg - SunZenithDeg;
-                    if (_sunLow) Row(f, s, r, "", -1, CRed, _zenithDeg.ToString("0") + "\u00b0 za nisko");
-                    else Row(f, s, r, "", -1, Math.Abs(err) <= SunDeadbandDeg ? CGreen : CYellow, _zenithDeg.ToString("0") + "\u00b0 od pionu");
-                }
-                else if (_sunLow) Row(f, s, r, "SL", -1, CRed, _zenithDeg.ToString("0") + "\u00b0 za nisko");
-                else Row(f, s, r, "SL", -1, CGray, "slonce niepewne");
-                // Sea-level altitude + air: thin air cuts the lift thrusters' maximum (climb reserve).
-                Row(f, s, RowRect(v, rh, 4), "NPM", _atmEff, _atmEff > 0.8 ? CGreen : _atmEff > 0.6 ? CYellow : CRed,
-                    _altSea.ToString("0") + "m " + (_atmEff * 100).ToString("0") + "%");
-                Row(f, s, RowRect(v, rh, 3), "PRZ", _tiltDeg / 30, _tiltDeg > 20 ? CRed : _tiltDeg > 10 ? CYellow : CGreen, _tiltDeg.ToString("0") + "\u00b0");
+                Txt(f, s, "brak danych", v.Center.X, v.Center.Y, v.Width * 0.8f, rh, CGray, TextAlignment.CENTER);
+                f.Dispose(); return;
             }
-            else Txt(f, s, "brak danych", v.Center.X, v.Center.Y, v.Width * 0.8f, rh, CGray, TextAlignment.CENTER);
+            float pad = v.Width * 0.02f, h = rh, ic = h * 1.1f, ix = v.X + pad + ic / 2, x = v.X + pad * 2 + ic, w = v.Right - pad - x;
+            float th = h * 0.8f, y = v.Y + h / 2;
+
+            // Speed / target and climb / sink in one line.
+            Arrow(f, ix, y, h * 0.75f, CWhite, Math.PI / 2);
+            Txt(f, s, _speed.ToString("0") + (_st == St.Chase ? "/" + _vCmd.ToString("0") : ""), x, y, w * 0.45f, th, CWhite, TextAlignment.LEFT);
+            bool level = Math.Abs(_vVert) < 0.3;
+            Color vc = level ? CGray : _vVert > 0 ? CGreen : _vVert < -DescentSpeed * 1.5 ? CRed : CYellow;
+            if (level) Box(f, "SquareSimple", x + w * 0.58f, y, h * 0.5f, h * 0.13f, vc);
+            else Arrow(f, x + w * 0.58f, y, h * 0.75f, vc, _vVert > 0 ? 0 : Math.PI);
+            Txt(f, s, Math.Abs(_vVert).ToString("0.0"), x + w, y, w * 0.34f, th, vc, TextAlignment.RIGHT);
+
+            // Sun: small compass (up = nose), hint and angle from vertical.
+            y += h;
+            Box(f, "CircleHollow", ix, y, h * 0.85f, h * 0.85f, CSteel);
+            if (_sunDir)
+            {
+                double b = SunBearing(), ab = Math.Abs(b), rad = MathHelper.ToRadians(b);
+                Color dc = _sunLow ? CRed : ab <= 10 ? CGreen : CSun;
+                Arrow(f, ix, y, h * 0.5f, dc, rad);
+                SunIcon(f, ix + (float)Math.Sin(rad) * h * 0.42f, y - (float)Math.Cos(rad) * h * 0.42f, h * 0.3f, _cloud ? CGray : CSun);
+                Txt(f, s, ab <= 10 ? "PROSTO" : ab >= 170 ? "ZAWROC" : (b < 0 ? "LEWO " : "PRAWO ") + ab.ToString("0") + "\u00b0", x, y, w * 0.55f, th, dc, TextAlignment.LEFT);
+            }
+            else Txt(f, s, "slonce ?", x, y, w * 0.55f, th, CGray, TextAlignment.LEFT);
+            if (_sunDir || _sunLow)
+                Txt(f, s, _zenithDeg.ToString("0") + "\u00b0", x + w, y, w * 0.4f, th,
+                    _sunLow ? CRed : Math.Abs(_zenithDeg - SunZenithDeg) <= SunDeadbandDeg ? CGreen : CYellow, TextAlignment.RIGHT);
+
+            // Tilt: the bar leans like the ship.
+            y += h;
+            Color tc = _tiltDeg > 20 ? CRed : _tiltDeg > 10 ? CYellow : CGreen;
+            Box(f, "SquareSimple", ix, y, h * 0.9f, h * 0.14f, tc, MathHelper.ToRadians(Math.Min(_tiltDeg, 60)));
+            Box(f, "Triangle", ix, y + h * 0.2f, h * 0.3f, h * 0.25f, CGray);
+            IconBar(f, s, x, y, w, h, _tiltDeg / 30, 0, tc, _tiltDeg.ToString("0") + "\u00b0");
+
+            // Sea-level altitude + air: thin air cuts the lift thrusters' maximum.
+            y += h;
+            Box(f, "Triangle", ix - h * 0.18f, y, h * 0.7f, h * 0.6f, CCyan);
+            Box(f, "Triangle", ix + h * 0.25f, y + h * 0.1f, h * 0.5f, h * 0.4f, CCyan);
+            Color ac = _atmEff > 0.8 ? CGreen : _atmEff > 0.6 ? CYellow : CRed;
+            Txt(f, s, _altSea.ToString("0") + "m", x, y, w * 0.42f, th, CCyan, TextAlignment.LEFT);
+            Txt(f, s, "pow " + (_atmEff * 100).ToString("0") + "%", x + w, y, w * 0.5f, th, ac, TextAlignment.RIGHT);
             f.Dispose();
         }
 
