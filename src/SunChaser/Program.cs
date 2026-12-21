@@ -64,7 +64,8 @@ namespace ScriptingClass
         readonly Dictionary<long, LightState> _saved = new Dictionary<long, LightState>();
         IMySoundBlock _sound;
         readonly StringBuilder _sb = new StringBuilder();
-        string _missing = "", _status = "";
+        string _missing = "", _status = "", _text = "";
+        double _stillSince = -1, _time;
 
         // sun
         double _solarMW, _solarRatedMW, _zenithDeg;
@@ -83,6 +84,37 @@ namespace ScriptingClass
             Runtime.UpdateFrequency = UpdateFrequency.Update10;
             Refresh();
             ReleaseAll();
+            RestoreLights(Storage);   // alarm was on during a recompile / reload
+            Storage = "";
+        }
+
+        public void Save()
+        {
+            // Alarm lights' own colors, so a recompile can put them back.
+            _sb.Clear();
+            foreach (var kv in _saved)
+            {
+                var l = kv.Value;
+                _sb.Append(kv.Key).Append(',').Append(l.C.PackedValue).Append(',').Append(l.On ? 1 : 0)
+                   .Append(',').Append(l.Interval).Append(',').Append(l.Length).Append(';');
+            }
+            Storage = _sb.ToString();
+        }
+
+        void RestoreLights(string data)
+        {
+            if (string.IsNullOrEmpty(data)) return;
+            var items = data.Split(';');
+            for (int i = 0; i < items.Length; i++)
+            {
+                var f = items[i].Split(',');
+                long id; uint c; float iv, ln;
+                if (f.Length < 5 || !long.TryParse(f[0], out id) || !uint.TryParse(f[1], out c)
+                    || !float.TryParse(f[3], out iv) || !float.TryParse(f[4], out ln)) continue;
+                var l = GridTerminalSystem.GetBlockWithId(id) as IMyLightingBlock;
+                if (l == null) continue;
+                l.Color = new Color(c); l.Enabled = f[2] == "1"; l.BlinkIntervalSeconds = iv; l.BlinkLength = ln;
+            }
         }
 
         public void Main(string arg, UpdateType u)
@@ -90,6 +122,7 @@ namespace ScriptingClass
             arg = (arg ?? "").Trim().ToLowerInvariant();
             if (arg.Length > 0) Command(arg);
             _run++;
+            _time += Runtime.TimeSinceLastRun.TotalSeconds;
             if (_run % 360 == 0) Refresh();
 
             if (_rc != null && !_rc.Closed)
@@ -99,8 +132,15 @@ namespace ScriptingClass
                 if (_st == St.Descend || _st == St.Flare) LandTick();
                 Chutes();
             }
+            else if (_st != St.Off)
+            {
+                // RC destroyed or removed: hand control back at once.
+                ReleaseAll(); _st = St.Off; _status = "brak RC - stop";
+            }
             Alarm(_st == St.Descend || _st == St.Flare || (_st == St.Chase && _alarm));
             if (_run % 6 == 0) Show();
+            Echo(_text);   // the PB clears Echo every run
+            Echo("Runtime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
         }
 
         void Command(string arg)
@@ -110,7 +150,7 @@ namespace ScriptingClass
                 case "refresh": Refresh(); _status = "odswiezono"; break;
                 case "stop": ReleaseAll(); SetState(St.Off); _status = "stop"; break;
                 case "land":
-                    if (_rc == null) { _status = "brak RC"; break; }
+                    if (_rc == null || _rc.Closed) { _status = "brak RC"; break; }
                     SetState(St.Descend); _status = "laduje (reczne)"; break;
                 case "start": Start(); break;
                 default: _status = "nieznane: " + arg; break;
@@ -266,9 +306,11 @@ namespace ScriptingClass
             return p.BlockDefinition.SubtypeId.Contains("Corner") ? mw / 2 : mw;
         }
 
-        // A panel gives rated x max(0, n.s). Panels facing opposite ways along
-        // the same axis are never lit together, so the sun component along an
-        // axis is r(+axis) - r(-axis). Axes = the Remote Control's frame.
+        // Panels are two-sided: output = rated x |n.s| x unshaded part. A wall
+        // panel flush on the hull only gets light on its outer face, so the sun
+        // component along an axis is r(+side) - r(-side), where the side comes
+        // from WHERE the panel sits (relative to the center of mass), not from
+        // which way the block was rotated. Axes = the Remote Control's frame.
         void SolveSun()
         {
             _solarMW = _solarRatedMW = 0;
@@ -288,8 +330,14 @@ namespace ScriptingClass
                 _solarMW += p.MaxOutput;
                 if (p.BlockDefinition.SubtypeId.Contains("Corner")) continue;
                 Vector3D n = p.WorldMatrix.Forward;
-                for (int k = 0; k < 6; k++)
-                    if (Vector3D.Dot(n, axis[k]) > 0.9) { sum[k] += p.MaxOutput / rated; cnt[k]++; break; }
+                Vector3D off = p.GetPosition() - _rc.CenterOfMass;
+                for (int k = 0; k < 6; k += 2)
+                {
+                    if (Math.Abs(Vector3D.Dot(n, axis[k])) < 0.9) continue;
+                    int side = Vector3D.Dot(off, axis[k]) >= 0 ? k : k + 1;
+                    sum[side] += p.MaxOutput / rated; cnt[side]++;
+                    break;
+                }
             }
             double[] r = new double[6];
             for (int k = 0; k < 6; k++) r[k] = cnt[k] > 0 ? sum[k] / cnt[k] : 0;
@@ -312,14 +360,17 @@ namespace ScriptingClass
 
         void Start()
         {
-            if (_rc == null) { _status = "brak RC"; return; }
+            if (_rc == null || _rc.Closed) { _status = "brak RC"; return; }
+            ReleaseAll();          // e.g. start during a descent: drop the lift override
+            _st = St.Off;
+            Measure(); SolveSun(); // fresh data, also in the first second after a recompile
             if (!_hasGrav) { _status = "brak grawitacji"; return; }
+            if (_batPct < LandThresholdPct()) { SetState(St.Descend); _status = "za malo baterii - laduje"; return; }
             if (!_sunOk) { _status = "nie widze slonca"; return; }
             _cruiseR = Vector3D.Distance(_rc.GetPosition(), _center);
             _vCmd = _speed;
             _wpDir = _sunHoriz;
             _wp = Vector3D.Zero;
-            if (_batPct < LandThresholdPct()) { SetState(St.Descend); _status = "za malo baterii - laduje"; return; }
             _st = St.Chase;
             _status = "gonie slonce";
         }
@@ -372,13 +423,26 @@ namespace ScriptingClass
             if (_st == St.Descend && (_altSurface < FlareAlt || GroundClose())) _st = St.Flare;
             bool locked = false;
             for (int i = 0; i < _gears.Count; i++) if (!_gears[i].Closed && _gears[i].IsLocked) locked = true;
-            if (locked || (_altSurface < 3 && _speed < 0.3)) { SetState(St.Landed); _status = "wyladowal"; return; }
+            for (int i = 0; i < _gears.Count; i++)
+                if (!_gears[i].Closed && _gears[i].LockMode == LandingGearMode.ReadyToLock) _gears[i].Lock();
+            // Standing still in FLARE for 2 s counts as landed (gear may be low on the hull).
+            bool still = _st == St.Flare && Math.Abs(_vVert) < 0.2 && _speed < 0.3;
+            if (!still) _stillSince = -1; else if (_stillSince < 0) _stillSince = _time;
+            if (locked || (still && _time - _stillSince > 2)) { SetState(St.Landed); _status = "wyladowal"; return; }
 
             double liftMax = 0;
             for (int i = 0; i < _lift.Count; i++) if (_lift[i].IsWorking) liftMax += _lift[i].MaxEffectiveThrust;
-            if (liftMax <= 0) return;
+            if (liftMax <= 0)
+            {
+                // Tilted too far: no thruster counts as lift - drop the override.
+                for (int i = 0; i < _thr.Count; i++) if (!_thr[i].Closed) _thr[i].ThrustOverridePercentage = 0;
+                return;
+            }
             double hover = _mass * _rc.GetNaturalGravity().Length() / liftMax;
             double target = _st == St.Flare ? -FlareSpeed : -DescentSpeed;
+            // Brake the forward speed first (dampeners), then go down.
+            double hSpeed = Math.Sqrt(Math.Max(0, _speed * _speed - _vVert * _vVert));
+            if (_st == St.Descend && hSpeed > 5) target = 0;
             // 0 would mean "no override" in SE, so keep at least 1 %.
             float f = (float)MathHelper.Clamp(hover + 0.05 * (target - _vVert), 0.01, 1);
             for (int i = 0; i < _lift.Count; i++) _lift[i].ThrustOverridePercentage = f;
@@ -467,10 +531,8 @@ namespace ScriptingClass
                 _sb.Append("Przechyl ").Append(_tiltDeg.ToString("0")).Append(" st\n");
             }
             else if (_rc != null) _sb.Append("brak grawitacji\n");
-            string text = _sb.ToString();
-            for (int i = 0; i < _screens.Count; i++) _screens[i].WriteText(text);
-            Echo(text);
-            Echo("Runtime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
+            _text = _sb.ToString();
+            for (int i = 0; i < _screens.Count; i++) _screens[i].WriteText(_text);
         }
 
         //Copy to here

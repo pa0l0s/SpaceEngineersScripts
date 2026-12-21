@@ -32,7 +32,7 @@ Z wyliczeń na danych gry: duży panel (160 kW, 517 kg) utrzymuje ok. 6,3 t stat
 ## Ograniczenia
 
 - PB: C# 6, limit 100 000 znaków (do gry przez `tools/pbmin.py`), wzorzec Update10 + małe zadania jak w innych skryptach repo.
-- API PB nie podaje kierunku słońca. Wylicza się go z `MaxOutput` paneli: moc panelu ≈ moc nominalna × max(0, n·s), gdzie n to normalna panelu (dla paneli w grze `PanelOrientation` = (0,0,-1), czyli `WorldMatrix.Forward` bloku), a s to kierunek na słońce.
+- API PB nie podaje kierunku słońca. Wylicza się go z `MaxOutput` paneli: moc panelu ≈ moc nominalna × |n·s| × niezasłonięta część (panele w grze są dwustronne, `TwoSidedPanel`; wewnętrzną stronę paneli ściennych zasłania kadłub, a strona osi wynika z położenia panelu względem środka masy), gdzie n to normalna panelu (dla paneli w grze `PanelOrientation` = (0,0,-1), czyli `WorldMatrix.Forward` bloku), a s to kierunek na słońce.
 - Panele: płasko na dachu (główna moc, wysokość słońca) + pionowe na 4 bokach statku (strona świata). Nic nie może wystawać nad bocznymi panelami. Dokładnie pod słońcem panele pionowe dają ~0, stąd utrzymywanie słońca 15° od zenitu.
 - Moc nominalna paneli (API jej nie podaje) z tabeli jak w BastionCopterHUD: large 160 kW, small 40 kW, narożne/skośne połowa.
 
