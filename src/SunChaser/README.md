@@ -63,6 +63,14 @@ Fotel z 1-2 ekranami (np. Suspended Control Seat) dostaje jeden wspólny widok z
 - **Środek - stan:** nazwa stanu (miga na czerwono przy alarmie), komunikat lub brak bloku, prędkość / zadana, wysokość.
 - **Prawy - LOT:** V = prędkość / zadana, PION = prędkość pionowa, strzałka = kierunek słońca widziany z góry (w górę = dziób) i kąt od pionu (zielony w strefie martwej), PRZ = przechył.
 
+## Dokowanie (konektor)
+
+- Podłączony konektor + nikt nie siedzi za sterami: baterie na Recharge, do 99%.
+- Siadasz do fotela, odłączasz konektor albo bateria jest pełna: baterie na Auto.
+- `undock` - najpierw baterie na Auto, potem odłączenie konektora. Używaj go, gdy odłączasz statek nie siedząc w fotelu.
+- Po odłączeniu skrypt zawsze zamienia Recharge na Auto. Wyłączysz to wszystko przez `DockCharge = false`.
+- `start` i `eco` nie działają, dopóki statek jest zadokowany.
+
 ## Ekran `[SunChaser]`
 
 Stan, moc słońca / nominalna, moc zawisu, bateria i próg lądowania, kąt słońca od pionu i jego kierunek względem dziobu (0 = przed nosem, + w prawo), prędkość aktualna / zadana, wysokość i prędkość pionowa, moc thrusterów nośnych i poziomych, przechył.

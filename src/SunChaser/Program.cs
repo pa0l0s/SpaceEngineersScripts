@@ -66,6 +66,7 @@ namespace ScriptingClass
         const string ScreenTag = "[SunChaser]";
         static readonly Color AlarmColor = new Color(255, 90, 0);
         static readonly bool CockpitHud = true; // graphic HUD on the main cockpit's screens 1-3 (industrial: the 3 top ones)
+        static readonly bool DockCharge = true;  // docked and nobody at the controls = batteries on Recharge, else Auto
         const double CloudMemorySec = 600;      // storm: fly by the remembered sun at most this long
         const int HudFirstSurface = 0;          // first of the 3 cockpit screens used
         // ----------------------
@@ -92,6 +93,11 @@ namespace ScriptingClass
         readonly List<IMyTerminalBlock> _tmp = new List<IMyTerminalBlock>();
         readonly Dictionary<long, LightState> _saved = new Dictionary<long, LightState>();
         IMySoundBlock _sound;
+        readonly List<IMyShipConnector> _cons = new List<IMyShipConnector>();
+        readonly List<IMyShipController> _ctrl = new List<IMyShipController>();
+        bool _docked, _dockFull;
+        int _undockRun = -1;   // run in which `undock` lets go
+        string _dockMsg = "";
         readonly List<IMyGyro> _gyros = new List<IMyGyro>();
         readonly List<IMyThrust> _ecoOff = new List<IMyThrust>();   // brake thrusters ECO switched off
         bool _eco, _high = StartHigh;
@@ -130,6 +136,7 @@ namespace ScriptingClass
         double _iceKg;
         double _useMW, _o2Fill = -1, _h2Fill = -1;   // whole-ship consumption; tank fill (-1 = no tank)
         bool _genOn, _genKnown;
+        double _invMult = 1;   // server inventory multiplier: kg of items per kg the ship feels
         double _cargo, _weight, _liftRated;   // kg, N, N (lift thrusters' thrust in dense air)
         double _altSea, _atmEff;   // m above sea level; lift thrusters' effective / rated thrust (air density)
         double _batNet;   // MW into storage (+ = charging), measured from the stored energy
@@ -199,6 +206,7 @@ namespace ScriptingClass
             // Blocks again every 15 s; every 2 s while a rebuilt key block is missing.
             if (_run % 90 == 0 || (_run % 12 == 0 && KeyBlockGone())) Refresh();
 
+            DockTick();
             if (_rc != null && !_rc.Closed)
             {
                 Measure();
@@ -228,6 +236,7 @@ namespace ScriptingClass
                 case "land":
                     if (_rc == null || _rc.Closed) { _status = "brak RC"; break; }
                     SetState(St.Descend); _status = "laduje (reczne)"; break;
+                case "undock": Undock(); break;
                 case "start": Start(false); break;
                 case "eco": case "start eco": Start(true); break;
                 case "wysoko": case "high": _high = true; _wp = Vector3D.Zero; _status = "tryb: wysoko (" + (TargetAtmEff * 100).ToString("0") + "% ciagu)"; break;
@@ -291,16 +300,86 @@ namespace ScriptingClass
         // Blocks
         // =====================================================================
 
+        // =====================================================================
+        // Docking: charge from the station, never leave with a dead battery
+        // =====================================================================
+
+        bool Docked()
+        {
+            for (int i = 0; i < _cons.Count; i++)
+            {
+                var c = _cons[i];
+                if (c.Closed || c.Status != MyShipConnectorStatus.Connected) continue;
+                if (c.OtherConnector != null && c.OtherConnector.CubeGrid != c.CubeGrid) return true;
+            }
+            return false;
+        }
+
+        static void Charge(IMyBatteryBlock b, ChargeMode m)
+        {
+            if (!b.Closed && b.ChargeMode != m) b.ChargeMode = m;
+        }
+
+        // A battery on Recharge gives no power: undocked like that the thrusters take what
+        // the sun gives, the PB dies and cannot switch it back. So Recharge only while
+        // nobody sits at the controls - whoever flies off sits down first.
+        void DockTick()
+        {
+            if (_undockRun >= 0)   // `undock`: batteries already on Auto, let go one run later
+            {
+                for (int i = 0; i < _bats.Count; i++) Charge(_bats[i], ChargeMode.Auto);
+                if (_run == _undockRun) for (int i = 0; i < _cons.Count; i++) if (!_cons[i].Closed) _cons[i].Disconnect();
+                if (_run >= _undockRun + 2) _undockRun = -1;
+                return;
+            }
+            if (!DockCharge) return;
+            bool was = _docked;
+            _docked = Docked();
+            if (!_docked)
+            {
+                // Also after a recompile or a blackout: flying on Recharge is never right.
+                for (int i = 0; i < _bats.Count; i++)
+                    if (!_bats[i].Closed && _bats[i].ChargeMode == ChargeMode.Recharge) _bats[i].ChargeMode = ChargeMode.Auto;
+                _dockFull = false; _dockMsg = "";
+                return;
+            }
+            if (_st != St.Off) SetState(St.Off);
+            if (!was) _status = "";
+
+            double stored = 0, max = 0;
+            for (int i = 0; i < _bats.Count; i++)
+            {
+                var b = _bats[i];
+                if (b.Closed || !b.IsFunctional) continue;
+                stored += b.CurrentStoredPower; max += b.MaxStoredPower;
+            }
+            double pct = max > 0 ? stored / max : 1;
+            _dockFull = pct > (_dockFull ? 0.95 : 0.99);
+            bool pilot = false;
+            for (int i = 0; i < _ctrl.Count; i++) if (!_ctrl[i].Closed && _ctrl[i].IsUnderControl) pilot = true;
+            bool charge = !_dockFull && !pilot;
+            for (int i = 0; i < _bats.Count; i++) Charge(_bats[i], charge ? ChargeMode.Recharge : ChargeMode.Auto);
+            _dockMsg = _dockFull ? "bateria pelna" : charge ? "laduje baterie" : "wstan z fotela - naladuje";
+        }
+
+        // Safe undocking: batteries on Auto first, then let go.
+        void Undock()
+        {
+            _undockRun = _run + 2;   // Main adds 1 before DockTick
+            _status = "odlaczono";
+        }
+
         // A seat, RC, camera or screen was removed (rebuild): look for the new one soon.
         bool KeyBlockGone()
         {
+            for (int i = 0; i < _cons.Count; i++) if (_cons[i].Closed) return true;
             return _rc == null || _rc.Closed || _pit == null || _pit.Closed || (CockpitHud && _hud.Count == 0)
                 || (TerrainFollow && (_camF == null || _camF.Closed)) || (_camD != null && _camD.Closed);
         }
 
         void Refresh()
         {
-            _rc = null; _pit = null; _sound = null;
+            _rc = null; _pit = null; _sound = null; _cons.Clear(); _ctrl.Clear();
             _panels.Clear(); _thr.Clear(); _bats.Clear(); _lights.Clear(); _chutes.Clear();
             _sensors.Clear(); _gears.Clear(); _screens.Clear(); _cams.Clear(); _gyros.Clear(); _prod.Clear(); _gens.Clear(); _tanks.Clear(); _inv.Clear(); _genKnown = false;
             _tmp.Clear();
@@ -310,6 +389,7 @@ namespace ScriptingClass
                 var b = _tmp[i];
                 bool tagged = b.CustomName.Contains(Tag);
                 if (b.HasInventory) _inv.Add(b);
+                var ct = b as IMyShipController; if (ct != null) _ctrl.Add(ct);
                 var rc = b as IMyRemoteControl;
                 if (rc != null) { if (_rc == null) _rc = rc; continue; }
                 var sc = b as IMyShipController;
@@ -320,6 +400,7 @@ namespace ScriptingClass
                     if (sp != null && sp.SurfaceCount > 0) _screens.Add(sp.GetSurface(0));
                 }
                 if (sc != null) continue;
+                var con = b as IMyShipConnector; if (con != null) { _cons.Add(con); continue; }
                 var cam = b as IMyCameraBlock; if (cam != null) { _cams.Add(cam); continue; }
                 var gy = b as IMyGyro; if (gy != null) { _gyros.Add(gy); continue; }
                 var pp = b as IMyPowerProducer; if (pp != null && !(b is IMyBatteryBlock)) _prod.Add(pp);
@@ -386,7 +467,9 @@ namespace ScriptingClass
             _rc.TryGetPlanetPosition(out _center);
             var sm = _rc.CalculateShipMass();
             _mass = sm.PhysicalMass;
-            _cargo = Math.Max(0, sm.PhysicalMass - sm.BaseMass);   // inventories, server multiplier included
+            double felt = sm.PhysicalMass - sm.BaseMass;
+            if (felt > 5) _invMult = MathHelper.Clamp((sm.TotalMass - sm.BaseMass) / felt, 1, 100);   // empty ship: keep the last one
+            _cargo = Math.Max(0, sm.TotalMass - sm.BaseMass);   // kg of items, as the inventory shows
             _tiltDeg = MathHelper.ToDegrees(Math.Acos(MathHelper.Clamp(Vector3D.Dot(_rc.WorldMatrix.Up, _up), -1, 1)));
 
             // Lift = thrusters pushing up against gravity; horizontal = pushing sideways.
@@ -585,6 +668,7 @@ namespace ScriptingClass
         void Start(bool eco)
         {
             if (_rc == null || _rc.Closed) { _status = "brak RC"; return; }
+            if (Docked()) { _status = "najpierw odlacz konektor (undock)"; return; }
             ReleaseAll();          // e.g. start during a descent: drop the lift override
             _st = St.Off;
             Measure(); SolveSun(); // fresh data, also in the first second after a recompile
@@ -1008,6 +1092,7 @@ namespace ScriptingClass
             _sb.Clear();
             _sb.Append("SunChaser: ").Append(StName[(int)_st]).Append('\n');
             if (_status.Length > 0) _sb.Append(_status).Append('\n');
+            if (_docked) _sb.Append("Zadokowany: ").Append(_dockMsg).Append('\n');
             _sb.Append(_missing);
             if (_rc != null && _hasGrav)
             {
@@ -1123,7 +1208,7 @@ namespace ScriptingClass
                 // the battery) and how long the battery lasts until the landing threshold.
                 double perT = _mass > 0 ? _hoverMW / (_mass / 1000) : 0;       // MW per tonne of hover
                 double spare = net > 0 ? net / 0.8 : net;                       // MW before the charging loss
-                double moreT = perT > 0 ? spare / perT : 0;
+                double moreT = perT > 0 ? spare / perT * _invMult : 0;         // tonnes of items
                 string ct = (_cargo / 1000).ToString("0.0") + "t " + (moreT >= 0 ? "+" : "") + moreT.ToString("0.0") + "t";
                 Color cc = CGreen;
                 if (net < 0)
@@ -1152,8 +1237,8 @@ namespace ScriptingClass
         {
             RectangleF v; float rh;
             bool alarm = _st == St.Descend || _st == St.Flare || (_st == St.Chase && _alarm);
-            var f = Frame(s, _st == St.Chase && _eco ? "GONI SLONCE ECO" : StName[(int)_st], alarm && _run % 12 < 6 ? CRed : StColor[(int)_st], 3, out v, out rh);
-            string msg = _missing.Length > 0 ? _missing.Split('\n')[0] : _status;
+            var f = Frame(s, _docked ? "ZADOKOWANY" : _st == St.Chase && _eco ? "GONI SLONCE ECO" : StName[(int)_st], alarm && _run % 12 < 6 ? CRed : _docked ? CCyan : StColor[(int)_st], 3, out v, out rh);
+            string msg = _missing.Length > 0 ? _missing.Split('\n')[0] : _status.Length > 0 ? _status : _dockMsg;
             if (msg.Length > 0) Txt(f, s, msg, v.Center.X, RowRect(v, rh, 0).Center.Y, v.Width * 0.92f, rh * 0.6f, _missing.Length > 0 ? CRed : CWhite, TextAlignment.CENTER);
             if (Live)
             {
@@ -1213,11 +1298,11 @@ namespace ScriptingClass
         {
             RectangleF v; float rh;
             bool alarm = _st == St.Descend || _st == St.Flare || (_st == St.Chase && _alarm);
-            string title = StName[(int)_st];
+            string title = _docked ? "ZADOKOWANY" : StName[(int)_st];
             if (_st == St.Chase) title += (_eco ? " ECO" : "") + (_high ? " W" : " N");   // W = wysoko, N = nisko
-            var f = Frame(s, title, alarm && _run % 12 < 6 ? CRed : StColor[(int)_st], 6, out v, out rh);
+            var f = Frame(s, title, alarm && _run % 12 < 6 ? CRed : _docked ? CCyan : StColor[(int)_st], 6, out v, out rh);
             float pad = v.Width * 0.02f, my = v.Bottom - rh / 2;
-            string msg = _missing.Length > 0 ? _missing.Split('\n')[0] : _status;
+            string msg = _missing.Length > 0 ? _missing.Split('\n')[0] : _status.Length > 0 ? _status : _dockMsg;
             if (msg.Length > 0) Txt(f, s, msg, v.X + pad, my, v.Width * 0.64f, rh * 0.75f, _missing.Length > 0 ? CRed : CWhite, TextAlignment.LEFT);
             if (!Live)
             {
@@ -1271,9 +1356,9 @@ namespace ScriptingClass
             Txt(f, s, Math.Abs(_vVert).ToString(level ? "0" : "0.0"), x + w * 0.47f, y, w * 0.15f, h * 0.6f, vc, TextAlignment.LEFT);
             Txt(f, s, _speed.ToString("0") + (_st == St.Chase ? "/" + _vCmd.ToString("0") : "") + " m/s", x + w, y, w * 0.35f, h * 0.68f, CWhite, TextAlignment.RIGHT);
 
-            // Tonnes the sun alone can still carry (- = the battery pays).
+            // Tonnes of items the sun alone can still carry (- = the battery pays).
             double perT = _mass > 0 ? _hoverMW / (_mass / 1000) : 0;
-            double moreT = perT > 0 ? (net > 0 ? net / 0.8 : net) / perT : 0;
+            double moreT = perT > 0 ? (net > 0 ? net / 0.8 : net) / perT * _invMult : 0;
             Txt(f, s, "zapas " + moreT.ToString("+0.0;-0.0;0.0") + "t", v.Right - pad, my, v.Width * 0.3f, rh * 0.75f, moreT >= 0 ? CGreen : CRed, TextAlignment.RIGHT);
 
             // Compass seen from above: up = ship's nose, the sun sits on the ring.
