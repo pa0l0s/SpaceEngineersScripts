@@ -66,6 +66,7 @@ namespace ScriptingClass
         const string ScreenTag = "[SunChaser]";
         static readonly Color AlarmColor = new Color(255, 90, 0);
         static readonly bool CockpitHud = true; // graphic HUD on the main cockpit's screens 1-3 (industrial: the 3 top ones)
+        const double CloudMemorySec = 600;      // storm: fly by the remembered sun at most this long
         const int HudFirstSurface = 0;          // first of the 3 cockpit screens used
         // ----------------------
 
@@ -113,6 +114,12 @@ namespace ScriptingClass
         // sun
         double _solarMW, _solarRatedMW, _zenithDeg;
         Vector3D _sunHoriz, _up;
+        // Storm / cloud: sun directions (world) and wall light of the last minute.
+        readonly Queue<Vector3D> _sunHist = new Queue<Vector3D>();
+        readonly Queue<double> _wallHist = new Queue<double>(), _sunHistT = new Queue<double>();
+        Vector3D _sunMem;
+        double _cloudT;
+        bool _cloud;
         bool _sunOk, _sunLow, _sunDir, _hasGrav;   // _sunDir: _sunHoriz valid (also for a low sun, less reliable)
         // power / flight
         readonly List<IMyPowerProducer> _prod = new List<IMyPowerProducer>();   // every producer but batteries
@@ -189,7 +196,8 @@ namespace ScriptingClass
             if (arg.Length > 0) Command(arg);
             _run++;
             _time += Runtime.TimeSinceLastRun.TotalSeconds;
-            if (_run % 360 == 0) Refresh();
+            // Blocks again every 15 s; every 2 s while a rebuilt key block is missing.
+            if (_run % 90 == 0 || (_run % 12 == 0 && KeyBlockGone())) Refresh();
 
             if (_rc != null && !_rc.Closed)
             {
@@ -283,6 +291,13 @@ namespace ScriptingClass
         // Blocks
         // =====================================================================
 
+        // A seat, RC, camera or screen was removed (rebuild): look for the new one soon.
+        bool KeyBlockGone()
+        {
+            return _rc == null || _rc.Closed || _pit == null || _pit.Closed || (CockpitHud && _hud.Count == 0)
+                || (TerrainFollow && (_camF == null || _camF.Closed)) || (_camD != null && _camD.Closed);
+        }
+
         void Refresh()
         {
             _rc = null; _pit = null; _sound = null;
@@ -321,10 +336,12 @@ namespace ScriptingClass
             }
             _hud.Clear();
             var hp = _pit as IMyTextSurfaceProvider;
-            if (CockpitHud && hp != null && hp.SurfaceCount >= HudFirstSurface + 3)
-                for (int k = 0; k < 3; k++)
+            // 3 screens = full HUD; a seat with 1-2 screens gets one view with icons.
+            int nHud = !CockpitHud || hp == null ? 0 : hp.SurfaceCount >= HudFirstSurface + 3 ? 3 : Math.Min(hp.SurfaceCount, 1);
+            if (nHud > 0)
+                for (int k = 0; k < nHud; k++)
                 {
-                    var hs = hp.GetSurface(HudFirstSurface + k);
+                    var hs = hp.GetSurface(nHud == 3 ? HudFirstSurface + k : 0);
                     hs.ContentType = ContentType.SCRIPT; hs.Script = ""; hs.ScriptBackgroundColor = Color.Black;
                     _hud.Add(hs);
                     _screens.Remove(hs);
@@ -339,6 +356,7 @@ namespace ScriptingClass
             for (int i = 0; _rc != null && i < _cams.Count; i++)
             {
                 var c = _cams[i]; Vector3D d = c.WorldMatrix.Forward;
+                if (!c.IsFunctional) continue;   // not welded up yet
                 if (_camF == null && Vector3D.Dot(d, _rc.WorldMatrix.Forward) > 0.9) { _camF = c; c.EnableRaycast = true; }
                 else if (_camD == null && Vector3D.Dot(d, _rc.WorldMatrix.Down) > 0.9) { _camD = c; c.EnableRaycast = true; }
             }
@@ -469,6 +487,7 @@ namespace ScriptingClass
             Vector3D[] axis = { m.Up, m.Down, m.Forward, m.Backward, m.Right, m.Left };
             double[] sum = new double[6];
             int[] cnt = new int[6];
+            double top = 0;   // best roof panel = the one nothing shades
             for (int i = 0; i < _panels.Count; i++)
             {
                 var p = _panels[i];
@@ -477,7 +496,6 @@ namespace ScriptingClass
                 _solarRatedMW += rated;
                 if (!p.IsWorking) continue;
                 _solarMW += p.MaxOutput;
-                if (p.BlockDefinition.SubtypeId.Contains("Corner")) continue;
                 Vector3D n = p.WorldMatrix.Forward;
                 Vector3D off = p.GetPosition() - _rc.CenterOfMass;
                 for (int k = 0; k < 6; k += 2)
@@ -485,17 +503,24 @@ namespace ScriptingClass
                     if (Math.Abs(Vector3D.Dot(n, axis[k])) < 0.9) continue;
                     int side = Vector3D.Dot(off, axis[k]) >= 0 ? k : k + 1;
                     sum[side] += p.MaxOutput / rated; cnt[side]++;
+                    if (side == 0) top = Math.Max(top, p.MaxOutput / rated);
                     break;
                 }
             }
             double[] r = new double[6];
             for (int k = 0; k < 6; k++) r[k] = cnt[k] > 0 ? sum[k] / cnt[k] : 0;
-            bool sides = cnt[2] > 0 && cnt[3] > 0 && cnt[4] > 0 && cnt[5] > 0;
-            if (cnt[0] == 0 || !sides || r[0] < 0.02) return;
+            bool sides = cnt[2] > 0 && cnt[4] > 0 && cnt[5] > 0;   // the back wall is optional
+            if (cnt[0] == 0 || !sides || (r[0] < 0.02 && !_cloud)) return;
 
-            Vector3D s = m.Up * (r[0] - r[1]) + m.Forward * (r[2] - r[3]) + m.Right * (r[4] - r[5]);
+            double sy = r[0] - r[1], sz = r[2] - r[3], sx = r[4] - r[5];
+            bool sure = true;
+            double wall = Math.Sqrt(sx * sx + sz * sz);
+            top = Math.Min(top, 1);
+            if (cnt[3] == 0) sure = NoBackWall(top, r[2], ref sx, out sy, out sz);
+            Vector3D s = m.Up * sy + m.Forward * sz + m.Right * sx;
             if (s.LengthSquared() < 1e-6) return;
             s = Vector3D.Normalize(s);
+            if (cnt[3] == 0) s = CloudFilter(s, m.Up, top, wall, sure);
             _zenithDeg = MathHelper.ToDegrees(Math.Acos(MathHelper.Clamp(Vector3D.Dot(s, _up), -1, 1)));
             Vector3D h = s - _up * Vector3D.Dot(s, _up);
             if (h.Length() < 0.05) return;   // sun straight overhead: bearing unknown
@@ -503,6 +528,54 @@ namespace ScriptingClass
             _sunDir = true;
             if (_zenithDeg > SunMaxZenithDeg) { _sunLow = true; return; }
             _sunOk = true;
+        }
+
+        // Ship without a back wall, walls hanging under the roof edge (MicroSolarChaser):
+        // the roof shades every wall that faces away from the sun. The angle from
+        // vertical comes from the roof, the walls only give the bearing.
+        // Returns false when the bearing is only a guess.
+        static bool NoBackWall(double top, double front, ref double sx, out double sy, out double sz)
+        {
+            const double lit = 0.01;
+            sy = top;
+            double h = Math.Sqrt(1 - top * top);
+            if (front > lit)
+            {
+                double len = Math.Sqrt(sx * sx + front * front);
+                sz = h * front / len; sx = h * sx / len;
+                return true;
+            }
+            else if (Math.Abs(sx) > lit)
+            {
+                // Beside or behind, exact bearing unknown: 110 deg to the lit side.
+                // Enough to turn the right way until the front wall gets light.
+                sz = -0.34 * h; sx = Math.Sign(sx) * 0.94 * h;
+                return false;
+            }
+            // All walls dark: almost overhead (< 12 deg, the side does not matter) or behind.
+            sz = h < 0.21 ? h : -h; sx = 0;
+            return h < 0.21;
+        }
+
+        // A storm dims every panel at once, which looks like a low sun to the roof.
+        // A really sinking sun is slow and lights the walls more; if the roof drops
+        // while the walls do not brighten, keep the direction from before the storm.
+        Vector3D CloudFilter(Vector3D s, Vector3D roof, double top, double wall, bool sure)
+        {
+            while (_sunHist.Count > 0 && _time - _sunHistT.Peek() > 60) { _sunHist.Dequeue(); _wallHist.Dequeue(); _sunHistT.Dequeue(); }
+            if (_cloud)
+            {
+                if (top < 0.88 * Vector3D.Dot(roof, _sunMem) && _time - _cloudT < CloudMemorySec) return _sunMem;
+                _cloud = false;
+                _sunHist.Clear(); _wallHist.Clear(); _sunHistT.Clear();
+            }
+            else if (_sunHist.Count >= 5 && top < Vector3D.Dot(roof, _sunHist.Peek()) - 0.12 && wall < _wallHist.Peek() + 0.05)
+            {
+                _cloud = true; _cloudT = _time; _sunMem = _sunHist.Peek();
+                return _sunMem;
+            }
+            if (sure) { _sunHist.Enqueue(s); _wallHist.Enqueue(wall); _sunHistT.Enqueue(_time); }
+            return s;
         }
 
         // =====================================================================
@@ -775,7 +848,7 @@ namespace ScriptingClass
                 {
                     _scanStep++;
                     var hit = _camF.Raycast(target);
-                    if (!hit.IsEmpty() && hit.HitPosition.HasValue) { _hits.Add(hit.HitPosition.Value); _hitT.Add(_time); }
+                    if (!hit.IsEmpty() && hit.HitPosition.HasValue && hit.EntityId != Me.CubeGrid.EntityId) { _hits.Add(hit.HitPosition.Value); _hitT.Add(_time); }
                 }
             }
             if (_camD == null || _camD.Closed || !_camD.IsWorking) { _groundCam = -1; return; }
@@ -784,7 +857,7 @@ namespace ScriptingClass
             if (_camD.CanScan(dr))
             {
                 var h = _camD.Raycast(dr, 0, 0);
-                _groundCam = !h.IsEmpty() && h.HitPosition.HasValue ? Vector3D.Distance(_camD.GetPosition(), h.HitPosition.Value) : -1;
+                _groundCam = !h.IsEmpty() && h.HitPosition.HasValue && h.EntityId != Me.CubeGrid.EntityId ? Vector3D.Distance(_camD.GetPosition(), h.HitPosition.Value) : -1;
             }
         }
 
@@ -947,6 +1020,7 @@ namespace ScriptingClass
                     _sb.Append("Kat od pionu ").Append(_zenithDeg.ToString("0")).Append("  kierunek ").Append(brg.ToString("0")).Append("\n");
                 }
                 else _sb.Append("Slonce: niepewne\n");
+                if (_cloud) _sb.Append("Chmura/burza - kierunek z pamieci\n");
                 _sb.Append("Predkosc ").Append(_speed.ToString("0")).Append(" / zadana ").Append(_vCmd.ToString("0")).Append(" m/s\n");
                 _sb.Append("Wysokosc ").Append(_altSurface.ToString("0")).Append(" m  pion ").Append(_vVert.ToString("0.0")).Append(" m/s\n");
                 _sb.Append("Moc: nosne ").Append(_liftMW.ToString("0.00")).Append(" poziome ").Append(_horizMW.ToString("0.00")).Append(" MW\n");
@@ -956,6 +1030,7 @@ namespace ScriptingClass
             _text = _sb.ToString();
             for (int i = 0; i < _screens.Count; i++) _screens[i].WriteText(_text);
             if (_hud.Count == 3) { HudEnergy(_hud[0]); HudState(_hud[1]); HudFlight(_hud[2]); }
+            else if (_hud.Count == 1) HudOne(_hud[0]);
         }
 
         // =====================================================================
@@ -1097,6 +1172,128 @@ namespace ScriptingClass
                 if (_st == St.Chase && (TerrainFollow || _high)) alt += _wpAbove >= 0 ? "  cel +" + _wpAbove.ToString("0") : "  cel " + _wpAbove.ToString("0");
                 Txt(f, s, alt, v.Center.X, RowRect(v, rh, 2).Center.Y, v.Width * 0.9f, rh * 0.8f, CCyan, TextAlignment.CENTER);
             }
+            f.Dispose();
+        }
+
+        void Box(MySpriteDrawFrame f, string sprite, float cx, float cy, float w, float h, Color c, double rot = 0)
+        {
+            f.Add(new MySprite(SpriteType.TEXTURE, sprite, new Vector2(cx, cy), new Vector2(w, h), c, null, TextAlignment.CENTER, (float)rot));
+        }
+
+        // Arrow of length len around (cx, cy); rot 0 = up, clockwise.
+        void Arrow(MySpriteDrawFrame f, float cx, float cy, float len, Color c, double rot)
+        {
+            float dx = (float)Math.Sin(rot), dy = -(float)Math.Cos(rot);
+            Box(f, "SquareSimple", cx - dx * len * 0.2f, cy - dy * len * 0.2f, len * 0.26f, len * 0.6f, c, rot);
+            Box(f, "Triangle", cx + dx * len * 0.25f, cy + dy * len * 0.25f, len * 0.75f, len * 0.5f, c, rot);
+        }
+
+        void SunIcon(MySpriteDrawFrame f, float cx, float cy, float size, Color c)
+        {
+            for (int i = 0; i < 4; i++) Box(f, "SquareSimple", cx, cy, size * 0.1f, size, c, Math.PI / 4 * i);
+            Box(f, "Circle", cx, cy, size * 0.72f, size * 0.72f, Color.Black);
+            Box(f, "Circle", cx, cy, size * 0.56f, size * 0.56f, c);
+        }
+
+        static string Dur(double min) { return min >= 120 ? (min / 60).ToString("0.0") + "h" : Math.Max(0, min).ToString("0") + "min"; }
+
+        // Bar with an optional darker layer behind, value on the right.
+        void IconBar(MySpriteDrawFrame f, IMyTextSurface s, float x, float cy, float w, float h, double ratio, double layer, Color c, string text)
+        {
+            float bw = w * 0.56f, bh = h * 0.5f;
+            Box(f, "SquareSimple", x + bw / 2, cy, bw, bh, CBarBg);
+            float l = (float)MathHelper.Clamp(layer, 0, 1) * bw, r = (float)MathHelper.Clamp(ratio, 0, 1) * bw;
+            if (l > 0.5f) Box(f, "SquareSimple", x + l / 2, cy, l, bh, new Color(c.R / 2, c.G / 2, c.B / 2));
+            if (r > 0.5f) Box(f, "SquareSimple", x + r / 2, cy, r, bh, c);
+            Txt(f, s, text, x + w, cy, w * 0.41f, h * 0.68f, c, TextAlignment.RIGHT);
+        }
+
+        // Everything on one screen: energy with icons on the left, sun compass on the right.
+        void HudOne(IMyTextSurface s)
+        {
+            RectangleF v; float rh;
+            bool alarm = _st == St.Descend || _st == St.Flare || (_st == St.Chase && _alarm);
+            string title = StName[(int)_st];
+            if (_st == St.Chase) title += (_eco ? " ECO" : "") + (_high ? " W" : " N");   // W = wysoko, N = nisko
+            var f = Frame(s, title, alarm && _run % 12 < 6 ? CRed : StColor[(int)_st], 6, out v, out rh);
+            float pad = v.Width * 0.02f, my = v.Bottom - rh / 2;
+            string msg = _missing.Length > 0 ? _missing.Split('\n')[0] : _status;
+            if (msg.Length > 0) Txt(f, s, msg, v.X + pad, my, v.Width * 0.64f, rh * 0.75f, _missing.Length > 0 ? CRed : CWhite, TextAlignment.LEFT);
+            if (!Live)
+            {
+                Txt(f, s, "brak danych", v.Center.X, v.Center.Y, v.Width * 0.8f, rh, CGray, TextAlignment.CENTER);
+                f.Dispose(); return;
+            }
+            float h = (v.Height - rh) / 4.6f, h1 = h * 1.6f;            // battery row is taller
+            float ic = h * 1.4f, ix = v.X + pad + ic / 2;               // icon column
+            float x = v.X + pad * 2 + ic, w = v.X + v.Width * 0.6f - x; // values
+            float y = v.Y + h1 / 2;
+
+            // Battery: icon fills up; arrow up = charging, down = draining.
+            double land = LandThresholdPct(), net = _batNet;
+            Color bc = _batPct > WarnBatPct ? CGreen : _batPct > land ? CYellow : CRed;
+            float bw = ic * 0.88f, bh = h1 * 0.55f, t = Math.Max(2f, bh * 0.1f), bx = ix - ic * 0.04f;
+            Box(f, "SquareSimple", bx, y, bw, bh, CWhite);
+            Box(f, "SquareSimple", bx + bw / 2 + t, y, t * 2, bh * 0.45f, CWhite);
+            Box(f, "SquareSimple", bx, y, bw - 2 * t, bh - 2 * t, Color.Black);
+            float fw = (bw - 4 * t) * (float)MathHelper.Clamp(_batPct, 0, 1);
+            if (fw > 0.5f) Box(f, "SquareSimple", bx - bw / 2 + 2 * t + fw / 2, y, fw, bh - 4 * t, bc);
+            Txt(f, s, (_batPct * 100).ToString("0") + "%", x, y, w * 0.32f, h1 * 0.6f, bc, TextAlignment.LEFT);
+            double k = MathHelper.Clamp(net / Math.Max(_hoverMW * 0.3, 0.02), -1, 1);
+            Color nc = k >= 0 ? Color.Lerp(CYellow, CGreen, (float)Math.Min(1, k * 2)) : Color.Lerp(CYellow, CRed, (float)Math.Min(1, -k * 2));
+            float al = Math.Min(h1 * 0.75f, w * 0.2f);
+            Arrow(f, x + w * 0.44f, y, al, nc, k >= 0 ? 0 : Math.PI);
+            Txt(f, s, (net * 1000).ToString("+0;-0;0") + " kW", x + w, y - h1 * 0.2f, w * 0.42f, h1 * 0.38f, nc, TextAlignment.RIGHT);
+            if (Math.Abs(net) > 0.002)
+                Txt(f, s, net > 0 ? "pelna " + Dur((1 - _batPct) * _batMax / net * 60) : "zostalo " + Dur((_batPct - land) * _batMax / -net * 60),
+                    x + w, y + h1 * 0.2f, w * 0.42f, h1 * 0.34f, CWhite, TextAlignment.RIGHT);
+
+            // Sun power, then use (thrusters / whole ship) on the same scale.
+            y = v.Y + h1 + h / 2;
+            SunIcon(f, ix, y, h * 0.85f, CSun);
+            double thr = _liftMW + _horizMW, sun = Math.Max(_solarMW, 0.01), hr = _useMW / sun;
+            double sc = Math.Max(Math.Max(sun, _useMW), _solarRatedMW * 0.5);
+            IconBar(f, s, x, y, w, h, _solarMW / sc, 0, CSun, (_solarMW * 1000).ToString("0") + " kW");
+            y += h;
+            Color pc = hr < 0.9 ? CGreen : hr < 1 ? CYellow : CRed;
+            Box(f, "IconEnergy", ix, y, h * 0.8f, h * 0.8f, pc);
+            IconBar(f, s, x, y, w, h, thr / sc, _useMW / sc, pc, (_useMW * 1000).ToString("0") + " kW");
+
+            // Sea-level altitude, climb / sink, speed.
+            y += h;
+            Box(f, "Triangle", ix - h * 0.18f, y, h * 0.7f, h * 0.6f, CCyan);
+            Box(f, "Triangle", ix + h * 0.25f, y + h * 0.1f, h * 0.5f, h * 0.4f, CCyan);
+            Txt(f, s, _altSea.ToString("0") + "m", x, y, w * 0.3f, h * 0.68f, CCyan, TextAlignment.LEFT);
+            bool level = Math.Abs(_vVert) < 0.3;
+            Color vc = level ? CGray : _vVert > 0 ? CGreen : _vVert < -DescentSpeed * 1.5 ? CRed : CYellow;
+            if (level) Box(f, "SquareSimple", x + w * 0.39f, y, h * 0.45f, h * 0.12f, vc);
+            else Arrow(f, x + w * 0.39f, y, h * 0.7f, vc, _vVert > 0 ? 0 : Math.PI);
+            Txt(f, s, Math.Abs(_vVert).ToString(level ? "0" : "0.0"), x + w * 0.47f, y, w * 0.15f, h * 0.6f, vc, TextAlignment.LEFT);
+            Txt(f, s, _speed.ToString("0") + (_st == St.Chase ? "/" + _vCmd.ToString("0") : "") + " m/s", x + w, y, w * 0.35f, h * 0.68f, CWhite, TextAlignment.RIGHT);
+
+            // Tonnes the sun alone can still carry (- = the battery pays).
+            double perT = _mass > 0 ? _hoverMW / (_mass / 1000) : 0;
+            double moreT = perT > 0 ? (net > 0 ? net / 0.8 : net) / perT : 0;
+            Txt(f, s, "zapas " + moreT.ToString("+0.0;-0.0;0.0") + "t", v.Right - pad, my, v.Width * 0.3f, rh * 0.75f, moreT >= 0 ? CGreen : CRed, TextAlignment.RIGHT);
+
+            // Compass seen from above: up = ship's nose, the sun sits on the ring.
+            float cx = v.X + v.Width * 0.81f, ch = v.Height - rh, th = ch * 0.17f;
+            float d = Math.Min(v.Width * 0.34f, ch - 2 * th) * 0.84f, cy = v.Y + (ch - 2 * th) / 2;
+            Box(f, "CircleHollow", cx, cy, d, d, CSteel);
+            string dir = "slonce ?"; Color dc = CGray;
+            if (_sunDir)
+            {
+                double b = SunBearing(), ab = Math.Abs(b), rad = MathHelper.ToRadians(b);
+                dc = _sunLow ? CRed : ab <= 10 ? CGreen : CSun;
+                Arrow(f, cx, cy, d * 0.55f, dc, rad);
+                SunIcon(f, cx + (float)Math.Sin(rad) * d / 2, cy - (float)Math.Cos(rad) * d / 2, d * 0.24f, _cloud ? CGray : CSun);
+                dir = ab <= 10 ? "PROSTO" : ab >= 170 ? "ZAWROC" : (b < 0 ? "LEWO " : "PRAWO ") + ab.ToString("0") + "\u00b0";
+            }
+            else Box(f, "Triangle", cx, cy, d * 0.25f, d * 0.35f, CGray);
+            Txt(f, s, dir, cx, v.Y + ch - th * 1.5f, v.Width * 0.36f, th * 0.95f, dc, TextAlignment.CENTER);
+            if (_sunDir || _sunLow)
+                Txt(f, s, _zenithDeg.ToString("0") + "\u00b0 " + (_cloud ? "chmura" : _sunLow ? "za nisko" : "od pionu"), cx, v.Y + ch - th * 0.5f, v.Width * 0.36f, th * 0.8f,
+                    _sunLow ? CRed : Math.Abs(_zenithDeg - SunZenithDeg) <= SunDeadbandDeg ? CGreen : CYellow, TextAlignment.CENTER);
             f.Dispose();
         }
 

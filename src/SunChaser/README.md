@@ -10,7 +10,8 @@ Skrypt PB: trzyma statek atmosferyczny na energii słonecznej pod słońcem (way
 ## Czego potrzebuje statek
 
 - **Remote Control** dziobem do przodu.
-- **Panele:** płasko na dachu + pionowe na wszystkich 4 bokach (przód, tył, lewo, prawo), nic nad nimi nie wystaje. Skrypt liczy kierunek słońca ze zwykłych paneli; narożne/skośne liczą się tylko do mocy.
+- **Panele:** płasko na dachu + pionowe na wszystkich 4 bokach (przód, tył, lewo, prawo), nic nad nimi nie wystaje. Panele narożne (Corner) też liczą się do kierunku.
+- **Bez tylnej ściany (MicroSolarChaser):** wystarczy przód, lewo i prawo, ale ściany muszą wisieć pod krawędzią dachu (dach je zacienia, gdy słońce jest z drugiej strony).
 - **Thrustery atmosferyczne:** nośne w dół + po kilka w każdą stronę (RC potrzebuje 6 kierunków).
 - **Bateria.**
 - Opcjonalnie: sensor w dół (szybsze przyziemienie), spadochrony, podwozie (auto-lock), Sound Block i światła z `[Sun]` w nazwie (alarm), ekran z `[SunChaser]` w nazwie (status).
@@ -55,6 +56,8 @@ Z `TerrainFollow = true` skrypt nie trzyma wysokości startu, tylko `Clearance` 
 ## HUD w kokpicie
 
 Skrypt rysuje na 3 pierwszych ekranach głównego kokpitu (w Industrial Cockpit to 3 górne). Wyłączysz to przez `CockpitHud = false` w CONFIG, a `HudFirstSurface` przesuwa HUD na dalsze ekrany.
+
+Fotel z 1-2 ekranami (np. Suspended Control Seat) dostaje jeden wspólny widok z ikonkami: bateria i strzałka bilansu, słońce, pobór, wysokość, prędkość, kompas słońca. Pokazuje "chmura", gdy burza przygasi panele - statek leci wtedy wg zapamiętanego kierunku słońca (najwyżej `CloudMemorySec` = 10 min; tylko statki bez tylnej ściany). Po przebudowie kokpitu lub kamery skrypt sam znajduje nowy blok w kilka sekund.
 
 - **Lewy - ENERGIA:** SL = moc ze słońca (pasek względem mocy nominalnej), ZAW = moc potrzebna do zawisu (zielony do 90% mocy słońca, żółty do 100%, czerwony powyżej), BAT = bateria z białym znacznikiem progu lądowania, +/- = bilans słońce minus thrustery.
 - **Środek - stan:** nazwa stanu (miga na czerwono przy alarmie), komunikat lub brak bloku, prędkość / zadana, wysokość.
