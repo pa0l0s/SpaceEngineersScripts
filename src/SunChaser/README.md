@@ -33,6 +33,7 @@ Oszczędna alternatywa dla `start`: skrypt leci sam, bez autopilota RC, tak jak 
 - Wyłącza thrustery hamujące (pchające do tyłu) i pchające w dół, żeby tłumiki nie zjadały prędkości ani nie walczyły z wznoszeniem. Po `stop`, lądowaniu i nawet po rekompilacji włącza je z powrotem.
 - Prędkość: pochyla dziób w dół (do `EcoMaxPitchDeg` = 6°), aż dogoni zadaną, potem leci poziomo siłą rozpędu (w grze nie ma oporu powietrza). Za szybko = dziób lekko w górę.
 - Kierunek i poziom trzymają żyroskopy (override), wysokość - override na thrusterach nośnych (z lotem nad terenem jak w trybie RC).
+- **Ostrożniej niż RC:** gdy kamera zobaczy wzniesienie, nad które trzeba by się wznosić szybciej niż `EcoSafeClimb` (8 m/s), skrypt włącza hamulce, podnosi dziób i wznosi się pełnym ciągiem (`ECO: GORA!`), a prędkość zadaną tnie do bezpiecznej. Kamera skanuje też ponad horyzont, żeby widzieć szczyty wyższe od statku.
 - **Pierwszy test:** jeśli po `eco` statek obraca się od słońca albo przewraca, od razu `stop` i zmień `AttitudeSign` na `1`.
 
 ## Lot nad terenem (kamery)

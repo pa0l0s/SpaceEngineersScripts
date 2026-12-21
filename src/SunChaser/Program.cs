@@ -44,6 +44,8 @@ namespace ScriptingClass
         const double EcoSpeedDeadband = 2;     // m/s: closer than this = fly level and coast
         const double EcoPitchRate = 2;         // deg/s, how fast the pitch command may change
         const double EcoMaxClimb = 15, EcoMaxSink = 5;   // m/s vertical for terrain / altitude
+        const double EcoMaxSpeed = 100;        // ECO top speed
+        const double EcoSafeClimb = 8;         // obstacle needs a faster climb than this: brakes on, nose up, full climb
         const double GyroGain = 1.5, GyroMaxRate = 0.6;  // rad/s per rad of error, max rad/s
         const double AttitudeSign = -1;        // SE gyro override polarity; flip if the ship turns away     // m, far enough that the RC never brakes for it
         const double HeadingDeadbandDeg = 2;   // move the waypoint only when the sun bearing changes more
@@ -90,7 +92,10 @@ namespace ScriptingClass
         readonly List<IMyCameraBlock> _cams = new List<IMyCameraBlock>();
         readonly List<Vector3D> _hits = new List<Vector3D>();
         readonly List<double> _hitT = new List<double>();
-        static readonly double[] ScanDeg = { 3, 7, 12, 18, 25, 34 };   // rays below the horizon, one per second
+        // Ray angles below (+) / above (-) the horizon: rays above find peaks higher than the ship.
+        static readonly double[] ScanDeg = { 3, -4, 7, 0, 12, -10, 18, 2, 25, -18, 34, 5 };
+        readonly List<IMyThrust> _ecoBrakes = new List<IMyThrust>();
+        bool _danger;
         int _scanStep;
         double _groundCam = -1, _wpAbove;
         readonly StringBuilder _sb = new StringBuilder();
@@ -114,6 +119,7 @@ namespace ScriptingClass
             Runtime.UpdateFrequency = UpdateFrequency.Update10;
             Refresh();
             ReleaseAll();
+            ThrustersOn();   // recompile / reload mid-ECO: brakes back on for sure
             var parts = (Storage ?? "").Split('\n');
             RestoreLights(parts[0]);   // alarm was on during a recompile / reload
             if (parts.Length > 1)      // ECO was on: switch its brake thrusters back on
@@ -170,6 +176,7 @@ namespace ScriptingClass
                 Measure();
                 if (_run % 6 == 0) { SolveSun(); if (_st == St.Chase) ChaseTick(); }
                 if (_st == St.Descend || _st == St.Flare) LandTick();
+                if (_st == St.Chase && TerrainFollow) ScanTerrain();   // every run, limited by the camera's charge
                 if (_st == St.Chase && _eco) EcoFly();
                 Chutes();
             }
@@ -189,7 +196,7 @@ namespace ScriptingClass
             switch (arg)
             {
                 case "refresh": Refresh(); _status = "odswiezono"; break;
-                case "stop": ReleaseAll(); SetState(St.Off); _status = "stop"; break;
+                case "stop": ReleaseAll(); ThrustersOn(); SetState(St.Off); _status = "stop - sterujesz ty"; break;
                 case "land":
                     if (_rc == null || _rc.Closed) { _status = "brak RC"; break; }
                     SetState(St.Descend); _status = "laduje (reczne)"; break;
@@ -220,10 +227,25 @@ namespace ScriptingClass
             Dampeners(true);
         }
 
+        // Every thruster that ECO may switch off (pushing backward or down) back on,
+        // whether or not this run of the script switched it off.
+        void ThrustersOn()
+        {
+            IMyTerminalBlock r = _rc != null && !_rc.Closed ? (IMyTerminalBlock)_rc : _pit;
+            if (r == null || r.Closed) return;
+            for (int i = 0; i < _thr.Count; i++)
+            {
+                var t = _thr[i];
+                if (t.Closed || t.Enabled) continue;
+                Vector3D push = t.WorldMatrix.Backward;
+                if (Vector3D.Dot(push, r.WorldMatrix.Forward) < -0.9 || Vector3D.Dot(push, r.WorldMatrix.Up) < -0.9) t.Enabled = true;
+            }
+        }
+
         void EcoOff()
         {
             for (int i = 0; i < _ecoOff.Count; i++) if (!_ecoOff[i].Closed) _ecoOff[i].Enabled = true;
-            _ecoOff.Clear();
+            _ecoOff.Clear(); _ecoBrakes.Clear(); _danger = false;
             for (int i = 0; i < _gyros.Count; i++)
                 if (!_gyros[i].Closed) { _gyros[i].GyroOverride = false; _gyros[i].Pitch = _gyros[i].Yaw = _gyros[i].Roll = 0; }
             _eco = false;
@@ -457,7 +479,9 @@ namespace ScriptingClass
                     var t = _thr[i];
                     if (t.Closed || !t.Enabled) continue;
                     Vector3D push = t.WorldMatrix.Backward;
-                    if (Vector3D.Dot(push, _rc.WorldMatrix.Forward) < -0.9 || Vector3D.Dot(push, _up) < -0.9) { t.Enabled = false; _ecoOff.Add(t); }
+                    bool brake = Vector3D.Dot(push, _rc.WorldMatrix.Forward) < -0.9;
+                    if (brake || Vector3D.Dot(push, _up) < -0.9) { t.Enabled = false; _ecoOff.Add(t); }
+                    if (brake) _ecoBrakes.Add(t);
                 }
                 _eco = true; _ecoPitch = 0; _ecoVz = 0;
             }
@@ -469,6 +493,7 @@ namespace ScriptingClass
         {
             _alarm = _batPct < WarnBatPct;
             if (_batPct < LandThresholdPct()) { SetState(St.Descend); _status = "bateria - laduje"; return; }
+            if (_eco) EcoAltitude();
             if (!_sunOk) return;   // dusk / cloud: keep course and speed
 
             // Sun behind us (bearing turned around): count the angle as negative,
@@ -478,7 +503,7 @@ namespace ScriptingClass
             double err = zs - SunZenithDeg;
             if (Math.Abs(err) > SunDeadbandDeg)
                 _vCmd += MathHelper.Clamp(SpeedGain * err, -SpeedStep, SpeedStep);
-            _vCmd = MathHelper.Clamp(_vCmd, 0, MaxSpeed);
+            _vCmd = MathHelper.Clamp(_vCmd, 0, _eco ? EcoMaxSpeed : MaxSpeed);
             if (_eco) { EcoTick(ahead); return; }
 
             if (_vCmd < MinSpeed)
@@ -493,7 +518,6 @@ namespace ScriptingClass
             if (ahead && turn > HeadingDeadbandDeg) { _wpDir = _sunHoriz; newWp = true; }
             if (TerrainFollow)
             {
-                ScanTerrain();
                 double rT = TargetRadius();
                 if (_wp == Vector3D.Zero || Math.Abs(rT - Vector3D.Distance(_wp, _center)) > 20) newWp = true;
                 if (newWp) _cruiseR = rT;
@@ -524,21 +548,55 @@ namespace ScriptingClass
             double err = _vCmd - vf;
             double want = Math.Abs(err) < EcoSpeedDeadband ? 0 : MathHelper.Clamp(err * EcoPitchGain, -EcoMaxPitchDeg, EcoMaxPitchDeg);
             _ecoPitch += MathHelper.Clamp(want - _ecoPitch, -EcoPitchRate, EcoPitchRate);
+        }
 
+        // ECO vertical target, every second - also while the sun is unsure, so an old
+        // climb command never keeps lifting the ship. Too high = sink slowly: denser air
+        // lower down makes the atmospheric thrusters cheaper.
+        void EcoAltitude()
+        {
+            double vf = Vector3D.Dot(_rc.GetShipVelocities().LinearVelocity, _wpDir);
             double rShip = Vector3D.Distance(_rc.GetPosition(), _center);
-            if (TerrainFollow)
-            {
-                ScanTerrain();
-                double rT = TargetRadius();
-                // Climb rate that follows the line to a point WaypointAhead away at rT.
-                _ecoVz = (rT - rShip) * Math.Max(vf, 10) / WaypointAhead;
-            }
-            else _ecoVz = (_cruiseR - rShip) * 0.1;
-            _ecoVz = MathHelper.Clamp(_ecoVz, -EcoMaxSink, EcoMaxClimb);
+            double rT = TerrainFollow ? TargetRadius() : _cruiseR;
+            double diff = rT - rShip;
+            // Climb rate that follows the line to a point WaypointAhead away at rT.
+            double vz = diff * Math.Max(vf, 10) / WaypointAhead;
+            if (diff < 0) vz = Math.Min(vz, diff * 0.01);   // also when slow / hovering: 1 % of the excess per second
+            _ecoVz = MathHelper.Clamp(vz, -EcoMaxSink, EcoMaxClimb);
         }
 
         void EcoFly()
         {
+            // Obstacle ahead that needs a faster climb than EcoSafeClimb at this speed:
+            // brakes on, nose up, full climb; speed command cut to what the climb allows.
+            Vector3D pos = _rc.GetPosition();
+            double rShip = Vector3D.Distance(pos, _center), vf = Math.Max(Vector3D.Dot(_rc.GetShipVelocities().LinearVelocity, _wpDir), 1);
+            double need = 0, safeV = EcoMaxSpeed;
+            for (int i = 0; i < _hits.Count; i++)
+            {
+                double d = Vector3D.Dot(_hits[i] - pos, _wpDir);
+                // Emergency may eat half the clearance: small bumps are the terrain follower's job,
+                // otherwise near rays over rough ground cut the speed for nothing.
+                double h = Vector3D.Distance(_hits[i], _center) + Clearance * 0.5 - rShip;
+                if (d <= 0 || h <= 0) continue;
+                need = Math.Max(need, h * vf / d);
+                safeV = Math.Min(safeV, d * EcoSafeClimb / h);
+            }
+            bool danger = need > EcoSafeClimb || (_danger && need > EcoSafeClimb * 0.5);
+            if (danger != _danger)
+            {
+                for (int i = 0; i < _ecoBrakes.Count; i++) if (!_ecoBrakes[i].Closed) _ecoBrakes[i].Enabled = danger;
+                _danger = danger;
+                _status = danger ? "ECO: GORA! hamuje i wznosi" : "ECO: gonie slonce";
+            }
+            if (danger)
+            {
+                _vCmd = Math.Min(_vCmd, Math.Max(0, safeV * 0.7));
+                _ecoPitch = -EcoMaxPitchDeg;
+                Attitude(_wpDir, _ecoPitch);
+                LiftHold(EcoMaxClimb);
+                return;
+            }
             Attitude(_wpDir, _ecoPitch);
             LiftHold(_ecoVz);
         }
@@ -593,23 +651,23 @@ namespace ScriptingClass
                 if (_time - _hitT[i] > ObstacleMemorySec || Vector3D.Dot(_hits[i] - pos, _wpDir) < 0) { _hits.RemoveAt(i); _hitT.RemoveAt(i); }
             if (_camF != null && !_camF.Closed && _camF.IsWorking)
             {
-                double a = MathHelper.ToRadians(ScanDeg[_scanStep++ % ScanDeg.Length]);
-                Vector3D target = _camF.GetPosition() + (_wpDir * Math.Cos(a) - _up * Math.Sin(a)) * ScanRange;
+                double a = MathHelper.ToRadians(ScanDeg[_scanStep % ScanDeg.Length]);
+                double range = MathHelper.Clamp(_speed * 30, 800, ScanRange);   // shorter rays = more of them
+                Vector3D target = _camF.GetPosition() + (_wpDir * Math.Cos(a) - _up * Math.Sin(a)) * range;
                 if (_camF.CanScan(target))
                 {
+                    _scanStep++;
                     var hit = _camF.Raycast(target);
                     if (!hit.IsEmpty() && hit.HitPosition.HasValue) { _hits.Add(hit.HitPosition.Value); _hitT.Add(_time); }
                 }
             }
-            _groundCam = -1;
-            if (_camD != null && !_camD.Closed && _camD.IsWorking)
+            if (_camD == null || _camD.Closed || !_camD.IsWorking) { _groundCam = -1; return; }
+            if (_run % 6 != 0) return;   // ground below: once a second is enough
+            double dr = Math.Min(ScanRange, _altSurface * 1.5 + 50);
+            if (_camD.CanScan(dr))
             {
-                double range = Math.Min(ScanRange, _altSurface * 1.5 + 50);
-                if (_camD.CanScan(range))
-                {
-                    var h = _camD.Raycast(range, 0, 0);
-                    if (!h.IsEmpty() && h.HitPosition.HasValue) _groundCam = Vector3D.Distance(_camD.GetPosition(), h.HitPosition.Value);
-                }
+                var h = _camD.Raycast(dr, 0, 0);
+                _groundCam = !h.IsEmpty() && h.HitPosition.HasValue ? Vector3D.Distance(_camD.GetPosition(), h.HitPosition.Value) : -1;
             }
         }
 
