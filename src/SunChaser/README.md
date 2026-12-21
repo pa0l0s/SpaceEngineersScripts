@@ -26,6 +26,15 @@ Lądowanie automatyczne: gdy bateria spadnie poniżej progu (30% albo więcej, j
 
 Alarm (światła `[Sun]` na pomarańczowo + Sound Block `[Sun]`): w trakcie lądowania i gdy bateria < 40% w locie.
 
+## Tryb ECO (argument `eco`)
+
+Oszczędna alternatywa dla `start`: skrypt leci sam, bez autopilota RC, tak jak pilot.
+
+- Wyłącza thrustery hamujące (pchające do tyłu) i pchające w dół, żeby tłumiki nie zjadały prędkości ani nie walczyły z wznoszeniem. Po `stop`, lądowaniu i nawet po rekompilacji włącza je z powrotem.
+- Prędkość: pochyla dziób w dół (do `EcoMaxPitchDeg` = 6°), aż dogoni zadaną, potem leci poziomo siłą rozpędu (w grze nie ma oporu powietrza). Za szybko = dziób lekko w górę.
+- Kierunek i poziom trzymają żyroskopy (override), wysokość - override na thrusterach nośnych (z lotem nad terenem jak w trybie RC).
+- **Pierwszy test:** jeśli po `eco` statek obraca się od słońca albo przewraca, od razu `stop` i zmień `AttitudeSign` na `1`.
+
 ## Lot nad terenem (kamery)
 
 Z `TerrainFollow = true` skrypt nie trzyma wysokości startu, tylko `Clearance` (150 m) nad gruntem, więc nad dolinami schodzi niżej i zużywa mniej prądu.

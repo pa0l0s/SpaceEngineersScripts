@@ -36,7 +36,16 @@ namespace ScriptingClass
         const double ScanRange = 2000;         // m, camera ray length (a camera recharges 2000 m per second)
         const double ObstacleMemorySec = 20;   // forget an obstacle seen this long ago
         const double MaxClimbAhead = 2000;     // m, highest the waypoint goes above the ship
-        const double WaypointAhead = 5000;     // m, far enough that the RC never brakes for it
+        const double WaypointAhead = 5000;
+        // ECO mode (argument "eco"): no RC autopilot. Brake thrusters off, speed by
+        // tilting the nose (lift thrusters push forward), then coast level.
+        const double EcoMaxPitchDeg = 6;       // most nose-down (accelerate) / nose-up (slow down)
+        const double EcoPitchGain = 0.5;       // degrees of pitch per m/s of speed error
+        const double EcoSpeedDeadband = 2;     // m/s: closer than this = fly level and coast
+        const double EcoPitchRate = 2;         // deg/s, how fast the pitch command may change
+        const double EcoMaxClimb = 15, EcoMaxSink = 5;   // m/s vertical for terrain / altitude
+        const double GyroGain = 1.5, GyroMaxRate = 0.6;  // rad/s per rad of error, max rad/s
+        const double AttitudeSign = -1;        // SE gyro override polarity; flip if the ship turns away     // m, far enough that the RC never brakes for it
         const double HeadingDeadbandDeg = 2;   // move the waypoint only when the sun bearing changes more
         const double DescentSpeed = 5;         // m/s down while descending
         const double FlareAlt = 30;            // m above ground: slow down for touchdown
@@ -73,6 +82,10 @@ namespace ScriptingClass
         readonly List<IMyTerminalBlock> _tmp = new List<IMyTerminalBlock>();
         readonly Dictionary<long, LightState> _saved = new Dictionary<long, LightState>();
         IMySoundBlock _sound;
+        readonly List<IMyGyro> _gyros = new List<IMyGyro>();
+        readonly List<IMyThrust> _ecoOff = new List<IMyThrust>();   // brake thrusters ECO switched off
+        bool _eco;
+        double _ecoPitch, _ecoVz;   // deg nose-down, m/s vertical target
         IMyCameraBlock _camF, _camD;   // forward (terrain ahead), down (ground below)
         readonly List<IMyCameraBlock> _cams = new List<IMyCameraBlock>();
         readonly List<Vector3D> _hits = new List<Vector3D>();
@@ -101,7 +114,15 @@ namespace ScriptingClass
             Runtime.UpdateFrequency = UpdateFrequency.Update10;
             Refresh();
             ReleaseAll();
-            RestoreLights(Storage);   // alarm was on during a recompile / reload
+            var parts = (Storage ?? "").Split('\n');
+            RestoreLights(parts[0]);   // alarm was on during a recompile / reload
+            if (parts.Length > 1)      // ECO was on: switch its brake thrusters back on
+                foreach (var id in parts[1].Split(','))
+                {
+                    long v; if (!long.TryParse(id, out v)) continue;
+                    var t = GridTerminalSystem.GetBlockWithId(v) as IMyThrust;
+                    if (t != null) t.Enabled = true;
+                }
             Storage = "";
         }
 
@@ -115,6 +136,8 @@ namespace ScriptingClass
                 _sb.Append(kv.Key).Append(',').Append(l.C.PackedValue).Append(',').Append(l.On ? 1 : 0)
                    .Append(',').Append(l.Interval).Append(',').Append(l.Length).Append(';');
             }
+            _sb.Append('\n');
+            for (int i = 0; i < _ecoOff.Count; i++) _sb.Append(_ecoOff[i].EntityId).Append(',');
             Storage = _sb.ToString();
         }
 
@@ -147,6 +170,7 @@ namespace ScriptingClass
                 Measure();
                 if (_run % 6 == 0) { SolveSun(); if (_st == St.Chase) ChaseTick(); }
                 if (_st == St.Descend || _st == St.Flare) LandTick();
+                if (_st == St.Chase && _eco) EcoFly();
                 Chutes();
             }
             else if (_st != St.Off)
@@ -169,7 +193,8 @@ namespace ScriptingClass
                 case "land":
                     if (_rc == null || _rc.Closed) { _status = "brak RC"; break; }
                     SetState(St.Descend); _status = "laduje (reczne)"; break;
-                case "start": Start(); break;
+                case "start": Start(false); break;
+                case "eco": case "start eco": Start(true); break;
                 default: _status = "nieznane: " + arg; break;
             }
         }
@@ -178,6 +203,7 @@ namespace ScriptingClass
         {
             if (s == St.Descend && _st != St.Flare)
             {
+                EcoOff();   // brakes back on: dampeners must stop the forward speed
                 _rc.SetAutoPilotEnabled(false);
                 Dampeners(true);
             }
@@ -190,7 +216,17 @@ namespace ScriptingClass
         {
             for (int i = 0; i < _thr.Count; i++) if (!_thr[i].Closed) _thr[i].ThrustOverridePercentage = 0;
             if (_rc != null && !_rc.Closed) _rc.SetAutoPilotEnabled(false);
+            EcoOff();
             Dampeners(true);
+        }
+
+        void EcoOff()
+        {
+            for (int i = 0; i < _ecoOff.Count; i++) if (!_ecoOff[i].Closed) _ecoOff[i].Enabled = true;
+            _ecoOff.Clear();
+            for (int i = 0; i < _gyros.Count; i++)
+                if (!_gyros[i].Closed) { _gyros[i].GyroOverride = false; _gyros[i].Pitch = _gyros[i].Yaw = _gyros[i].Roll = 0; }
+            _eco = false;
         }
 
         void Dampeners(bool on)
@@ -207,7 +243,7 @@ namespace ScriptingClass
         {
             _rc = null; _pit = null; _sound = null;
             _panels.Clear(); _thr.Clear(); _bats.Clear(); _lights.Clear(); _chutes.Clear();
-            _sensors.Clear(); _gears.Clear(); _screens.Clear(); _cams.Clear();
+            _sensors.Clear(); _gears.Clear(); _screens.Clear(); _cams.Clear(); _gyros.Clear();
             _tmp.Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
             for (int i = 0; i < _tmp.Count; i++)
@@ -225,6 +261,7 @@ namespace ScriptingClass
                 }
                 if (sc != null) continue;
                 var cam = b as IMyCameraBlock; if (cam != null) { _cams.Add(cam); continue; }
+                var gy = b as IMyGyro; if (gy != null) { _gyros.Add(gy); continue; }
                 var pnl = b as IMySolarPanel; if (pnl != null) { _panels.Add(pnl); continue; }
                 var t = b as IMyThrust; if (t != null) { _thr.Add(t); continue; }
                 var bat = b as IMyBatteryBlock; if (bat != null) { _bats.Add(bat); continue; }
@@ -397,7 +434,7 @@ namespace ScriptingClass
         // CHASE: move the RC waypoint, keep the speed gentle
         // =====================================================================
 
-        void Start()
+        void Start(bool eco)
         {
             if (_rc == null || _rc.Closed) { _status = "brak RC"; return; }
             ReleaseAll();          // e.g. start during a descent: drop the lift override
@@ -410,8 +447,22 @@ namespace ScriptingClass
             _vCmd = _speed;
             _wpDir = _sunHoriz;
             _wp = Vector3D.Zero;
+            if (eco)
+            {
+                if (_gyros.Count == 0) { _status = "ECO: brak zyroskopu"; return; }
+                // Off: thrusters that push backward (brakes - the dampeners would eat the speed)
+                // and down (the dampeners would fight every climb).
+                for (int i = 0; i < _thr.Count; i++)
+                {
+                    var t = _thr[i];
+                    if (t.Closed || !t.Enabled) continue;
+                    Vector3D push = t.WorldMatrix.Backward;
+                    if (Vector3D.Dot(push, _rc.WorldMatrix.Forward) < -0.9 || Vector3D.Dot(push, _up) < -0.9) { t.Enabled = false; _ecoOff.Add(t); }
+                }
+                _eco = true; _ecoPitch = 0; _ecoVz = 0;
+            }
             _st = St.Chase;
-            _status = "gonie slonce";
+            _status = eco ? "ECO: gonie slonce" : "gonie slonce";
         }
 
         void ChaseTick()
@@ -428,6 +479,7 @@ namespace ScriptingClass
             if (Math.Abs(err) > SunDeadbandDeg)
                 _vCmd += MathHelper.Clamp(SpeedGain * err, -SpeedStep, SpeedStep);
             _vCmd = MathHelper.Clamp(_vCmd, 0, MaxSpeed);
+            if (_eco) { EcoTick(ahead); return; }
 
             if (_vCmd < MinSpeed)
             {
@@ -457,6 +509,75 @@ namespace ScriptingClass
                 _rc.SetAutoPilotEnabled(true);
             }
             _rc.SpeedLimit = (float)_vCmd;
+        }
+
+        // =====================================================================
+        // ECO: once a second set heading, pitch and vertical target; EcoFly
+        // applies them every run (gyros + lift thrust override).
+        // =====================================================================
+
+        void EcoTick(bool ahead)
+        {
+            if (ahead && Vector3D.Dot(_sunHoriz, _wpDir) < Math.Cos(MathHelper.ToRadians(HeadingDeadbandDeg))) _wpDir = _sunHoriz;
+            Vector3D vel = _rc.GetShipVelocities().LinearVelocity;
+            double vf = Vector3D.Dot(vel, _wpDir);
+            double err = _vCmd - vf;
+            double want = Math.Abs(err) < EcoSpeedDeadband ? 0 : MathHelper.Clamp(err * EcoPitchGain, -EcoMaxPitchDeg, EcoMaxPitchDeg);
+            _ecoPitch += MathHelper.Clamp(want - _ecoPitch, -EcoPitchRate, EcoPitchRate);
+
+            double rShip = Vector3D.Distance(_rc.GetPosition(), _center);
+            if (TerrainFollow)
+            {
+                ScanTerrain();
+                double rT = TargetRadius();
+                // Climb rate that follows the line to a point WaypointAhead away at rT.
+                _ecoVz = (rT - rShip) * Math.Max(vf, 10) / WaypointAhead;
+            }
+            else _ecoVz = (_cruiseR - rShip) * 0.1;
+            _ecoVz = MathHelper.Clamp(_ecoVz, -EcoMaxSink, EcoMaxClimb);
+        }
+
+        void EcoFly()
+        {
+            Attitude(_wpDir, _ecoPitch);
+            LiftHold(_ecoVz);
+        }
+
+        // Gyros: nose along the horizontal direction dir, pitched pitchDeg down, wings level.
+        void Attitude(Vector3D dir, double pitchDeg)
+        {
+            double p = MathHelper.ToRadians(pitchDeg);
+            Vector3D fwd = dir * Math.Cos(p) - _up * Math.Sin(p);
+            Vector3D up = _up * Math.Cos(p) + dir * Math.Sin(p);
+            MatrixD wm = _rc.WorldMatrix;
+            Vector3D err = (wm.Up.Cross(up) + wm.Forward.Cross(fwd)) * (AttitudeSign * GyroGain);
+            if (err.Length() > GyroMaxRate) err = Vector3D.Normalize(err) * GyroMaxRate;
+            for (int i = 0; i < _gyros.Count; i++)
+            {
+                var g = _gyros[i];
+                if (g.Closed) continue;
+                Vector3D l = Vector3D.TransformNormal(err, MatrixD.Transpose(g.WorldMatrix));
+                g.Pitch = (float)l.X; g.Yaw = (float)l.Y; g.Roll = (float)l.Z; g.GyroOverride = true;
+            }
+        }
+
+        // Lift thrusters' override for a vertical speed target; false if none can lift.
+        bool LiftHold(double target)
+        {
+            double liftMax = 0;
+            for (int i = 0; i < _lift.Count; i++) if (_lift[i].IsWorking) liftMax += _lift[i].MaxEffectiveThrust;
+            if (liftMax <= 0)
+            {
+                // Tilted too far: no thruster counts as lift - drop the override.
+                for (int i = 0; i < _thr.Count; i++) if (!_thr[i].Closed) _thr[i].ThrustOverridePercentage = 0;
+                return false;
+            }
+            double cosT = Math.Max(0.7, Math.Cos(MathHelper.ToRadians(_tiltDeg)));
+            double hover = _mass * _rc.GetNaturalGravity().Length() / liftMax / cosT;
+            // 0 would mean "no override" in SE, so keep at least 1 %.
+            float f = (float)MathHelper.Clamp(hover + 0.05 * (target - _vVert), 0.01, 1);
+            for (int i = 0; i < _lift.Count; i++) _lift[i].ThrustOverridePercentage = f;
+            return true;
         }
 
         // =====================================================================
@@ -527,22 +648,14 @@ namespace ScriptingClass
             if (!still) _stillSince = -1; else if (_stillSince < 0) _stillSince = _time;
             if (locked || (still && _time - _stillSince > 2)) { SetState(St.Landed); _status = "wyladowal"; return; }
 
-            double liftMax = 0;
-            for (int i = 0; i < _lift.Count; i++) if (_lift[i].IsWorking) liftMax += _lift[i].MaxEffectiveThrust;
-            if (liftMax <= 0)
-            {
-                // Tilted too far: no thruster counts as lift - drop the override.
-                for (int i = 0; i < _thr.Count; i++) if (!_thr[i].Closed) _thr[i].ThrustOverridePercentage = 0;
-                return;
-            }
-            double hover = _mass * _rc.GetNaturalGravity().Length() / liftMax;
             double target = _st == St.Flare ? -FlareSpeed : -DescentSpeed;
             // Brake the forward speed first (dampeners), then go down.
             double hSpeed = Math.Sqrt(Math.Max(0, _speed * _speed - _vVert * _vVert));
             if (_st == St.Descend && hSpeed > 5) target = 0;
-            // 0 would mean "no override" in SE, so keep at least 1 %.
-            float f = (float)MathHelper.Clamp(hover + 0.05 * (target - _vVert), 0.01, 1);
-            for (int i = 0; i < _lift.Count; i++) _lift[i].ThrustOverridePercentage = f;
+            // Level the ship (e.g. still pitched from ECO), keep the nose where it points.
+            Vector3D h = _rc.WorldMatrix.Forward - _up * Vector3D.Dot(_rc.WorldMatrix.Forward, _up);
+            if (_gyros.Count > 0 && h.LengthSquared() > 0.01) Attitude(Vector3D.Normalize(h), 0);
+            LiftHold(target);
         }
 
         bool GroundClose()
@@ -717,7 +830,7 @@ namespace ScriptingClass
         {
             RectangleF v; float rh;
             bool alarm = _st == St.Descend || _st == St.Flare || (_st == St.Chase && _alarm);
-            var f = Frame(s, StName[(int)_st], alarm && _run % 12 < 6 ? CRed : StColor[(int)_st], 3, out v, out rh);
+            var f = Frame(s, _st == St.Chase && _eco ? "GONI SLONCE ECO" : StName[(int)_st], alarm && _run % 12 < 6 ? CRed : StColor[(int)_st], 3, out v, out rh);
             string msg = _missing.Length > 0 ? _missing.Split('\n')[0] : _status;
             if (msg.Length > 0) Txt(f, s, msg, v.Center.X, RowRect(v, rh, 0).Center.Y, v.Width * 0.92f, rh * 0.6f, _missing.Length > 0 ? CRed : CWhite, TextAlignment.CENTER);
             if (Live)
