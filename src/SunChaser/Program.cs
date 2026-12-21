@@ -48,7 +48,8 @@ namespace ScriptingClass
         const double EcoMaxClimb = 15, EcoMaxSink = 5;   // m/s vertical for terrain / altitude
         const double EcoMaxSpeed = 100;        // ECO top speed
         const double EcoSafeClimb = 8;         // obstacle needs a faster climb than this: brakes on, nose up, full climb
-        const double GyroGain = 1.5, GyroMaxRate = 0.6;  // rad/s per rad of error, max rad/s
+        const double GyroGain = 1.0, GyroMaxRate = 0.3;  // rad/s per rad of error, max rad/s
+        const double EcoTurnRate = 3;          // deg/s the ECO heading may turn (gentle, no swinging)
         const double AttitudeSign = -1;        // SE gyro override polarity; flip if the ship turns away     // m, far enough that the RC never brakes for it
         const double HeadingDeadbandDeg = 2;   // move the waypoint only when the sun bearing changes more
         const double DescentSpeed = 5;         // m/s down while descending, slowest (near the ground)
@@ -93,6 +94,7 @@ namespace ScriptingClass
         readonly List<IMyGyro> _gyros = new List<IMyGyro>();
         readonly List<IMyThrust> _ecoOff = new List<IMyThrust>();   // brake thrusters ECO switched off
         bool _eco, _high = StartHigh;
+        Vector3D _ecoDir;   // ECO heading flown now, turns toward _wpDir at EcoTurnRate
         double _ecoPitch, _ecoVz;   // deg nose-down, m/s vertical target
         IMyCameraBlock _camF, _camD;   // forward (terrain ahead), down (ground below)
         readonly List<IMyCameraBlock> _cams = new List<IMyCameraBlock>();
@@ -535,6 +537,9 @@ namespace ScriptingClass
                     if (brake) _ecoBrakes.Add(t);
                 }
                 _eco = true; _ecoPitch = 0; _ecoVz = 0;
+                // Start from where the nose points now and turn toward the sun slowly.
+                Vector3D nf = _rc.WorldMatrix.Forward - _up * Vector3D.Dot(_rc.WorldMatrix.Forward, _up);
+                _ecoDir = nf.LengthSquared() > 0.01 ? Vector3D.Normalize(nf) : _wpDir;
             }
             _st = St.Chase;
             _status = eco ? "ECO: gonie slonce" : "gonie slonce";
@@ -550,6 +555,8 @@ namespace ScriptingClass
             // Sun behind us (bearing turned around): count the angle as negative,
             // slow down instead of turning back.
             bool ahead = Vector3D.Dot(_sunHoriz, _wpDir) >= 0;
+            // Sun behind but still far from overhead: not an overshoot - the course is wrong, turn.
+            if (!ahead && _zenithDeg > SunZenithDeg + 15) { _wpDir = _sunHoriz; _wp = Vector3D.Zero; ahead = true; }
             double zs = ahead ? _zenithDeg : -_zenithDeg;
             double err = zs - SunZenithDeg;
             if (Math.Abs(err) > SunDeadbandDeg)
@@ -642,7 +649,7 @@ namespace ScriptingClass
         {
             if (ahead && Vector3D.Dot(_sunHoriz, _wpDir) < Math.Cos(MathHelper.ToRadians(HeadingDeadbandDeg))) _wpDir = _sunHoriz;
             Vector3D vel = _rc.GetShipVelocities().LinearVelocity;
-            double vf = Vector3D.Dot(vel, _wpDir);
+            double vf = Vector3D.Dot(vel, _ecoDir);
             double err = _vCmd - vf;
             double want = Math.Abs(err) < EcoSpeedDeadband ? 0 : MathHelper.Clamp(err * EcoPitchGain, -EcoMaxPitchDeg, EcoMaxPitchDeg);
             _ecoPitch += MathHelper.Clamp(want - _ecoPitch, -EcoPitchRate, EcoPitchRate);
@@ -665,6 +672,18 @@ namespace ScriptingClass
 
         void EcoFly()
         {
+            // Turn the flown heading toward the wanted one, at most EcoTurnRate per second.
+            Vector3D cur = _ecoDir - _up * Vector3D.Dot(_ecoDir, _up);
+            cur = cur.LengthSquared() > 1e-6 ? Vector3D.Normalize(cur) : _wpDir;
+            double ang = Math.Acos(MathHelper.Clamp(Vector3D.Dot(cur, _wpDir), -1, 1));
+            double step = MathHelper.ToRadians(EcoTurnRate) * Runtime.TimeSinceLastRun.TotalSeconds;
+            if (ang <= step) _ecoDir = _wpDir;
+            else
+            {
+                Vector3D side = _wpDir - cur * Vector3D.Dot(_wpDir, cur);
+                side = side.LengthSquared() > 1e-6 ? Vector3D.Normalize(side) : Vector3D.Normalize(_up.Cross(cur));
+                _ecoDir = Vector3D.Normalize(cur * Math.Cos(step) + side * Math.Sin(step));
+            }
             // Obstacle ahead that needs a faster climb than EcoSafeClimb at this speed:
             // brakes on, nose up, full climb; speed command cut to what the climb allows.
             Vector3D pos = _rc.GetPosition();
@@ -691,11 +710,11 @@ namespace ScriptingClass
             {
                 _vCmd = Math.Min(_vCmd, Math.Max(0, safeV * 0.7));
                 _ecoPitch = -EcoMaxPitchDeg;
-                Attitude(_wpDir, _ecoPitch);
+                Attitude(_ecoDir, _ecoPitch);
                 LiftHold(EcoMaxClimb);
                 return;
             }
-            Attitude(_wpDir, _ecoPitch);
+            Attitude(_ecoDir, _ecoPitch);
             LiftHold(_ecoVz);
         }
 
@@ -1016,10 +1035,13 @@ namespace ScriptingClass
                 double pctMin = _batMax > 0 ? net / _batMax / 60 * 100 : 0;   // % of the battery per minute
                 Row(f, s, RowRect(v, rh, 0), "SL", _solarRatedMW > 0 ? _solarMW / _solarRatedMW : 0, CSun, _solarMW.ToString("0.00") + "MW");
                 // POB: front = thrusters, behind (steel blue) = whole ship; scale = sun now.
-                double thr = _liftMW + _horizMW, sc = Math.Max(_solarMW, 0.01);
-                double hr = _useMW / sc;
-                Row(f, s, RowRect(v, rh, 1), "POB", thr / sc, hr < 0.9 ? CGreen : hr < 1 ? CYellow : CRed,
-                    thr.ToString("0.00") + "/" + _useMW.ToString("0.00"), -1, hr, CSteel);
+                // Color = whole use vs sun; the layer behind is the same color, darker.
+                // Scale = the bigger of sun and use, so an overload still shows the split.
+                double thr = _liftMW + _horizMW, sun = Math.Max(_solarMW, 0.01), sc = Math.Max(sun, _useMW);
+                double hr = _useMW / sun;
+                Color pc = hr < 0.9 ? CGreen : hr < 1 ? CYellow : CRed;
+                Row(f, s, RowRect(v, rh, 1), "POB", thr / sc, pc,
+                    thr.ToString("0.00") + "/" + _useMW.ToString("0.00"), -1, _useMW / sc, new Color(pc.R / 2, pc.G / 2, pc.B / 2));
                 Color bc = _batPct > WarnBatPct ? CGreen : _batPct > land ? CYellow : CRed;
                 Row(f, s, RowRect(v, rh, 2), "BAT", _batPct, bc, (_batPct * 100).ToString("0") + "%", land);
                 // Cargo: how many more tonnes the sun alone carries now (- = overload, paid by
