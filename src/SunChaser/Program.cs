@@ -51,7 +51,9 @@ namespace ScriptingClass
         const double GyroGain = 1.5, GyroMaxRate = 0.6;  // rad/s per rad of error, max rad/s
         const double AttitudeSign = -1;        // SE gyro override polarity; flip if the ship turns away     // m, far enough that the RC never brakes for it
         const double HeadingDeadbandDeg = 2;   // move the waypoint only when the sun bearing changes more
-        const double DescentSpeed = 5;         // m/s down while descending
+        const double DescentSpeed = 5;         // m/s down while descending, slowest (near the ground)
+        const double DescentMaxSpeed = 25;     // m/s down while high up
+        const double DescentBrakeShare = 0.3;  // share of the spare lift used to plan the braking before FlareAlt
         const double FlareAlt = 30;            // m above ground: slow down for touchdown
         const double FlareSpeed = 1;           // m/s down near the ground
         const double ChuteAlt = 300;           // open parachutes below this altitude ...
@@ -104,7 +106,7 @@ namespace ScriptingClass
         double _groundCam = -1, _wpAbove;
         readonly StringBuilder _sb = new StringBuilder();
         string _missing = "", _status = "", _text = "";
-        double _stillSince = -1, _time;
+        double _stillSince = -1, _time, _sinkCmd;
 
         // sun
         double _solarMW, _solarRatedMW, _zenithDeg;
@@ -114,6 +116,9 @@ namespace ScriptingClass
         readonly List<IMyPowerProducer> _prod = new List<IMyPowerProducer>();   // every producer but batteries
         readonly List<IMyGasGenerator> _gens = new List<IMyGasGenerator>();
         readonly List<IMyGasTank> _tanks = new List<IMyGasTank>();
+        readonly List<IMyTerminalBlock> _inv = new List<IMyTerminalBlock>();   // blocks with an inventory
+        readonly List<MyInventoryItem> _items = new List<MyInventoryItem>();
+        double _iceKg;
         double _useMW, _o2Fill = -1, _h2Fill = -1;   // whole-ship consumption; tank fill (-1 = no tank)
         bool _genOn, _genKnown;
         double _cargo, _weight, _liftRated;   // kg, N, N (lift thrusters' thrust in dense air)
@@ -189,7 +194,7 @@ namespace ScriptingClass
                 Measure();
                 if (_run % 6 == 0) { SolveSun(); if (_st == St.Chase) ChaseTick(); }
                 if (_st == St.Descend || _st == St.Flare) LandTick();
-                if (_st == St.Chase && TerrainFollow) ScanTerrain();   // every run, limited by the camera's charge
+                if ((_st == St.Chase && TerrainFollow) || _st == St.Descend || _st == St.Flare) ScanTerrain();   // down camera = real ground while landing   // every run, limited by the camera's charge
                 if (_st == St.Chase && _eco) EcoFly();
                 Chutes();
             }
@@ -280,13 +285,14 @@ namespace ScriptingClass
         {
             _rc = null; _pit = null; _sound = null;
             _panels.Clear(); _thr.Clear(); _bats.Clear(); _lights.Clear(); _chutes.Clear();
-            _sensors.Clear(); _gears.Clear(); _screens.Clear(); _cams.Clear(); _gyros.Clear(); _prod.Clear(); _gens.Clear(); _tanks.Clear(); _genKnown = false;
+            _sensors.Clear(); _gears.Clear(); _screens.Clear(); _cams.Clear(); _gyros.Clear(); _prod.Clear(); _gens.Clear(); _tanks.Clear(); _inv.Clear(); _genKnown = false;
             _tmp.Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
             for (int i = 0; i < _tmp.Count; i++)
             {
                 var b = _tmp[i];
                 bool tagged = b.CustomName.Contains(Tag);
+                if (b.HasInventory) _inv.Add(b);
                 var rc = b as IMyRemoteControl;
                 if (rc != null) { if (_rc == null) _rc = rc; continue; }
                 var sc = b as IMyShipController;
@@ -337,6 +343,7 @@ namespace ScriptingClass
             _missing = "";
             if (_rc == null) _missing += "brak Remote Control\n";
             else if (TerrainFollow && _camF == null) _missing += "brak kamery do przodu\n";
+            CountIce();
             if (_panels.Count == 0) _missing += "brak paneli slonecznych\n";
             if (_bats.Count == 0) _missing += "brak baterii\n";
         }
@@ -431,7 +438,8 @@ namespace ScriptingClass
         double LandThresholdPct()
         {
             if (_batMax <= 0) return LandBatPct;
-            double needMWh = Math.Max(_altSurface, 0) / DescentSpeed / 3600 * _hoverMW * LandEnergyMargin;
+            double sec = Math.Max(_altSurface, 0) / (DescentMaxSpeed * 0.5) + FlareAlt / FlareSpeed + 30;
+            double needMWh = sec / 3600 * _hoverMW * LandEnergyMargin;
             return Math.Max(LandBatPct, needMWh / _batMax);
         }
 
@@ -582,6 +590,24 @@ namespace ScriptingClass
         // O2/H2 generator: fill the tanks, then off (it draws power even with full tanks)
         // =====================================================================
 
+        // Ice in every inventory of the ship (cargo, generator, survival kit, cockpit...), every 10 s.
+        void CountIce()
+        {
+            double kg = 0;
+            for (int i = 0; i < _inv.Count; i++)
+            {
+                var b = _inv[i];
+                if (b.Closed) continue;
+                for (int k = 0; k < b.InventoryCount; k++)
+                {
+                    _items.Clear();
+                    b.GetInventory(k).GetItems(_items, it => it.Type.TypeId == "MyObjectBuilder_Ore" && it.Type.SubtypeId == "Ice");
+                    for (int j = 0; j < _items.Count; j++) kg += (double)_items[j].Amount;
+                }
+            }
+            _iceKg = kg;
+        }
+
         void GenTick()
         {
             double c2 = 0, f2 = 0, ch = 0, fh = 0;
@@ -593,6 +619,7 @@ namespace ScriptingClass
                 else { c2 += t.Capacity; f2 += t.Capacity * t.FilledRatio; }
             }
             _o2Fill = c2 > 0 ? f2 / c2 : -1; _h2Fill = ch > 0 ? fh / ch : -1;
+            if (_run % 60 == 0) CountIce();
             if (!GenControl || _gens.Count == 0 || (c2 <= 0 && ch <= 0)) return;
             if (!_genKnown)
             {
@@ -785,6 +812,20 @@ namespace ScriptingClass
         // Landing: dampeners + override on the lift thrusters
         // =====================================================================
 
+        // Descent speed: fast up high, slowing down on a curve the lift thrusters can
+        // brake (DescentBrakeShare of their spare thrust) so FlareAlt is reached slow.
+        double SinkSpeed()
+        {
+            double liftMax = 0;
+            for (int i = 0; i < _lift.Count; i++) if (_lift[i].IsWorking) liftMax += _lift[i].MaxEffectiveThrust;
+            double g = _rc.GetNaturalGravity().Length();
+            double a = Math.Max(0.3, DescentBrakeShare * (liftMax / Math.Max(_mass, 1) - g));
+            double ground = _groundCam >= 0 ? Math.Min(_groundCam, _altSurface) : _altSurface;
+            double v = Math.Sqrt(2 * a * Math.Max(0, ground - FlareAlt - 10));
+            _sinkCmd = MathHelper.Clamp(v, DescentSpeed, DescentMaxSpeed);
+            return _sinkCmd;
+        }
+
         void LandTick()
         {
             if (!_hasGrav) return;
@@ -798,7 +839,7 @@ namespace ScriptingClass
             if (!still) _stillSince = -1; else if (_stillSince < 0) _stillSince = _time;
             if (locked || (still && _time - _stillSince > 2)) { SetState(St.Landed); _status = "wyladowal"; return; }
 
-            double target = _st == St.Flare ? -FlareSpeed : -DescentSpeed;
+            double target = _st == St.Flare ? -FlareSpeed : -SinkSpeed();
             // Brake the forward speed first (dampeners), then go down.
             double hSpeed = Math.Sqrt(Math.Max(0, _speed * _speed - _vVert * _vVert));
             if (_st == St.Descend && hSpeed > 5) target = 0;
@@ -816,7 +857,9 @@ namespace ScriptingClass
 
         void Chutes()
         {
-            if (!_hasGrav || _vVert > -ChuteSpeed || _altSurface > ChuteAlt) return;
+            // During a controlled descent only a fall well past the commanded speed counts.
+            double lim = Math.Max(ChuteSpeed, _st == St.Descend ? _sinkCmd + 8 : 0);
+            if (!_hasGrav || _vVert > -lim || _altSurface > ChuteAlt) return;
             for (int i = 0; i < _chutes.Count; i++) if (!_chutes[i].Closed) _chutes[i].OpenDoor();
         }
 
@@ -996,8 +1039,9 @@ namespace ScriptingClass
                 if (_tanks.Count > 0 || _gens.Count > 0)
                 {
                     string gt = (_o2Fill >= 0 ? "O2 " + (_o2Fill * 100).ToString("0") + "% " : "") + (_h2Fill >= 0 ? "H2 " + (_h2Fill * 100).ToString("0") + "% " : "")
-                        + (_gens.Count > 0 ? (_genOn ? "GEN" : "gen off") : "");
-                    Row(f, s, RowRect(v, rh, 5), "GAZ", -1, _genOn ? CCyan : CGray, gt);
+                        + (_gens.Count > 0 ? (_genOn ? "GEN " : "gen off ") : "")
+                        + "lod " + (_iceKg >= 1000 ? (_iceKg / 1000).ToString("0.0") + "t" : _iceKg.ToString("0") + "kg");
+                    Row(f, s, RowRect(v, rh, 5), "GAZ", -1, _iceKg <= 0 && _gens.Count > 0 ? CRed : _genOn ? CCyan : CGray, gt);
                 }
                 Row(f, s, RowRect(v, rh, 4), "CRG", maxKg > 0 ? _mass / maxKg : 0, cc, ct);
                 Row(f, s, RowRect(v, rh, 3), "+/-", -1, net >= 0 ? CGreen : CRed,
