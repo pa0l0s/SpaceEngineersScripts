@@ -25,11 +25,17 @@ namespace ScriptingClass
         const double LandBatPct = 0.30;        // land below this battery level (or lower if the descent needs more)
         const double WarnBatPct = 0.40;        // alarm in flight below this
         const double SunZenithDeg = 15;        // keep the sun this far from straight up, ahead of the ship
-        const double SunDeadbandDeg = 3;       // no speed change while the sun is this close to SunZenithDeg
+        const double SunDeadbandDeg = 3;
+        const double SunMaxZenithDeg = 60;     // lower sun: light gets under the roof onto the walls' inner faces, bearing unreliable       // no speed change while the sun is this close to SunZenithDeg
         const double SpeedGain = 0.1;          // m/s per degree of sun error, per second
         const double SpeedStep = 0.5;          // max speed change per second (gentle on the horizontal thrusters)
         const double MinSpeed = 3;             // slower than this: RC off, hover on dampeners
         const double MaxSpeed = 100;
+        static readonly bool TerrainFollow = true; // hold Clearance above the ground instead of the start altitude
+        const double Clearance = 150;          // m above the ground / obstacles ahead
+        const double ScanRange = 2000;         // m, camera ray length (a camera recharges 2000 m per second)
+        const double ObstacleMemorySec = 20;   // forget an obstacle seen this long ago
+        const double MaxClimbAhead = 2000;     // m, highest the waypoint goes above the ship
         const double WaypointAhead = 5000;     // m, far enough that the RC never brakes for it
         const double HeadingDeadbandDeg = 2;   // move the waypoint only when the sun bearing changes more
         const double DescentSpeed = 5;         // m/s down while descending
@@ -41,6 +47,8 @@ namespace ScriptingClass
         const string Tag = "[Sun]";            // alarm lights + sound block
         const string ScreenTag = "[SunChaser]";
         static readonly Color AlarmColor = new Color(255, 90, 0);
+        static readonly bool CockpitHud = true; // graphic HUD on the main cockpit's screens 1-3 (industrial: the 3 top ones)
+        const int HudFirstSurface = 0;          // first of the 3 cockpit screens used
         // ----------------------
 
         enum St { Off, Chase, Descend, Flare, Landed }
@@ -60,9 +68,18 @@ namespace ScriptingClass
         readonly List<IMySensorBlock> _sensors = new List<IMySensorBlock>();
         readonly List<IMyLandingGear> _gears = new List<IMyLandingGear>();
         readonly List<IMyTextSurface> _screens = new List<IMyTextSurface>();
+        readonly List<IMyTextSurface> _hud = new List<IMyTextSurface>();
+        readonly StringBuilder _hb = new StringBuilder();
         readonly List<IMyTerminalBlock> _tmp = new List<IMyTerminalBlock>();
         readonly Dictionary<long, LightState> _saved = new Dictionary<long, LightState>();
         IMySoundBlock _sound;
+        IMyCameraBlock _camF, _camD;   // forward (terrain ahead), down (ground below)
+        readonly List<IMyCameraBlock> _cams = new List<IMyCameraBlock>();
+        readonly List<Vector3D> _hits = new List<Vector3D>();
+        readonly List<double> _hitT = new List<double>();
+        static readonly double[] ScanDeg = { 3, 7, 12, 18, 25, 34 };   // rays below the horizon, one per second
+        int _scanStep;
+        double _groundCam = -1, _wpAbove;
         readonly StringBuilder _sb = new StringBuilder();
         string _missing = "", _status = "", _text = "";
         double _stillSince = -1, _time;
@@ -70,7 +87,7 @@ namespace ScriptingClass
         // sun
         double _solarMW, _solarRatedMW, _zenithDeg;
         Vector3D _sunHoriz, _up;
-        bool _sunOk, _hasGrav;
+        bool _sunOk, _sunLow, _sunDir, _hasGrav;   // _sunDir: _sunHoriz valid (also for a low sun, less reliable)
         // power / flight
         double _batPct, _batMax, _hoverMW, _liftMW, _horizMW, _altSurface, _vVert, _speed, _mass, _tiltDeg;
         // chase
@@ -190,7 +207,7 @@ namespace ScriptingClass
         {
             _rc = null; _pit = null; _sound = null;
             _panels.Clear(); _thr.Clear(); _bats.Clear(); _lights.Clear(); _chutes.Clear();
-            _sensors.Clear(); _gears.Clear(); _screens.Clear();
+            _sensors.Clear(); _gears.Clear(); _screens.Clear(); _cams.Clear();
             _tmp.Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
             for (int i = 0; i < _tmp.Count; i++)
@@ -207,6 +224,7 @@ namespace ScriptingClass
                     if (sp != null && sp.SurfaceCount > 0) _screens.Add(sp.GetSurface(0));
                 }
                 if (sc != null) continue;
+                var cam = b as IMyCameraBlock; if (cam != null) { _cams.Add(cam); continue; }
                 var pnl = b as IMySolarPanel; if (pnl != null) { _panels.Add(pnl); continue; }
                 var t = b as IMyThrust; if (t != null) { _thr.Add(t); continue; }
                 var bat = b as IMyBatteryBlock; if (bat != null) { _bats.Add(bat); continue; }
@@ -216,13 +234,32 @@ namespace ScriptingClass
                 var l = b as IMyLightingBlock; if (l != null && tagged) { _lights.Add(l); continue; }
                 var snd = b as IMySoundBlock; if (snd != null && tagged && _sound == null) { _sound = snd; continue; }
             }
+            _hud.Clear();
+            var hp = _pit as IMyTextSurfaceProvider;
+            if (CockpitHud && hp != null && hp.SurfaceCount >= HudFirstSurface + 3)
+                for (int k = 0; k < 3; k++)
+                {
+                    var hs = hp.GetSurface(HudFirstSurface + k);
+                    hs.ContentType = ContentType.SCRIPT; hs.Script = ""; hs.ScriptBackgroundColor = Color.Black;
+                    _hud.Add(hs);
+                    _screens.Remove(hs);
+                }
             for (int i = 0; i < _screens.Count; i++)
             {
                 _screens[i].ContentType = ContentType.TEXT_AND_IMAGE;
                 _screens[i].Font = "Monospace";
             }
+            // Cameras by direction: along the RC's forward = terrain ahead, along its down = ground.
+            _camF = _camD = null;
+            for (int i = 0; _rc != null && i < _cams.Count; i++)
+            {
+                var c = _cams[i]; Vector3D d = c.WorldMatrix.Forward;
+                if (_camF == null && Vector3D.Dot(d, _rc.WorldMatrix.Forward) > 0.9) { _camF = c; c.EnableRaycast = true; }
+                else if (_camD == null && Vector3D.Dot(d, _rc.WorldMatrix.Down) > 0.9) { _camD = c; c.EnableRaycast = true; }
+            }
             _missing = "";
             if (_rc == null) _missing += "brak Remote Control\n";
+            else if (TerrainFollow && _camF == null) _missing += "brak kamery do przodu\n";
             if (_panels.Count == 0) _missing += "brak paneli slonecznych\n";
             if (_bats.Count == 0) _missing += "brak baterii\n";
         }
@@ -314,7 +351,7 @@ namespace ScriptingClass
         void SolveSun()
         {
             _solarMW = _solarRatedMW = 0;
-            _sunOk = false;
+            _sunOk = false; _sunLow = false; _sunDir = false;
             if (!_hasGrav) return;
             var m = _rc.WorldMatrix;
             Vector3D[] axis = { m.Up, m.Down, m.Forward, m.Backward, m.Right, m.Left };
@@ -351,6 +388,8 @@ namespace ScriptingClass
             Vector3D h = s - _up * Vector3D.Dot(s, _up);
             if (h.Length() < 0.05) return;   // sun straight overhead: bearing unknown
             _sunHoriz = Vector3D.Normalize(h);
+            _sunDir = true;
+            if (_zenithDeg > SunMaxZenithDeg) { _sunLow = true; return; }
             _sunOk = true;
         }
 
@@ -366,7 +405,7 @@ namespace ScriptingClass
             Measure(); SolveSun(); // fresh data, also in the first second after a recompile
             if (!_hasGrav) { _status = "brak grawitacji"; return; }
             if (_batPct < LandThresholdPct()) { SetState(St.Descend); _status = "za malo baterii - laduje"; return; }
-            if (!_sunOk) { _status = "nie widze slonca"; return; }
+            if (!_sunOk) { _status = _sunLow ? "slonce za nisko - lec pod nie" : "nie widze slonca"; return; }
             _cruiseR = Vector3D.Distance(_rc.GetPosition(), _center);
             _vCmd = _speed;
             _wpDir = _sunHoriz;
@@ -400,6 +439,13 @@ namespace ScriptingClass
             bool newWp = _wp == Vector3D.Zero || !_rc.IsAutoPilotEnabled
                 || Vector3D.Distance(_rc.GetPosition(), _wp) < WaypointAhead / 2;
             if (ahead && turn > HeadingDeadbandDeg) { _wpDir = _sunHoriz; newWp = true; }
+            if (TerrainFollow)
+            {
+                ScanTerrain();
+                double rT = TargetRadius();
+                if (_wp == Vector3D.Zero || Math.Abs(rT - Vector3D.Distance(_wp, _center)) > 20) newWp = true;
+                if (newWp) _cruiseR = rT;
+            }
             if (newWp)
             {
                 Vector3D p = _rc.GetPosition() + _wpDir * WaypointAhead;
@@ -411,6 +457,57 @@ namespace ScriptingClass
                 _rc.SetAutoPilotEnabled(true);
             }
             _rc.SpeedLimit = (float)_vCmd;
+        }
+
+        // =====================================================================
+        // TERRAIN: forward camera sweeps rays below the horizon along the course,
+        // down camera measures the ground. The waypoint is raised so the straight
+        // line to it passes Clearance above every obstacle seen.
+        // =====================================================================
+
+        void ScanTerrain()
+        {
+            Vector3D pos = _rc.GetPosition();
+            for (int i = _hits.Count - 1; i >= 0; i--)
+                if (_time - _hitT[i] > ObstacleMemorySec || Vector3D.Dot(_hits[i] - pos, _wpDir) < 0) { _hits.RemoveAt(i); _hitT.RemoveAt(i); }
+            if (_camF != null && !_camF.Closed && _camF.IsWorking)
+            {
+                double a = MathHelper.ToRadians(ScanDeg[_scanStep++ % ScanDeg.Length]);
+                Vector3D target = _camF.GetPosition() + (_wpDir * Math.Cos(a) - _up * Math.Sin(a)) * ScanRange;
+                if (_camF.CanScan(target))
+                {
+                    var hit = _camF.Raycast(target);
+                    if (!hit.IsEmpty() && hit.HitPosition.HasValue) { _hits.Add(hit.HitPosition.Value); _hitT.Add(_time); }
+                }
+            }
+            _groundCam = -1;
+            if (_camD != null && !_camD.Closed && _camD.IsWorking)
+            {
+                double range = Math.Min(ScanRange, _altSurface * 1.5 + 50);
+                if (_camD.CanScan(range))
+                {
+                    var h = _camD.Raycast(range, 0, 0);
+                    if (!h.IsEmpty() && h.HitPosition.HasValue) _groundCam = Vector3D.Distance(_camD.GetPosition(), h.HitPosition.Value);
+                }
+            }
+        }
+
+        // Waypoint distance from the planet center.
+        double TargetRadius()
+        {
+            Vector3D pos = _rc.GetPosition();
+            double rShip = Vector3D.Distance(pos, _center);
+            double ground = _groundCam >= 0 ? _groundCam : _altSurface;
+            double rWp = rShip - ground + Clearance;
+            for (int i = 0; i < _hits.Count; i++)
+            {
+                double d = Math.Max(Vector3D.Dot(_hits[i] - pos, _wpDir), 100);
+                double rNeed = Vector3D.Distance(_hits[i], _center) + Clearance;
+                rWp = Math.Max(rWp, rShip + (rNeed - rShip) * WaypointAhead / d);
+            }
+            rWp = Math.Min(rWp, rShip + MaxClimbAhead);
+            _wpAbove = rWp - rShip;
+            return rWp;
         }
 
         // =====================================================================
@@ -533,6 +630,139 @@ namespace ScriptingClass
             else if (_rc != null) _sb.Append("brak grawitacji\n");
             _text = _sb.ToString();
             for (int i = 0; i < _screens.Count; i++) _screens[i].WriteText(_text);
+            if (_hud.Count == 3) { HudEnergy(_hud[0]); HudState(_hud[1]); HudFlight(_hud[2]); }
+        }
+
+        // =====================================================================
+        // Cockpit HUD (sprites): left = energy, center = state, right = flight
+        // =====================================================================
+
+        static readonly Color CGreen = new Color(60, 220, 90), CYellow = new Color(255, 200, 40),
+            CRed = new Color(255, 60, 45), CCyan = new Color(70, 190, 255), CWhite = new Color(220, 230, 235),
+            CGray = new Color(110, 120, 125), CBarBg = new Color(35, 40, 45), CSun = new Color(255, 180, 30);
+        static readonly Color[] StColor = { new Color(110, 120, 125), new Color(60, 220, 90), new Color(255, 130, 20), new Color(255, 130, 20), new Color(70, 190, 255) };
+
+        bool Live { get { return _rc != null && !_rc.Closed && _hasGrav; } }
+
+        double SunBearing()
+        {
+            return MathHelper.ToDegrees(Math.Atan2(Vector3D.Dot(_sunHoriz, _rc.WorldMatrix.Right), Vector3D.Dot(_sunHoriz, _rc.WorldMatrix.Forward)));
+        }
+
+        // Header strip + n equal rows below it; returns the row rectangles' top and height.
+        MySpriteDrawFrame Frame(IMyTextSurface s, string title, Color bg, int rows, out RectangleF view, out float rowH)
+        {
+            view = new RectangleF((s.TextureSize - s.SurfaceSize) / 2f, s.SurfaceSize);
+            var f = s.DrawFrame();
+            float hh = view.Height * 0.2f;
+            f.Add(new MySprite(SpriteType.TEXTURE, "SquareSimple", new Vector2(view.Center.X, view.Y + hh / 2), new Vector2(view.Width * 0.98f, hh * 0.9f), bg));
+            Txt(f, s, title, view.X + view.Width * 0.04f, view.Y + hh / 2, view.Width * 0.9f, hh * 0.75f, Color.Black, TextAlignment.LEFT);
+            rowH = (view.Height - hh) / rows;
+            view = new RectangleF(view.X, view.Y + hh, view.Width, view.Height - hh);
+            return f;
+        }
+
+        RectangleF RowRect(RectangleF v, float rowH, int i) { return new RectangleF(v.X, v.Y + rowH * i, v.Width, rowH); }
+
+        // Label | bar | value. ratio < 0 = no bar; mark >= 0 = white tick on the bar.
+        void Row(MySpriteDrawFrame f, IMyTextSurface s, RectangleF r, string label, double ratio, Color c, string text, double mark = -1)
+        {
+            float pad = r.Height * 0.12f, lw = r.Width * 0.2f;
+            Txt(f, s, label, r.X + pad, r.Center.Y, lw - pad, r.Height * 0.55f, CGray, TextAlignment.LEFT);
+            float left = r.X + lw + pad, right = r.Right - pad;
+            float tw = Txt(f, s, text, right, r.Center.Y, ratio >= 0 ? (right - left) * 0.45f : right - left, r.Height * 0.55f, c, TextAlignment.RIGHT);
+            if (ratio < 0) return;
+            float barW = right - tw - pad - left, barH = r.Height * 0.45f;
+            if (barW < 4) return;
+            f.Add(new MySprite(SpriteType.TEXTURE, "SquareSimple", new Vector2(left + barW / 2, r.Center.Y), new Vector2(barW, barH), CBarBg));
+            float fill = (float)MathHelper.Clamp(ratio, 0, 1) * barW;
+            if (fill > 0.5f) f.Add(new MySprite(SpriteType.TEXTURE, "SquareSimple", new Vector2(left + fill / 2, r.Center.Y), new Vector2(fill, barH), c));
+            if (mark >= 0)
+            {
+                float mx = left + (float)MathHelper.Clamp(mark, 0, 1) * barW;
+                f.Add(new MySprite(SpriteType.TEXTURE, "SquareSimple", new Vector2(mx, r.Center.Y), new Vector2(Math.Max(2f, barW * 0.015f), barH * 1.4f), CWhite));
+            }
+        }
+
+        // Text fitted into maxW x maxH, vertically centered on cy; returns its width.
+        float Txt(MySpriteDrawFrame f, IMyTextSurface s, string t, float x, float cy, float maxW, float maxH, Color c, TextAlignment a)
+        {
+            _hb.Clear(); _hb.Append(t);
+            Vector2 one = s.MeasureStringInPixels(_hb, "White", 1f);
+            if (one.X <= 0 || one.Y <= 0 || maxW <= 0) return 0;
+            float sc = Math.Min(maxW / one.X, maxH / one.Y);
+            f.Add(new MySprite(SpriteType.TEXT, t, new Vector2(x, cy - one.Y * sc / 2), null, c, "White", a, sc));
+            return one.X * sc;
+        }
+
+        void HudEnergy(IMyTextSurface s)
+        {
+            RectangleF v; float rh;
+            var f = Frame(s, "ENERGIA", CSun, 4, out v, out rh);
+            if (Live)
+            {
+                double land = LandThresholdPct(), net = _solarMW - _liftMW - _horizMW;
+                Row(f, s, RowRect(v, rh, 0), "SL", _solarRatedMW > 0 ? _solarMW / _solarRatedMW : 0, CSun, _solarMW.ToString("0.00") + "MW");
+                double hr = _solarMW > 0.01 ? _hoverMW / _solarMW : 1;
+                Row(f, s, RowRect(v, rh, 1), "ZAW", hr, hr < 0.9 ? CGreen : hr < 1 ? CYellow : CRed, _hoverMW.ToString("0.00") + "MW");
+                Color bc = _batPct > WarnBatPct ? CGreen : _batPct > land ? CYellow : CRed;
+                Row(f, s, RowRect(v, rh, 2), "BAT", _batPct, bc, (_batPct * 100).ToString("0") + "%", land);
+                Row(f, s, RowRect(v, rh, 3), "+/-", -1, net >= 0 ? CGreen : CRed, (net >= 0 ? "+" : "") + net.ToString("0.00") + "MW");
+            }
+            else Txt(f, s, "brak danych", v.Center.X, v.Center.Y, v.Width * 0.8f, rh, CGray, TextAlignment.CENTER);
+            f.Dispose();
+        }
+
+        void HudState(IMyTextSurface s)
+        {
+            RectangleF v; float rh;
+            bool alarm = _st == St.Descend || _st == St.Flare || (_st == St.Chase && _alarm);
+            var f = Frame(s, StName[(int)_st], alarm && _run % 12 < 6 ? CRed : StColor[(int)_st], 3, out v, out rh);
+            string msg = _missing.Length > 0 ? _missing.Split('\n')[0] : _status;
+            if (msg.Length > 0) Txt(f, s, msg, v.Center.X, RowRect(v, rh, 0).Center.Y, v.Width * 0.92f, rh * 0.6f, _missing.Length > 0 ? CRed : CWhite, TextAlignment.CENTER);
+            if (Live)
+            {
+                float y1 = RowRect(v, rh, 1).Center.Y;
+                if (_st != St.Chase && _sunDir)
+                {
+                    // Turn hint for the pilot: where to point the nose.
+                    double b = SunBearing();
+                    string t = Math.Abs(b) <= 10 ? "PROSTO ^" : Math.Abs(b) >= 170 ? "ZAWROC " + Math.Abs(b).ToString("0") + "\u00b0"
+                        : b < 0 ? "<< LEWO " + (-b).ToString("0") + "\u00b0" : "PRAWO " + b.ToString("0") + "\u00b0 >>";
+                    Txt(f, s, t, v.Center.X, y1, v.Width * 0.92f, rh * 0.8f, _sunLow ? CYellow : Math.Abs(b) <= 10 ? CGreen : CSun, TextAlignment.CENTER);
+                }
+                else Txt(f, s, _speed.ToString("0") + " / " + _vCmd.ToString("0") + " m/s", v.Center.X, y1, v.Width * 0.9f, rh * 0.8f, CWhite, TextAlignment.CENTER);
+                string alt = (_groundCam >= 0 ? _groundCam : _altSurface).ToString("0") + " m";
+                if (_st == St.Chase && TerrainFollow) alt += _wpAbove >= 0 ? "  cel +" + _wpAbove.ToString("0") : "  cel " + _wpAbove.ToString("0");
+                Txt(f, s, alt, v.Center.X, RowRect(v, rh, 2).Center.Y, v.Width * 0.9f, rh * 0.8f, CCyan, TextAlignment.CENTER);
+            }
+            f.Dispose();
+        }
+
+        void HudFlight(IMyTextSurface s)
+        {
+            RectangleF v; float rh;
+            var f = Frame(s, "LOT", CCyan, 4, out v, out rh);
+            if (Live)
+            {
+                Row(f, s, RowRect(v, rh, 0), "V", _speed / MaxSpeed, CWhite, _speed.ToString("0") + "/" + _vCmd.ToString("0"));
+                Row(f, s, RowRect(v, rh, 1), "PION", -1, Math.Abs(_vVert) > DescentSpeed * 1.5 ? CRed : CWhite, _vVert.ToString("+0.0;-0.0") + "m/s");
+                var r = RowRect(v, rh, 2);
+                if (_sunDir)
+                {
+                    // Arrow = sun direction seen from above (up = ship's nose).
+                    float sz = r.Height * 0.7f;
+                    f.Add(new MySprite(SpriteType.TEXTURE, "Triangle", new Vector2(r.X + r.Width * 0.12f, r.Center.Y), new Vector2(sz * 0.7f, sz), CSun, null, TextAlignment.CENTER, (float)MathHelper.ToRadians(SunBearing())));
+                    double err = _zenithDeg - SunZenithDeg;
+                    if (_sunLow) Row(f, s, r, "", -1, CRed, _zenithDeg.ToString("0") + "\u00b0 za nisko");
+                    else Row(f, s, r, "", -1, Math.Abs(err) <= SunDeadbandDeg ? CGreen : CYellow, _zenithDeg.ToString("0") + "\u00b0 od pionu");
+                }
+                else if (_sunLow) Row(f, s, r, "SL", -1, CRed, _zenithDeg.ToString("0") + "\u00b0 za nisko");
+                else Row(f, s, r, "SL", -1, CGray, "slonce niepewne");
+                Row(f, s, RowRect(v, rh, 3), "PRZ", _tiltDeg / 30, _tiltDeg > 20 ? CRed : _tiltDeg > 10 ? CYellow : CGreen, _tiltDeg.ToString("0") + "\u00b0");
+            }
+            else Txt(f, s, "brak danych", v.Center.X, v.Center.Y, v.Width * 0.8f, rh, CGray, TextAlignment.CENTER);
+            f.Dispose();
         }
 
         //Copy to here

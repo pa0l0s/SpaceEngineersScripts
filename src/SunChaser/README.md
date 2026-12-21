@@ -26,6 +26,22 @@ Lądowanie automatyczne: gdy bateria spadnie poniżej progu (30% albo więcej, j
 
 Alarm (światła `[Sun]` na pomarańczowo + Sound Block `[Sun]`): w trakcie lądowania i gdy bateria < 40% w locie.
 
+## Lot nad terenem (kamery)
+
+Z `TerrainFollow = true` skrypt nie trzyma wysokości startu, tylko `Clearance` (150 m) nad gruntem, więc nad dolinami schodzi niżej i zużywa mniej prądu.
+
+- **Kamera do przodu** (patrzy tam, gdzie dziób RC): co sekundę jeden promień 3-34° pod horyzont wzdłuż kursu, na 2 km. Trafione wzniesienia skrypt pamięta 20 s i podnosi waypoint tak, żeby prosta do niego przechodziła `Clearance` nad przeszkodą.
+- **Kamera w dół**: mierzy prześwit pod statkiem (pokazywany na środkowym ekranie). Bez niej skrypt bierze wysokość z RC.
+- Kamery skrypt rozpoznaje po kierunku, nazwa nie ma znaczenia. Na środkowym ekranie: `wysokość m  cel +X`, gdzie X to wysokość waypointu nad statkiem.
+
+## HUD w kokpicie
+
+Skrypt rysuje na 3 pierwszych ekranach głównego kokpitu (w Industrial Cockpit to 3 górne). Wyłączysz to przez `CockpitHud = false` w CONFIG, a `HudFirstSurface` przesuwa HUD na dalsze ekrany.
+
+- **Lewy - ENERGIA:** SL = moc ze słońca (pasek względem mocy nominalnej), ZAW = moc potrzebna do zawisu (zielony do 90% mocy słońca, żółty do 100%, czerwony powyżej), BAT = bateria z białym znacznikiem progu lądowania, +/- = bilans słońce minus thrustery.
+- **Środek - stan:** nazwa stanu (miga na czerwono przy alarmie), komunikat lub brak bloku, prędkość / zadana, wysokość.
+- **Prawy - LOT:** V = prędkość / zadana, PION = prędkość pionowa, strzałka = kierunek słońca widziany z góry (w górę = dziób) i kąt od pionu (zielony w strefie martwej), PRZ = przechył.
+
 ## Ekran `[SunChaser]`
 
 Stan, moc słońca / nominalna, moc zawisu, bateria i próg lądowania, kąt słońca od pionu i jego kierunek względem dziobu (0 = przed nosem, + w prawo), prędkość aktualna / zadana, wysokość i prędkość pionowa, moc thrusterów nośnych i poziomych, przechył.
