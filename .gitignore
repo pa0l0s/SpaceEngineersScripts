@@ -338,3 +338,5 @@ ASALocalRun/
 
 # BeatPulse healthcheck temp database
 healthchecksdb
+# minified PB scripts (tools/pbmin.py)
+*.min.cs

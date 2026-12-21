@@ -16,82 +16,18 @@ namespace ScriptingClass
     {
         /// Copy code from here
 
-        /// <summary>
-        /// BastionCopterHUD - by Paolo
-        ///
-        /// Compact sprite HUD for the Bastion Copter (fighter cockpit with six
-        /// small screens): icon + colored bar + number per row, no labels.
-        ///
-        /// Every cockpit screen gets a comma-separated list of widgets in the PB
-        /// CustomData ([BastionHUD] Screen0..Screen5). "off" leaves the screen
-        /// alone; "tss:<name>" puts a built-in game app there (default for the
-        /// top center: tss:TSS_ArtificialHorizon). Widgets (one row each):
-        ///   alert   - flashing red box with the top alert, green dot when all OK
-        ///   pwr     - battery charge; bar green = charging, orange = draining,
-        ///             steel blue = steady, red = low; behind it (ShowFuelReserve)
-        ///             blue = charge the H2 in tanks can add, dark blue = charge
-        ///             the ice in cargo can add (gray: no generator running)
-        ///   h2      - hydrogen tanks; bar green = filling, orange = emptying,
-        ///             cyan = steady, red = low
-        ///   reactor - uranium in reactors; icon = reactor state (green making
-        ///             power, cyan idle, yellow no fuel, red broken)
-        ///   ice     - ice in all inventories; icon color = O2/H2 generator:
-        ///             green producing, cyan on but idle, gray off, red broken
-        ///   lamps   - 2 rows of status lamps: D dampeners, P landing gear,
-        ///             C connector, AI autopilot/AI, T turrets, Z eco; then only
-        ///             the sources the ship has: R reactor, H2 engine (green
-        ///             making power, cyan idle, yellow no fuel, red broken),
-        ///             O2/H2 generator (green producing, cyan idle, steel blue
-        ///             switched off by the script: H2 full), S solar
-        ///             (green strong sun, yellow weak, dark night), then alert groups
-        ///             as icons: arrow = flight (ground/mass), bolt = power,
-        ///             crosshair = combat (hit/threat/enemy/ammo/damage)
-        ///   load    - power load vs what sources can give (yellow -> red)
-        ///   alt     - altitude + vertical speed, arrow up/down, red = ZIEMIA
-        ///   spd     - speed
-        ///   lift    - mass vs max mass working thrusters can hover (green->red)
-        ///   thr     - working / all thrusters
-        ///   hull    - hull integrity (armor too)
-        ///   ammo    - one row per ammo type: item icon, bar, count
-        ///   enemy   - hostile count + nearest distance
-        ///   enemies - three rows: nearest contacts, distance, closing speed
-        ///
-        /// Alerts (screens flash; plus sound if a Sound Block is on the grid):
-        ///   ZIEMIA (descending faster than you can brake), TRAFIENIE (hull hit),
-        ///   ZAGROZENIE (enemy close and closing in - PB can not see a lock-on),
-        ///   MASA (heavier than thrusters can hover), PRZECIAZENIE (power load),
-        ///   ENERGIA (battery + H2 low), RECHARGE (battery in Recharge undocked),
-        ///   WROG (new enemy), AMMO (low), USZKODZENIA (broken block).
-        ///
-        /// TARGET LOCK + INCOMING MISSILE (the PB API can not see either directly,
-        /// an Event Controller passes them in as arguments):
-        ///   Event Controller #1, event "Distance to Locked Target", block = the
-        ///     cockpit, threshold e.g. 10000 m, condition "<=":
-        ///     slot 1 = this PB Run "lock", slot 2 = this PB Run "unlock".
-        ///   Event Controller #2, event "Incoming Missile", distance e.g. 3000 m:
-        ///     slot 1 = PB Run "missile", slot 2 = PB Run "nomissile".
-        /// While locked, screen TargetScreen shows the target instead of the
-        /// horizon: name / relation, distance + closing speed, direction arrow,
-        /// target speed, time to contact, size. Target data comes from turrets
-        /// that have it as target, else a camera raycast along the cockpit nose.
-        /// "lock"/"unlock" also work from a toolbar button without the controller.
-        ///
-        /// ECO (power save): landed + no pilot + no fight for EcoDelaySec ->
-        ///   thrusters, gyros, lights, projectors off; H2 engine / reactor run
-        ///   only to recharge the battery when fuel allows. Lamp Z, alert box
-        ///   "ECO". Restored when a pilot sits in or the ship is unlocked.
-        ///
-        /// Arguments: "mute", "refresh", "reset" (hull baseline), "test" (sound),
-        ///            "lock", "unlock", "missile", "nomissile", "eco on", "eco off".
-        /// Server-friendly: Update10, flight check every tick, everything else one
-        /// small task per run.
-        /// </summary>
+        // BastionCopterHUD - by Paolo
+        // Sprite HUD for the Bastion Copter. Screens, widgets, lamps, alerts,
+        // lock / missile Event Controllers, ECO and generator control:
+        // see src/BastionCopterHUD/README.md. Paste-ready copy: tools/pbmin.py.
 
         // ------- CONFIG -------
         // Target lock + sound - change here:
         static readonly bool TargetScreenOnLock = true;  // false = horizon stays when locked
         const int TargetScreen = 0;            // cockpit screen for target details
         const double LockScanRange = 3000;     // camera raycast range, m
+        const double ScanConeDeg = 8;          // random scan cone around the nose
+        const double CamSideM = 1.0;           // camera this far off center: no rays across the ship
         const double TargetStaleSec = 3;       // older target data shown gray
         const double MissileForgetSec = 60;    // "missile" without "nomissile"
         static readonly bool SoundOn = true;             // false = screens only, no sound
@@ -225,7 +161,7 @@ namespace ScriptingClass
         Target _tgt;
         int _scanIdx, _tick;
         readonly List<IMyCameraBlock> _cameras = new List<IMyCameraBlock>();
-        static readonly float[] ScanPattern = { 0, 0, 1, 0, -1, 0, 0, 1, 0, -1, 2, 2, -2, 2, 2, -2, -2, -2 };
+        readonly Random _rnd = new Random();
 
         class Job
         {
@@ -1229,20 +1165,27 @@ namespace ScriptingClass
                 if (cam.Closed || !cam.IsWorking) continue;
                 Vector3D camPos = cam.GetPosition();
                 Vector3D aim;
+                var m = _cockpit.WorldMatrix;
                 if (_tgt != null)
                 {
                     Vector3D pred = _tgt.Pos + _tgt.Vel * (_now - _tgt.Seen);
                     Vector3D d = pred - camPos;
                     double len = d.Length();
                     if (len > LockScanRange * 1.5) continue;
-                    aim = pred + d / Math.Max(len, 1) * 10;   // a bit past the center
+                    // a random spot on the target, a bit past it
+                    double r = Math.Max(_tgt.Size, 2) * 0.35;
+                    Vector3D jit = m.Right * Rnd(r) + m.Up * Rnd(r);
+                    aim = pred + jit + d / Math.Max(len, 1) * 10;
                 }
                 else
                 {
-                    var m = _cockpit.WorldMatrix;
-                    int k = (_scanIdx % (ScanPattern.Length / 2)) * 2;
-                    double yaw = MathHelper.ToRadians(ScanPattern[k]), pitch = MathHelper.ToRadians(ScanPattern[k + 1]);
-                    Vector3D dir = Vector3D.Normalize(m.Forward + m.Right * Math.Tan(yaw) + m.Up * Math.Tan(pitch));
+                    // Random ray in the cone; a camera on the side of the ship only
+                    // turns away from it, so it never shoots through our own hull.
+                    Vector3D off = camPos - _cockpit.CenterOfMass;
+                    double t = Math.Tan(MathHelper.ToRadians(ScanConeDeg));
+                    double yaw = Side(Rnd(t), Vector3D.Dot(off, m.Right));
+                    double pitch = Side(Rnd(t), Vector3D.Dot(off, m.Up));
+                    Vector3D dir = Vector3D.Normalize(m.Forward + m.Right * yaw + m.Up * pitch);
                     aim = camPos + dir * LockScanRange;
                 }
                 if (!cam.CanScan(aim)) continue;
@@ -1253,6 +1196,16 @@ namespace ScriptingClass
                 if (_tgt == null || hit.EntityId == _tgt.Id) SetTarget(hit, "CAM");
                 return;
             }
+        }
+
+        double Rnd(double r) { return (_rnd.NextDouble() * 2 - 1) * r; }
+
+        // Keep v pointing away from the ship's center when the camera is off to one side.
+        static double Side(double v, double offset)
+        {
+            if (offset > CamSideM) return Math.Abs(v);
+            if (offset < -CamSideM) return -Math.Abs(v);
+            return v;
         }
 
         bool IsOwnGrid(long id)
