@@ -32,6 +32,8 @@ namespace ScriptingClass
         const double MinSpeed = 3;             // slower than this: RC off, hover on dampeners
         const double MaxSpeed = 100;
         static readonly bool TerrainFollow = true; // hold Clearance above the ground instead of the start altitude
+        static readonly bool StartHigh = true;     // altitude mode at start: true = "wysoko", false = "nisko"
+        const double TargetAtmEff = 0.5;       // "wysoko": climb / sink until the lift thrusters give this share of their thrust
         const double Clearance = 150;          // m above the ground / obstacles ahead
         const double ScanRange = 2000;         // m, camera ray length (a camera recharges 2000 m per second)
         const double ObstacleMemorySec = 20;   // forget an obstacle seen this long ago
@@ -55,6 +57,8 @@ namespace ScriptingClass
         const double ChuteAlt = 300;           // open parachutes below this altitude ...
         const double ChuteSpeed = 20;          // ... when falling faster than this
         const double LandEnergyMargin = 1.5;   // battery kept for the descent = need x this
+        static readonly bool GenControl = true; // O2/H2 generator: on when a tank type drops below GenOnPct, off when all are full
+        const double GenOnPct = 0.30, GenOffPct = 0.98;
         const string Tag = "[Sun]";            // alarm lights + sound block
         const string ScreenTag = "[SunChaser]";
         static readonly Color AlarmColor = new Color(255, 90, 0);
@@ -86,7 +90,7 @@ namespace ScriptingClass
         IMySoundBlock _sound;
         readonly List<IMyGyro> _gyros = new List<IMyGyro>();
         readonly List<IMyThrust> _ecoOff = new List<IMyThrust>();   // brake thrusters ECO switched off
-        bool _eco;
+        bool _eco, _high = StartHigh;
         double _ecoPitch, _ecoVz;   // deg nose-down, m/s vertical target
         IMyCameraBlock _camF, _camD;   // forward (terrain ahead), down (ground below)
         readonly List<IMyCameraBlock> _cams = new List<IMyCameraBlock>();
@@ -107,6 +111,15 @@ namespace ScriptingClass
         Vector3D _sunHoriz, _up;
         bool _sunOk, _sunLow, _sunDir, _hasGrav;   // _sunDir: _sunHoriz valid (also for a low sun, less reliable)
         // power / flight
+        readonly List<IMyPowerProducer> _prod = new List<IMyPowerProducer>();   // every producer but batteries
+        readonly List<IMyGasGenerator> _gens = new List<IMyGasGenerator>();
+        readonly List<IMyGasTank> _tanks = new List<IMyGasTank>();
+        double _useMW, _o2Fill = -1, _h2Fill = -1;   // whole-ship consumption; tank fill (-1 = no tank)
+        bool _genOn, _genKnown;
+        double _cargo, _weight, _liftRated;   // kg, N, N (lift thrusters' thrust in dense air)
+        double _altSea, _atmEff;   // m above sea level; lift thrusters' effective / rated thrust (air density)
+        double _batNet;   // MW into storage (+ = charging), measured from the stored energy
+        readonly Queue<double> _eT = new Queue<double>(), _eE = new Queue<double>();
         double _batPct, _batMax, _hoverMW, _liftMW, _horizMW, _altSurface, _vVert, _speed, _mass, _tiltDeg;
         // chase
         double _vCmd, _cruiseR;
@@ -186,7 +199,7 @@ namespace ScriptingClass
                 ReleaseAll(); _st = St.Off; _status = "brak RC - stop";
             }
             Alarm(_st == St.Descend || _st == St.Flare || (_st == St.Chase && _alarm));
-            if (_run % 6 == 0) Show();
+            if (_run % 6 == 0) { GenTick(); Show(); }
             Echo(_text);   // the PB clears Echo every run
             Echo("Runtime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
         }
@@ -202,6 +215,8 @@ namespace ScriptingClass
                     SetState(St.Descend); _status = "laduje (reczne)"; break;
                 case "start": Start(false); break;
                 case "eco": case "start eco": Start(true); break;
+                case "wysoko": case "high": _high = true; _wp = Vector3D.Zero; _status = "tryb: wysoko (" + (TargetAtmEff * 100).ToString("0") + "% ciagu)"; break;
+                case "nisko": case "low": _high = false; _wp = Vector3D.Zero; _status = "tryb: nisko (" + Clearance.ToString("0") + " m nad gruntem)"; break;
                 default: _status = "nieznane: " + arg; break;
             }
         }
@@ -265,7 +280,7 @@ namespace ScriptingClass
         {
             _rc = null; _pit = null; _sound = null;
             _panels.Clear(); _thr.Clear(); _bats.Clear(); _lights.Clear(); _chutes.Clear();
-            _sensors.Clear(); _gears.Clear(); _screens.Clear(); _cams.Clear(); _gyros.Clear();
+            _sensors.Clear(); _gears.Clear(); _screens.Clear(); _cams.Clear(); _gyros.Clear(); _prod.Clear(); _gens.Clear(); _tanks.Clear(); _genKnown = false;
             _tmp.Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
             for (int i = 0; i < _tmp.Count; i++)
@@ -284,6 +299,9 @@ namespace ScriptingClass
                 if (sc != null) continue;
                 var cam = b as IMyCameraBlock; if (cam != null) { _cams.Add(cam); continue; }
                 var gy = b as IMyGyro; if (gy != null) { _gyros.Add(gy); continue; }
+                var pp = b as IMyPowerProducer; if (pp != null && !(b is IMyBatteryBlock)) _prod.Add(pp);
+                var gen = b as IMyGasGenerator; if (gen != null) { _gens.Add(gen); continue; }
+                var tank = b as IMyGasTank; if (tank != null) { _tanks.Add(tank); continue; }
                 var pnl = b as IMySolarPanel; if (pnl != null) { _panels.Add(pnl); continue; }
                 var t = b as IMyThrust; if (t != null) { _thr.Add(t); continue; }
                 var bat = b as IMyBatteryBlock; if (bat != null) { _bats.Add(bat); continue; }
@@ -337,13 +355,16 @@ namespace ScriptingClass
             _vVert = Vector3D.Dot(vel, _up);
             _speed = vel.Length();
             _rc.TryGetPlanetElevation(MyPlanetElevation.Surface, out _altSurface);
+            _rc.TryGetPlanetElevation(MyPlanetElevation.Sealevel, out _altSea);
             _rc.TryGetPlanetPosition(out _center);
-            _mass = _rc.CalculateShipMass().PhysicalMass;
+            var sm = _rc.CalculateShipMass();
+            _mass = sm.PhysicalMass;
+            _cargo = Math.Max(0, sm.PhysicalMass - sm.BaseMass);   // inventories, server multiplier included
             _tiltDeg = MathHelper.ToDegrees(Math.Acos(MathHelper.Clamp(Vector3D.Dot(_rc.WorldMatrix.Up, _up), -1, 1)));
 
             // Lift = thrusters pushing up against gravity; horizontal = pushing sideways.
             _lift.Clear(); _horiz.Clear();
-            double liftMax = 0, liftMWMax = 0;
+            double liftMax = 0, liftMWMax = 0, liftRated = 0;
             _liftMW = _horizMW = 0;
             for (int i = 0; i < _thr.Count; i++)
             {
@@ -351,26 +372,48 @@ namespace ScriptingClass
                 if (t.Closed || !t.IsFunctional) continue;
                 double d = Vector3D.Dot(t.WorldMatrix.Backward, _up);
                 double mw = ThrMW(t);
-                double load = t.MaxEffectiveThrust > 0 ? t.CurrentThrust / t.MaxEffectiveThrust : 0;
+                // Measured in game: an atmospheric thruster's power follows the thrust it
+                // actually gives (kN), not its % of the thinned-air maximum - so thin air
+                // cuts the reserve, not the efficiency.
+                double load = t.MaxThrust > 0 ? t.CurrentThrust / t.MaxThrust : 0;
                 if (d > 0.9)
                 {
                     _lift.Add(t);
-                    if (t.IsWorking) { liftMax += t.MaxEffectiveThrust; liftMWMax += mw; }
+                    if (t.IsWorking) { liftMax += t.MaxEffectiveThrust; liftMWMax += mw; liftRated += t.MaxThrust; }
                     _liftMW += mw * load;
                 }
                 else if (Math.Abs(d) < 0.3) { _horiz.Add(t); _horizMW += mw * load; }
             }
+            _atmEff = liftRated > 0 ? liftMax / liftRated : 0;
             double weight = _mass * g.Length();
-            _hoverMW = liftMax > 0 ? liftMWMax * weight / liftMax : 0;
+            _weight = weight; _liftRated = liftRated;
+            _hoverMW = liftMax > 0 && liftRated > 0 ? liftMWMax * weight / liftRated : 0;
 
-            double stored = 0; _batMax = 0;
+            double stored = 0, bin = 0, bout = 0; _batMax = 0;
             for (int i = 0; i < _bats.Count; i++)
             {
                 var b = _bats[i];
                 if (b.Closed || !b.IsFunctional) continue;
                 stored += b.CurrentStoredPower; _batMax += b.MaxStoredPower;
+                bin += b.CurrentInput; bout += b.CurrentOutput;
             }
+            // Real balance = change of stored energy over the last 30 s (covers every
+            // consumer and the charging loss). Until enough samples: input x 0.8 - output.
+            _batNet = bin * 0.8 - bout;
+            if (_run % 6 == 0)
+            {
+                _eT.Enqueue(_time); _eE.Enqueue(stored);
+                while (_eT.Count > 31) { _eT.Dequeue(); _eE.Dequeue(); }
+            }
+            if (_eT.Count >= 6 && _time - _eT.Peek() > 4)
+                _batNet = (stored - _eE.Peek()) * 3600 / (_time - _eT.Peek());
             _batPct = _batMax > 0 ? stored / _batMax : 0;
+
+            // Whole-ship consumption = what every producer gives + battery out - battery in.
+            // Counts any block, also ones added later (survival kit, generator, spotlight...).
+            _useMW = bout - bin;
+            for (int i = 0; i < _prod.Count; i++) if (!_prod[i].Closed) _useMW += _prod[i].CurrentOutput;
+            if (_useMW < 0) _useMW = 0;
         }
 
         // Max power of an atmospheric thruster from the game files (the API has no value).
@@ -516,9 +559,9 @@ namespace ScriptingClass
             bool newWp = _wp == Vector3D.Zero || !_rc.IsAutoPilotEnabled
                 || Vector3D.Distance(_rc.GetPosition(), _wp) < WaypointAhead / 2;
             if (ahead && turn > HeadingDeadbandDeg) { _wpDir = _sunHoriz; newWp = true; }
-            if (TerrainFollow)
+            if (TerrainFollow || _high)
             {
-                double rT = TargetRadius();
+                double rT = AltRadius();
                 if (_wp == Vector3D.Zero || Math.Abs(rT - Vector3D.Distance(_wp, _center)) > 20) newWp = true;
                 if (newWp) _cruiseR = rT;
             }
@@ -533,6 +576,34 @@ namespace ScriptingClass
                 _rc.SetAutoPilotEnabled(true);
             }
             _rc.SpeedLimit = (float)_vCmd;
+        }
+
+        // =====================================================================
+        // O2/H2 generator: fill the tanks, then off (it draws power even with full tanks)
+        // =====================================================================
+
+        void GenTick()
+        {
+            double c2 = 0, f2 = 0, ch = 0, fh = 0;
+            for (int i = 0; i < _tanks.Count; i++)
+            {
+                var t = _tanks[i];
+                if (t.Closed || !t.IsFunctional) continue;
+                if (t.BlockDefinition.SubtypeId.Contains("Hydrogen")) { ch += t.Capacity; fh += t.Capacity * t.FilledRatio; }
+                else { c2 += t.Capacity; f2 += t.Capacity * t.FilledRatio; }
+            }
+            _o2Fill = c2 > 0 ? f2 / c2 : -1; _h2Fill = ch > 0 ? fh / ch : -1;
+            if (!GenControl || _gens.Count == 0 || (c2 <= 0 && ch <= 0)) return;
+            if (!_genKnown)
+            {
+                _genKnown = true; _genOn = false;
+                for (int i = 0; i < _gens.Count; i++) if (_gens[i].Enabled) _genOn = true;
+            }
+            bool low = (_o2Fill >= 0 && _o2Fill < GenOnPct) || (_h2Fill >= 0 && _h2Fill < GenOnPct);
+            bool full = (_o2Fill < 0 || _o2Fill >= GenOffPct) && (_h2Fill < 0 || _h2Fill >= GenOffPct);
+            if (low) _genOn = true; else if (full) _genOn = false;
+            for (int i = 0; i < _gens.Count; i++)   // also undoes a generator switched by hand
+                if (!_gens[i].Closed && _gens[i].Enabled != _genOn) _gens[i].Enabled = _genOn;
         }
 
         // =====================================================================
@@ -552,12 +623,12 @@ namespace ScriptingClass
 
         // ECO vertical target, every second - also while the sun is unsure, so an old
         // climb command never keeps lifting the ship. Too high = sink slowly: denser air
-        // lower down makes the atmospheric thrusters cheaper.
+        // lower down gives the lift thrusters more reserve.
         void EcoAltitude()
         {
             double vf = Vector3D.Dot(_rc.GetShipVelocities().LinearVelocity, _wpDir);
             double rShip = Vector3D.Distance(_rc.GetPosition(), _center);
-            double rT = TerrainFollow ? TargetRadius() : _cruiseR;
+            double rT = AltRadius();
             double diff = rT - rShip;
             // Climb rate that follows the line to a point WaypointAhead away at rT.
             double vz = diff * Math.Max(vf, 10) / WaypointAhead;
@@ -671,7 +742,28 @@ namespace ScriptingClass
             }
         }
 
-        // Waypoint distance from the planet center.
+        // Target distance from the planet center for the altitude mode.
+        // "nisko": Clearance over the terrain. "wysoko": where the air leaves the lift
+        // thrusters TargetAtmEff of their thrust (no mountains up there, same power per kN),
+        // but always over whatever the terrain needs.
+        double AltRadius()
+        {
+            double rShip = Vector3D.Distance(_rc.GetPosition(), _center);
+            double r = TerrainFollow ? TargetRadius() : _cruiseR;
+            if (_high && _atmEff > 0)
+            {
+                // Heavier ship (cargo) needs denser air: keep 1.4x the weight in reserve.
+                double want = _liftRated > 0 ? Math.Min(0.95, Math.Max(TargetAtmEff, _weight / _liftRated * 1.4)) : TargetAtmEff;
+                double e = _atmEff - want;
+                double rEff = Math.Abs(e) < 0.02 ? rShip : rShip + MathHelper.Clamp(e * 4000, -1000, 1000);
+                r = TerrainFollow ? Math.Max(rEff, r) : rEff;
+            }
+            _wpAbove = r - rShip;
+            return r;
+        }
+
+        // Waypoint distance from the planet center: Clearance over the ground and
+        // over every obstacle seen ahead.
         double TargetRadius()
         {
             Vector3D pos = _rc.GetPosition();
@@ -810,7 +902,7 @@ namespace ScriptingClass
 
         static readonly Color CGreen = new Color(60, 220, 90), CYellow = new Color(255, 200, 40),
             CRed = new Color(255, 60, 45), CCyan = new Color(70, 190, 255), CWhite = new Color(220, 230, 235),
-            CGray = new Color(110, 120, 125), CBarBg = new Color(35, 40, 45), CSun = new Color(255, 180, 30);
+            CGray = new Color(110, 120, 125), CSteel = new Color(90, 130, 175), CBarBg = new Color(35, 40, 45), CSun = new Color(255, 180, 30);
         static readonly Color[] StColor = { new Color(110, 120, 125), new Color(60, 220, 90), new Color(255, 130, 20), new Color(255, 130, 20), new Color(70, 190, 255) };
 
         bool Live { get { return _rc != null && !_rc.Closed && _hasGrav; } }
@@ -836,7 +928,7 @@ namespace ScriptingClass
         RectangleF RowRect(RectangleF v, float rowH, int i) { return new RectangleF(v.X, v.Y + rowH * i, v.Width, rowH); }
 
         // Label | bar | value. ratio < 0 = no bar; mark >= 0 = white tick on the bar.
-        void Row(MySpriteDrawFrame f, IMyTextSurface s, RectangleF r, string label, double ratio, Color c, string text, double mark = -1)
+        void Row(MySpriteDrawFrame f, IMyTextSurface s, RectangleF r, string label, double ratio, Color c, string text, double mark = -1, double layer = -1, Color? layerColor = null)
         {
             float pad = r.Height * 0.12f, lw = r.Width * 0.2f;
             Txt(f, s, label, r.X + pad, r.Center.Y, lw - pad, r.Height * 0.55f, CGray, TextAlignment.LEFT);
@@ -846,6 +938,11 @@ namespace ScriptingClass
             float barW = right - tw - pad - left, barH = r.Height * 0.45f;
             if (barW < 4) return;
             f.Add(new MySprite(SpriteType.TEXTURE, "SquareSimple", new Vector2(left + barW / 2, r.Center.Y), new Vector2(barW, barH), CBarBg));
+            if (layer > 0 && layerColor.HasValue)   // wider layer behind the main fill
+            {
+                float lwid = (float)MathHelper.Clamp(layer, 0, 1) * barW;
+                if (lwid > 0.5f) f.Add(new MySprite(SpriteType.TEXTURE, "SquareSimple", new Vector2(left + lwid / 2, r.Center.Y), new Vector2(lwid, barH), layerColor.Value));
+            }
             float fill = (float)MathHelper.Clamp(ratio, 0, 1) * barW;
             if (fill > 0.5f) f.Add(new MySprite(SpriteType.TEXTURE, "SquareSimple", new Vector2(left + fill / 2, r.Center.Y), new Vector2(fill, barH), c));
             if (mark >= 0)
@@ -869,16 +966,42 @@ namespace ScriptingClass
         void HudEnergy(IMyTextSurface s)
         {
             RectangleF v; float rh;
-            var f = Frame(s, "ENERGIA", CSun, 4, out v, out rh);
+            var f = Frame(s, "ENERGIA", CSun, 6, out v, out rh);
             if (Live)
             {
-                double land = LandThresholdPct(), net = _solarMW - _liftMW - _horizMW;
+                double land = LandThresholdPct(), net = _batNet;
+                double pctMin = _batMax > 0 ? net / _batMax / 60 * 100 : 0;   // % of the battery per minute
                 Row(f, s, RowRect(v, rh, 0), "SL", _solarRatedMW > 0 ? _solarMW / _solarRatedMW : 0, CSun, _solarMW.ToString("0.00") + "MW");
-                double hr = _solarMW > 0.01 ? _hoverMW / _solarMW : 1;
-                Row(f, s, RowRect(v, rh, 1), "ZAW", hr, hr < 0.9 ? CGreen : hr < 1 ? CYellow : CRed, _hoverMW.ToString("0.00") + "MW");
+                // POB: front = thrusters, behind (steel blue) = whole ship; scale = sun now.
+                double thr = _liftMW + _horizMW, sc = Math.Max(_solarMW, 0.01);
+                double hr = _useMW / sc;
+                Row(f, s, RowRect(v, rh, 1), "POB", thr / sc, hr < 0.9 ? CGreen : hr < 1 ? CYellow : CRed,
+                    thr.ToString("0.00") + "/" + _useMW.ToString("0.00"), -1, hr, CSteel);
                 Color bc = _batPct > WarnBatPct ? CGreen : _batPct > land ? CYellow : CRed;
                 Row(f, s, RowRect(v, rh, 2), "BAT", _batPct, bc, (_batPct * 100).ToString("0") + "%", land);
-                Row(f, s, RowRect(v, rh, 3), "+/-", -1, net >= 0 ? CGreen : CRed, (net >= 0 ? "+" : "") + net.ToString("0.00") + "MW");
+                // Cargo: how many more tonnes the sun alone carries now (- = overload, paid by
+                // the battery) and how long the battery lasts until the landing threshold.
+                double perT = _mass > 0 ? _hoverMW / (_mass / 1000) : 0;       // MW per tonne of hover
+                double spare = net > 0 ? net / 0.8 : net;                       // MW before the charging loss
+                double moreT = perT > 0 ? spare / perT : 0;
+                string ct = (_cargo / 1000).ToString("0.0") + "t " + (moreT >= 0 ? "+" : "") + moreT.ToString("0.0") + "t";
+                Color cc = CGreen;
+                if (net < 0)
+                {
+                    double min = (_batPct - land) * _batMax / -net * 60;
+                    ct += " " + Math.Max(0, min).ToString("0") + "min";
+                    cc = min > 30 ? CYellow : CRed;
+                }
+                double maxKg = _rc.GetNaturalGravity().Length() > 0 ? _liftRated * _atmEff / _rc.GetNaturalGravity().Length() : 0;
+                if (_tanks.Count > 0 || _gens.Count > 0)
+                {
+                    string gt = (_o2Fill >= 0 ? "O2 " + (_o2Fill * 100).ToString("0") + "% " : "") + (_h2Fill >= 0 ? "H2 " + (_h2Fill * 100).ToString("0") + "% " : "")
+                        + (_gens.Count > 0 ? (_genOn ? "GEN" : "gen off") : "");
+                    Row(f, s, RowRect(v, rh, 5), "GAZ", -1, _genOn ? CCyan : CGray, gt);
+                }
+                Row(f, s, RowRect(v, rh, 4), "CRG", maxKg > 0 ? _mass / maxKg : 0, cc, ct);
+                Row(f, s, RowRect(v, rh, 3), "+/-", -1, net >= 0 ? CGreen : CRed,
+                    (net >= 0 ? "+" : "") + net.ToString("0.00") + "MW " + (pctMin >= 0 ? "+" : "") + pctMin.ToString("0.0") + "%/min");
             }
             else Txt(f, s, "brak danych", v.Center.X, v.Center.Y, v.Width * 0.8f, rh, CGray, TextAlignment.CENTER);
             f.Dispose();
@@ -904,7 +1027,8 @@ namespace ScriptingClass
                 }
                 else Txt(f, s, _speed.ToString("0") + " / " + _vCmd.ToString("0") + " m/s", v.Center.X, y1, v.Width * 0.9f, rh * 0.8f, CWhite, TextAlignment.CENTER);
                 string alt = (_groundCam >= 0 ? _groundCam : _altSurface).ToString("0") + " m";
-                if (_st == St.Chase && TerrainFollow) alt += _wpAbove >= 0 ? "  cel +" + _wpAbove.ToString("0") : "  cel " + _wpAbove.ToString("0");
+                if (_st == St.Chase) alt += _high ? " W" : " N";
+                if (_st == St.Chase && (TerrainFollow || _high)) alt += _wpAbove >= 0 ? "  cel +" + _wpAbove.ToString("0") : "  cel " + _wpAbove.ToString("0");
                 Txt(f, s, alt, v.Center.X, RowRect(v, rh, 2).Center.Y, v.Width * 0.9f, rh * 0.8f, CCyan, TextAlignment.CENTER);
             }
             f.Dispose();
@@ -913,7 +1037,7 @@ namespace ScriptingClass
         void HudFlight(IMyTextSurface s)
         {
             RectangleF v; float rh;
-            var f = Frame(s, "LOT", CCyan, 4, out v, out rh);
+            var f = Frame(s, "LOT", CCyan, 5, out v, out rh);
             if (Live)
             {
                 Row(f, s, RowRect(v, rh, 0), "V", _speed / MaxSpeed, CWhite, _speed.ToString("0") + "/" + _vCmd.ToString("0"));
@@ -930,6 +1054,9 @@ namespace ScriptingClass
                 }
                 else if (_sunLow) Row(f, s, r, "SL", -1, CRed, _zenithDeg.ToString("0") + "\u00b0 za nisko");
                 else Row(f, s, r, "SL", -1, CGray, "slonce niepewne");
+                // Sea-level altitude + air: thin air cuts the lift thrusters' maximum (climb reserve).
+                Row(f, s, RowRect(v, rh, 4), "NPM", _atmEff, _atmEff > 0.8 ? CGreen : _atmEff > 0.6 ? CYellow : CRed,
+                    _altSea.ToString("0") + "m " + (_atmEff * 100).ToString("0") + "%");
                 Row(f, s, RowRect(v, rh, 3), "PRZ", _tiltDeg / 30, _tiltDeg > 20 ? CRed : _tiltDeg > 10 ? CYellow : CGreen, _tiltDeg.ToString("0") + "\u00b0");
             }
             else Txt(f, s, "brak danych", v.Center.X, v.Center.Y, v.Width * 0.8f, rh, CGray, TextAlignment.CENTER);

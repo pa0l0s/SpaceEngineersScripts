@@ -36,6 +36,14 @@ Oszczędna alternatywa dla `start`: skrypt leci sam, bez autopilota RC, tak jak 
 - **Ostrożniej niż RC:** gdy kamera zobaczy wzniesienie, nad które trzeba by się wznosić szybciej niż `EcoSafeClimb` (8 m/s), skrypt włącza hamulce, podnosi dziób i wznosi się pełnym ciągiem (`ECO: GORA!`), a prędkość zadaną tnie do bezpiecznej. Kamera skanuje też ponad horyzont, żeby widzieć szczyty wyższe od statku.
 - **Pierwszy test:** jeśli po `eco` statek obraca się od słońca albo przewraca, od razu `stop` i zmień `AttitudeSign` na `1`.
 
+## Tryb wysokości: `wysoko` / `nisko`
+
+Komendy działają w każdej chwili, także w locie (RC i ECO). Na starcie: `StartHigh` (domyślnie wysoko).
+
+- **`wysoko`** (W na środkowym ekranie): statek wznosi się lub opada, aż thrustery nośne mają `TargetAtmEff` = 50% ciągu (NPM na prawym ekranie). Prąd na zawis jest taki sam jak przy ziemi (thruster płaci za faktyczny ciąg), a gór praktycznie nie ma. Gdy kamera zobaczy wyższą górę, podnosi lot nad nią.
+- **`nisko`** (N): `Clearance` = 150 m nad gruntem, za wysoko = powolne opadanie.
+- Koszt wysokiego lotu: zejście przy niskiej baterii trwa dłużej, więc skrypt każe lądować wcześniej.
+
 ## Lot nad terenem (kamery)
 
 Z `TerrainFollow = true` skrypt nie trzyma wysokości startu, tylko `Clearance` (150 m) nad gruntem, więc nad dolinami schodzi niżej i zużywa mniej prądu.
