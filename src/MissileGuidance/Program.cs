@@ -53,7 +53,12 @@ namespace ScriptingClass
         ///       * Small Connector(s) — locked while parked, released on launch
         ///       * Merge Block(s)
         ///       * Battery(ies)       — set to Recharge while parked, Auto on launch
+        ///       * Camera (OPTIONAL)  — forward-facing; tracks the target mid-course and
+        ///         adds an extra acquisition raycast while parked.
+        ///       * Sensor (OPTIONAL)  — proximity fuse: refines the close-range track and
+        ///         detonates the warhead when the target enters its field.
         ///   Missiles fire in name order (Missile1, Missile2, ...).
+        ///   A missile that flies for SearchTimeoutSeconds with no target self-destructs.
         ///
         /// ---------------------------------------------------------------------
         /// WHY CACHING THE MISSILE BLOCKS MATTERS (the trick you tested):
@@ -85,9 +90,13 @@ namespace ScriptingClass
         /// COMMANDS (run the PB with an argument):
         ///   setup           - re-scan; if no Missile# groups (and no MGID tags) exist,
         ///                     auto-discover missiles with the separation trick
-        ///   launch          - fire the NEXT ready missile (only if a lock is held)
+        ///   launch          - fire the NEXT ready missile (only if a lock is held). Can
+        ///                     be run again while others fly (5s ripple spacing); ALL
+        ///                     in-flight missiles guide on the same locked target.
         ///   launch Missile2  - fire a SPECIFIC missile by name
-        ///   abort           - cut thrust / disarm / stop steering the active missile
+        ///   salvo            - fire EVERY ready missile, RIPPLED one every SalvoSpacingSeconds
+        ///                     (swamp point-defence without missiles blast-killing each other)
+        ///   abort           - cut thrust / disarm every missile in flight
         ///   reset           - clear state and re-scan everything
         ///   cleartags       - wipe all MGID= auto-discovery tags from CustomData
         ///   screens         - list the screens on the LcdName block (find the index)
@@ -126,10 +135,13 @@ namespace ScriptingClass
         const int DiscoveryWaitTicks = 2;        // Update10 ticks to wait for a grid split to settle
 
         // Targeting / raycast
-        const double RaycastRange = 2000;             // m, acquisition + tracking range
-        const int CamerasPerTick = 1;                 // raycasts attempted per tick
+        const double RaycastRange = 3000;             // m, acquisition + tracking range
+        const int CamerasPerTick = 10;                // ship-camera raycasts attempted per tick while
+                                                      // ACQUIRING (Update10). Charge-gated by CanScan.
+        const int FlightCamerasPerTick = 1;           // ship-camera raycasts per tick DURING FLIGHT
+                                                      // (guidance is 60Hz, so keep this small)
         const int LockHitsRequired = 3;               // consecutive hits to call it "Locked"
-        const double LockTimeoutSeconds = 1.5;        // drop the lock after this long with no hit
+        const double LockTimeoutSeconds = 3.0;        // drop the lock after this long with no hit
         const int RefreshEveryTicks = 30;             // re-scan firing-ship blocks while targeting
 
         // Guidance / steering
@@ -144,11 +156,23 @@ namespace ScriptingClass
                                                       // gravity and still drives at the target. Set 0
                                                       // to disable. Raise if missiles still fall short,
                                                       // lower if they climb over the target.
+        const double GravityCompFadeMeters = 250;     // taper gravity comp to ZERO within this range of
+                                                      // the target, so the terminal approach is a clean
+                                                      // collision course (stops flying OVER the target).
 
         // Warhead safety / terminal
         const double ArmDistanceMeters = 50;          // arm only once this far from the firing ship
         const double ProximityDetonateMeters = 4;     // force-detonate inside this range to target
         const double TargetLostCoastSeconds = 4;      // dead-reckon a lost target this long, then give up
+        const double SearchTimeoutSeconds = 60;       // in flight with no target this long => self-destruct
+        const double SensorRange = 10;                // m, half-extents of each missile sensor's
+                                                      // detection box (proximity fuse). Max 50.
+        const double LaunchCooldownSeconds = 5;       // manual ripple fire: min seconds between consecutive
+                                                      // `launch` commands (the first is free).
+        const double SalvoSpacingSeconds = 0.5;       // salvo auto-ripple: seconds between each missile.
+                                                      // Just enough that they hit at slightly different
+                                                      // times so one blast can't catch the next. Raise if
+                                                      // you still see fratricide, lower for a tighter swarm.
 
         // LCD
         const string LcdFont = "Monospace";
@@ -170,6 +194,8 @@ namespace ScriptingClass
             public readonly List<IMyShipConnector> Connectors = new List<IMyShipConnector>();
             public readonly List<IMyShipMergeBlock> Merges = new List<IMyShipMergeBlock>();
             public readonly List<IMyBatteryBlock> Batteries = new List<IMyBatteryBlock>();
+            public readonly List<IMyCameraBlock> Cameras = new List<IMyCameraBlock>();   // OPTIONAL onboard tracker
+            public readonly List<IMySensorBlock> Sensors = new List<IMySensorBlock>();   // OPTIONAL proximity fuse
 
             public bool Launched;
             public bool Armed;
@@ -208,7 +234,9 @@ namespace ScriptingClass
 
         // Missile roster
         readonly List<Missile> _missiles = new List<Missile>();
-        Missile _active;             // the one currently in flight (one at a time)
+        readonly List<Missile> _flying = new List<Missile>();   // all missiles currently in flight
+        DateTime _lastLaunch = DateTime.MinValue;               // for ripple-fire spacing
+        bool _salvoActive;                                      // auto-rippling the whole rack
 
         // Target track (shared by all missiles)
         bool _hasTarget;
@@ -261,6 +289,7 @@ namespace ScriptingClass
                 if (argLow == "screens") { ListScreens(); return; }
                 else if (argLow == "cleartags") { ClearAllMslTags(); _status = "MGID tags cleared"; }
                 else if (argLow == "setup") DoSetupCommand();
+                else if (argLow == "salvo") TrySalvo();
                 else if (argLow.StartsWith("launch")) TryLaunch(arg);
                 else if (argLow == "abort") Abort();
                 else if (argLow == "reset") ResetState();
@@ -273,6 +302,9 @@ namespace ScriptingClass
                     case Phase.Discovering: RunDiscovery(); break;
                     case Phase.Finished: break;
                 }
+
+                // Ripple out an in-progress salvo (spaced launches).
+                ServiceSalvo();
             }
             catch (Exception ex)
             {
@@ -415,6 +447,8 @@ namespace ScriptingClass
             var conn = b as IMyShipConnector; if (conn != null) { m.Connectors.Add(conn); return; }
             var mrg = b as IMyShipMergeBlock; if (mrg != null)  { m.Merges.Add(mrg); return; }
             var bat = b as IMyBatteryBlock;   if (bat != null)  { m.Batteries.Add(bat); return; }
+            var mcam = b as IMyCameraBlock;   if (mcam != null) { m.Cameras.Add(mcam); return; }
+            var sen = b as IMySensorBlock;    if (sen != null)  { m.Sensors.Add(sen); return; }
         }
 
         // Hydrogen thrusters are the only ones that burn stored gas. Vanilla ion
@@ -565,7 +599,43 @@ namespace ScriptingClass
             // Keep the small connector locked so the missile cannot drift off.
             for (int i = 0; i < m.Connectors.Count; i++)
                 try { m.Connectors[i].Connect(); } catch { }
+            // Onboard camera(s) (optional): keep raycast charging so they can track the
+            // instant the missile launches.
+            for (int i = 0; i < m.Cameras.Count; i++)
+                try { m.Cameras[i].EnableRaycast = true; } catch { }
+            // Proximity sensor(s) (optional): set up as the fuse — see enemies+neutrals,
+            // small+large grids+stations+players, but NOT our own/friendly ship.
+            for (int i = 0; i < m.Sensors.Count; i++)
+                ConfigureSensor(m.Sensors[i]);
             m.Armed = false;
+        }
+
+        // Configure a missile proximity sensor: small detection box + detect things that
+        // could be targets (enemy/neutral grids and players), but never our own ship.
+        void ConfigureSensor(IMySensorBlock s)
+        {
+            if (s == null) return;
+            try
+            {
+                s.Enabled = true;
+                float r = (float)SensorRange;
+                s.FrontExtend = r; s.BackExtend = r;
+                s.LeftExtend = r;  s.RightExtend = r;
+                s.TopExtend = r;   s.BottomExtend = r;
+
+                s.DetectEnemy = true;
+                s.DetectNeutral = true;
+                s.DetectFriendly = false;          // never fuse on our own/allied ship
+                s.DetectOwner = false;
+                s.DetectLargeShips = true;
+                s.DetectSmallShips = true;
+                s.DetectStations = true;
+                s.DetectPlayers = true;
+                s.DetectSubgrids = false;
+                s.DetectAsteroids = false;
+                s.DetectFloatingObjects = false;
+            }
+            catch { }
         }
 
         // ---------------------------------------------------------------
@@ -602,6 +672,11 @@ namespace ScriptingClass
                     hitThisTick = true;
                 }
             }
+
+            // Additional lock help: the NEXT missile's own forward camera(s) (optional).
+            // Aligned with the ship while parked, so it adds another acquisition raycast.
+            Missile nextM = NextReady();
+            if (nextM != null && PollMissileCamerasForLock(nextM)) hitThisTick = true;
 
             // Turrets back the cameras up. Polled AFTER the cameras so a fresh
             // operator-aimed camera hit keeps priority and turrets cannot hijack it.
@@ -677,21 +752,29 @@ namespace ScriptingClass
         // ---------------------------------------------------------------
         void TryLaunch(string arg)
         {
-            if (_phase != Phase.Targeting)
+            string[] parts = arg.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+
+            // "launch all" == salvo.
+            if (parts.Length > 1 && parts[1].Equals("all", StringComparison.OrdinalIgnoreCase))
             {
-                _status = _phase == Phase.Guiding ? "launch ignored: missile already in flight"
-                                                  : "launch ignored: not ready";
+                TrySalvo();
                 return;
             }
-            if (_lock != LockState.Locked)
+
+            string why;
+            if (!CanLaunch(out why)) { _status = why; return; }
+
+            // Ripple-fire spacing: the first launch is free, later ones wait the cooldown
+            // so missiles clear the rail before the next goes (you can fire while others fly).
+            double since = (DateTime.UtcNow - _lastLaunch).TotalSeconds;
+            if (_flying.Count > 0 && since < LaunchCooldownSeconds)
             {
-                _status = "launch ABORTED: no lock";
+                _status = "launch: wait " + (int)Math.Ceiling(LaunchCooldownSeconds - since) + "s";
                 return;
             }
 
             // Optional explicit target: "launch Missile2".
             Missile m;
-            string[] parts = arg.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length > 1)
             {
                 m = FindMissile(parts[1]);
@@ -705,6 +788,54 @@ namespace ScriptingClass
             }
 
             DoLaunch(m);
+        }
+
+        // Fire the WHOLE rack at the locked target, but RIPPLE them out one every
+        // SalvoSpacingSeconds so the blast of one missile cannot catch the next. Fires
+        // the first immediately; ServiceSalvo() launches the rest over the next ticks.
+        void TrySalvo()
+        {
+            string why;
+            if (!CanLaunch(out why)) { _status = why; return; }
+
+            _salvoActive = true;
+            DoLaunch(NextReady());   // CanLaunch guarantees one is ready
+            _status = "SALVO started (ripple every " + SalvoSpacingSeconds + "s)";
+        }
+
+        // Drives an in-progress salvo: launch the next ready missile once the spacing
+        // interval has elapsed and we still hold the target. Runs every tick.
+        void ServiceSalvo()
+        {
+            if (!_salvoActive) return;
+            if (NextReady() == null) { _salvoActive = false; _status = "SALVO complete"; return; }
+
+            double since = (DateTime.UtcNow - _lastLaunch).TotalSeconds;
+            if (since < SalvoSpacingSeconds) return;     // hold for spacing
+
+            string why;
+            if (!CanLaunch(out why)) return;             // lost lock etc — wait, keep salvo armed
+            DoLaunch(NextReady());
+        }
+
+        // Launch is allowed from Targeting (initial) or Guiding (fire while others fly),
+        // as long as we still hold the target and have a ready missile.
+        bool CanLaunch(out string why)
+        {
+            why = "";
+            if (_phase != Phase.Targeting && _phase != Phase.Guiding)
+            {
+                why = "launch ignored: not ready";
+                return false;
+            }
+            if (ReadyCount() == 0) { why = "launch: no ready missile"; return false; }
+
+            double sinceSeen = (DateTime.UtcNow - _targetLastSeen).TotalSeconds;
+            bool haveLock = _phase == Phase.Targeting
+                ? _lock == LockState.Locked
+                : (_hasTarget && sinceSeen <= TargetLostCoastSeconds);
+            if (!haveLock) { why = "launch ABORTED: no lock"; return false; }
+            return true;
         }
 
         void DoLaunch(Missile m)
@@ -735,20 +866,23 @@ namespace ScriptingClass
             // 5) Seed motion tracking from the current cached position.
             m.MotionInit = false;
             m.Launched = true;
-            _active = m;
             UpdateMissileMotion(m);
+            _flying.Add(m);
+            _lastLaunch = DateTime.UtcNow;
 
-            // 6) Go responsive for guidance.
+            // 6) Go responsive for guidance (drives ALL flying missiles).
             Runtime.UpdateFrequency = UpdateFrequency.Update1;
             _phase = Phase.Guiding;
-            _status = "LAUNCHED " + m.Name;
+            _status = "LAUNCHED " + m.Name + " (" + _flying.Count + " in flight)";
         }
 
         void Abort()
         {
             if (_phase == Phase.Discovering) RemergeAllProbed();
-            if (_active != null) SafeMissile(_active);
-            _active = null;
+            _salvoActive = false;
+            // Neutralise every missile in flight (disarm + cut thrust); they go ballistic.
+            for (int i = 0; i < _flying.Count; i++) SafeMissile(_flying[i]);
+            _flying.Clear();
             Runtime.UpdateFrequency = UpdateFrequency.Update10;
             _phase = ReadyCount() > 0 ? Phase.Targeting : Phase.Setup;
             _status = "ABORTED";
@@ -757,71 +891,111 @@ namespace ScriptingClass
         void ResetState()
         {
             if (_phase == Phase.Discovering) RemergeAllProbed();
+            _salvoActive = false;
             _hasTarget = false;
             _lockHits = 0;
             _lock = LockState.NoTarget;
-            _active = null;
+            _flying.Clear();
             Runtime.UpdateFrequency = UpdateFrequency.Update10;
             _phase = Phase.Setup;
             _status = "reset";
         }
 
         // ---------------------------------------------------------------
-        // GUIDANCE PHASE  (Update1) — drives the active missile only
+        // GUIDANCE PHASE  (Update1) — drives ALL in-flight missiles at once
         // ---------------------------------------------------------------
         void RunGuidance()
         {
-            var m = _active;
-            if (m == null) { BackToTargeting("no active missile"); return; }
+            if (_flying.Count == 0) { BackToTargeting("no active missile"); return; }
 
-            // The cached missile must still be alive (it dies on impact / destruction).
-            if (!AnyAlive(m.Gyros) || !AnyAlive(m.Thrusters))
-            {
-                BackToTargeting(m.Name + " lost / detonated");
-                return;
-            }
-
-            UpdateMissileMotion(m);
-            RefreshTargetDuringFlight();
-
-            double sinceSeen = (DateTime.UtcNow - _targetLastSeen).TotalSeconds;
-            if (!_hasTarget || sinceSeen > TargetLostCoastSeconds)
-            {
-                StopSteering(m);
-                MaybeArm(m);
-                _status = "Guiding " + m.Name + ": NO TARGET (coasting)";
-                return;
-            }
+            // Refresh the shared target once (ship cameras + turrets) before steering.
+            RefreshSharedTarget();
 
             Vector3D targetNow = PredictTargetNow();
-            Vector3D aimPoint = ComputeInterceptPoint(m.Pos, m.Vel, targetNow, _targetVel);
-            Vector3D desiredForward = aimPoint - m.Pos;
-            if (desiredForward.LengthSquared() < 1e-6) { StopSteering(m); return; }
-            desiredForward = Vector3D.Normalize(desiredForward);
+            int armed = 0;
+            double nearest = double.MaxValue;
 
-            // Gravity compensation: the missile only thrusts along its nose, so in a
-            // gravity well it must aim partly UP or it curves into the ground. Tilt the
-            // commanded nose so (thrust along nose) + gravity nets toward the aim point.
-            if (GravityCompAccel > 0)
+            // Iterate backwards so we can remove spent/dead missiles in place.
+            for (int i = _flying.Count - 1; i >= 0; i--)
             {
-                Vector3D g = GetGravity();
-                if (g.LengthSquared() > 0.01)
-                    desiredForward = Vector3D.Normalize(desiredForward * GravityCompAccel - g);
+                var m = _flying[i];
+
+                // Dead (impacted / destroyed) -> drop it.
+                if (!AnyAlive(m.Gyros) || !AnyAlive(m.Thrusters)) { _flying.RemoveAt(i); continue; }
+
+                UpdateMissileMotion(m);
+                TrackWithMissile(m);   // this missile's own camera + sensor refine the shared track
+
+                double sinceSeen = (DateTime.UtcNow - _targetLastSeen).TotalSeconds;
+
+                // No target for too long -> self-destruct so it cannot fly off.
+                if (sinceSeen > SearchTimeoutSeconds)
+                {
+                    DetonateMissile(m);
+                    _flying.RemoveAt(i);
+                    continue;
+                }
+
+                // Briefly lost target -> coast (keep arming, stop steering).
+                if (!_hasTarget || sinceSeen > TargetLostCoastSeconds)
+                {
+                    StopSteering(m);
+                    MaybeArm(m);
+                    if (m.Armed) armed++;
+                    continue;
+                }
+
+                Vector3D aimPoint = ComputeInterceptPoint(m.Pos, m.Vel, targetNow, _targetVel);
+                Vector3D desiredForward = aimPoint - m.Pos;
+                if (desiredForward.LengthSquared() < 1e-6) { StopSteering(m); continue; }
+                desiredForward = Vector3D.Normalize(desiredForward);
+
+                double rangeToTarget = Vector3D.Distance(m.Pos, targetNow);
+                if (rangeToTarget < nearest) nearest = rangeToTarget;
+
+                // Gravity compensation, FADED OUT near the target: far away the nose tilts
+                // up to cancel gravity; close in the tilt tapers to zero so the terminal
+                // approach is a clean collision course (no flying over the target).
+                if (GravityCompAccel > 0)
+                {
+                    Vector3D g = GetGravity();
+                    if (g.LengthSquared() > 0.01)
+                    {
+                        double gf = rangeToTarget < GravityCompFadeMeters
+                            ? rangeToTarget / GravityCompFadeMeters : 1.0;
+                        desiredForward = Vector3D.Normalize(desiredForward * GravityCompAccel - g * gf);
+                    }
+                }
+
+                SteerTo(m, desiredForward);
+                MaybeArm(m);
+                if (m.Armed) armed++;
+
+                // Detonate when armed and close — onboard SENSOR (most accurate) or the
+                // tracked-range fallback for missiles with no sensor.
+                if (m.Armed && (SensorSeesTarget(m) || rangeToTarget <= ProximityDetonateMeters))
+                {
+                    DetonateMissile(m);
+                    _flying.RemoveAt(i);
+                    continue;
+                }
             }
 
-            SteerTo(m, desiredForward);
-            MaybeArm(m);
+            if (_flying.Count == 0) { BackToTargeting("all missiles impacted/spent"); return; }
 
-            double rangeToTarget = Vector3D.Distance(m.Pos, targetNow);
-            if (m.Armed && rangeToTarget <= ProximityDetonateMeters)
-            {
-                for (int i = 0; i < m.Warheads.Count; i++)
-                    try { m.Warheads[i].Detonate(); } catch { }
-                BackToTargeting(m.Name + " proximity detonation");
-                return;
-            }
+            double sinceSeenNow = (DateTime.UtcNow - _targetLastSeen).TotalSeconds;
+            bool tracking = _hasTarget && sinceSeenNow <= TargetLostCoastSeconds;
+            _status = "Guiding " + _flying.Count + (tracking ? " -> " + FormatDistance(nearest)
+                                                             : " NO TARGET (" + ((int)sinceSeenNow) + "s)")
+                    + " armed:" + armed;
+        }
 
-            _status = "Guiding " + m.Name + " -> tgt " + FormatDistance(rangeToTarget);
+        // Arm and detonate a missile's warheads (impact or self-destruct). The caller
+        // removes it from the flying list.
+        void DetonateMissile(Missile m)
+        {
+            for (int i = 0; i < m.Warheads.Count; i++)
+                try { m.Warheads[i].IsArmed = true; m.Warheads[i].Detonate(); } catch { }
         }
 
         // Derive missile velocity by differencing a cached block's position.
@@ -849,26 +1023,90 @@ namespace ScriptingClass
             m.Pos = pos;
         }
 
-        void RefreshTargetDuringFlight()
+        // Shared target refresh, ONCE per guidance tick (not per missile): ship cameras
+        // (while missiles are still near the ship) + turrets.
+        void RefreshSharedTarget()
         {
-            for (int i = 0; i < CamerasPerTick && _cameras.Count > 0; i++)
+            Vector3D aim = PredictTargetNow();
+            for (int i = 0; i < FlightCamerasPerTick && _cameras.Count > 0; i++)
             {
                 var cam = _cameras[_cameraIndex];
                 _cameraIndex = (_cameraIndex + 1) % _cameras.Count;
                 if (cam == null || !cam.IsFunctional) continue;
                 cam.EnableRaycast = true;
-
                 MyDetectedEntityInfo info;
-                if (RaycastToward(cam, PredictTargetNow(), RaycastRange, out info))
-                {
+                if (RaycastToward(cam, aim, RaycastRange, out info))
                     if (!info.IsEmpty() && IsValidTarget(info) && info.EntityId == _targetId)
                         AcceptTarget(info);
-                }
             }
-
-            // Turrets keep refreshing the locked target too (same-entity-only guard
-            // lives in PollTurrets), which helps when the camera cone loses it.
             PollTurrets();
+        }
+
+        // Per-missile refresh: this missile's OWN forward camera (best mid-course tracker
+        // once far from the ship) and its proximity sensor (accurate terminal fix). Both
+        // optional — a missile without them just relies on the shared ship/turret track.
+        void TrackWithMissile(Missile m)
+        {
+            Vector3D aim = PredictTargetNow();
+            for (int i = 0; i < m.Cameras.Count; i++)
+            {
+                var cam = m.Cameras[i];
+                if (cam == null || !cam.IsFunctional) continue;
+                cam.EnableRaycast = true;
+                MyDetectedEntityInfo info;
+                if (RaycastToward(cam, aim, RaycastRange, out info))
+                    if (!info.IsEmpty() && IsValidTarget(info) && info.EntityId == _targetId)
+                        AcceptTarget(info);
+            }
+            PollMissileSensors(m);
+        }
+
+        // Acquire/refresh a lock from a missile's own forward camera(s) (optional). Used
+        // while still parked to add another acquisition raycast.
+        bool PollMissileCamerasForLock(Missile m)
+        {
+            bool hit = false;
+            for (int i = 0; i < m.Cameras.Count; i++)
+            {
+                var cam = m.Cameras[i];
+                if (cam == null || !cam.IsFunctional) continue;
+                cam.EnableRaycast = true;
+                MyDetectedEntityInfo info;
+                bool scanned = _hasTarget
+                    ? RaycastToward(cam, PredictTargetNow(), RaycastRange, out info)
+                    : RaycastAhead(cam, RaycastRange, out info);
+                if (!scanned) continue;
+                _scansThisTick++;
+                if (!info.IsEmpty() && IsValidTarget(info)) { AcceptTarget(info); hit = true; }
+            }
+            return hit;
+        }
+
+        // Refine the locked target's position from the missile's proximity sensor.
+        void PollMissileSensors(Missile m)
+        {
+            for (int i = 0; i < m.Sensors.Count; i++)
+            {
+                var s = m.Sensors[i];
+                if (s == null || !s.IsActive) continue;
+                var info = s.LastDetectedEntity;
+                if (info.IsEmpty() || !IsValidTarget(info)) continue;
+                if (info.EntityId == _targetId) AcceptTarget(info);
+            }
+        }
+
+        // True if any onboard sensor currently has a valid (hostile, not own) target in
+        // its field — the proximity fuse.
+        bool SensorSeesTarget(Missile m)
+        {
+            for (int i = 0; i < m.Sensors.Count; i++)
+            {
+                var s = m.Sensors[i];
+                if (s == null || !s.IsActive) continue;
+                var info = s.LastDetectedEntity;
+                if (!info.IsEmpty() && IsValidTarget(info)) return true;
+            }
+            return false;
         }
 
         // Lead-pursuit intercept point. Iterates time-to-go so the predicted point
@@ -968,7 +1206,7 @@ namespace ScriptingClass
 
         void BackToTargeting(string why)
         {
-            _active = null;
+            _flying.Clear();
             Runtime.UpdateFrequency = UpdateFrequency.Update10;
             _phase = ReadyCount() > 0 ? Phase.Targeting : Phase.Finished;
             _status = why + (ReadyCount() > 0 ? " | next missile ready" : " | all missiles spent");
@@ -1044,13 +1282,20 @@ namespace ScriptingClass
             if (_phase == Phase.Guiding) { _status = "setup ignored: missile in flight"; return; }
 
             SetupBlocks();
-            if (_missiles.Count > 0)
+
+            // Real Missile# groups manage their own membership (you add/remove blocks in
+            // the terminal), so a rescan is all that is needed.
+            if (HasMissileGroups())
             {
-                _status = "setup: " + _missiles.Count + " missile(s) from "
-                        + (HasMissileGroups() ? "groups" : "MGID tags")
-                        + "; cams " + _cameras.Count + " turr " + _turrets.Count;
+                _status = "setup: " + _missiles.Count + " missile(s) from groups; cams "
+                        + _cameras.Count + " turr " + _turrets.Count;
                 return;
             }
+
+            // Tag-based (or nothing yet): ALWAYS re-run the separation trick so newly
+            // attached/detached blocks (e.g. the cameras/sensors you just added) get
+            // re-detected and re-tagged, and required blocks are re-verified. Old tags
+            // are cleared first inside StartDiscovery, so this is a full fresh re-setup.
             StartDiscovery();
         }
 
@@ -1284,18 +1529,27 @@ namespace ScriptingClass
                     if (_lock == LockState.Locked && ReadyCount() > 0)
                         _sb.Append("\n>> READY - run 'launch'\n");
                 }
-                else if (_phase == Phase.Guiding && _active != null)
+                else if (_phase == Phase.Guiding && _flying.Count > 0)
                 {
-                    var m = _active;
-                    double tgtRange = _hasTarget ? Vector3D.Distance(m.Pos, PredictTargetNow()) : -1;
-                    double shipRange = Me != null ? Vector3D.Distance(m.Pos, Me.GetPosition()) : 0;
-                    _sb.Append("Missile: ").Append(m.Name).Append('\n');
-                    _sb.Append("Target: ").Append(_hasTarget ? "TRACK" : "LOST").Append('\n');
-                    _sb.Append("ToTgt : ").Append(tgtRange < 0 ? "--" : FormatDistance(tgtRange)).Append('\n');
-                    _sb.Append("MslVel: ").Append(m.Vel.Length().ToString("0")).Append(" m/s\n");
-                    _sb.Append("FromShip: ").Append(FormatDistance(shipRange)).Append('\n');
-                    _sb.Append("Warhead: ").Append(m.Armed ? "ARMED" : "safe").Append('\n');
-                    _sb.Append("Left  : ").Append(ReadyCount()).Append('\n');
+                    double sinceSeen = (DateTime.UtcNow - _targetLastSeen).TotalSeconds;
+                    bool tracking = _hasTarget && sinceSeen <= TargetLostCoastSeconds;
+                    int armed = 0;
+                    double nearest = double.MaxValue;
+                    Vector3D tnow = PredictTargetNow();
+                    for (int i = 0; i < _flying.Count; i++)
+                    {
+                        if (_flying[i].Armed) armed++;
+                        if (tracking)
+                        {
+                            double d = Vector3D.Distance(_flying[i].Pos, tnow);
+                            if (d < nearest) nearest = d;
+                        }
+                    }
+                    _sb.Append("In flight: ").Append(_flying.Count).Append('\n');
+                    _sb.Append("Target : ").Append(tracking ? "TRACK" : "LOST").Append('\n');
+                    _sb.Append("Nearest: ").Append(tracking ? FormatDistance(nearest) : "--").Append('\n');
+                    _sb.Append("Armed  : ").Append(armed).Append('/').Append(_flying.Count).Append('\n');
+                    _sb.Append("Ready  : ").Append(ReadyCount()).Append('\n');
                 }
                 else
                 {
@@ -1335,11 +1589,12 @@ namespace ScriptingClass
                 string fuel = !m.RequiresFuel ? "ion/atmo" : (m.Tanks.Count > 0 ? "H2" : "H2-NO-TANK");
                 string state = m.Launched ? "away" : (m.Ready ? "READY" : "incomplete");
                 Echo("  " + m.Name + ": " + state + " [" + fuel + " wh" + m.Warheads.Count
-                     + " th" + m.Thrusters.Count + " gy" + m.Gyros.Count + " bat" + m.Batteries.Count + "]");
+                     + " th" + m.Thrusters.Count + " gy" + m.Gyros.Count + " bat" + m.Batteries.Count
+                     + " cam" + m.Cameras.Count + " sen" + m.Sensors.Count + "]");
             }
-            if (_phase == Phase.Guiding && _active != null)
-                Echo("Active: " + _active.Name + " spd " + _active.Vel.Length().ToString("0")
-                     + " m/s armed:" + _active.Armed);
+            if (_phase == Phase.Guiding && _flying.Count > 0)
+                Echo("In flight: " + _flying.Count + " (since last launch "
+                     + ((int)(DateTime.UtcNow - _lastLaunch).TotalSeconds) + "s)");
             Echo("Run: " + Runtime.LastRunTimeMs.ToString("0.00") + " ms | Instr: "
                  + Runtime.CurrentInstructionCount + "/" + Runtime.MaxInstructionCount);
             Echo(_status);
