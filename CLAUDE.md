@@ -21,6 +21,18 @@ cd src/<Project> && dotnet build <Project>.csproj -v minimal -nologo -p:LangVers
 - MSBuild prints its output in Polish: "Kompilacja powiodła się" means build succeeded, "Liczba błędów" is the error count.
 - The 4 `MSB3270` architecture-mismatch warnings are harmless.
 - `AutoManagr` already fails with one `CS0012` error about `MyStringHash` (missing VRage reference). Treat that build as clean as long as that is the only error.
+- `BastionCopterHUD`, `MicroBarrleCopterHUD` and `SunChaser` reference the game's own `SpaceEngineers\Bin64` DLLs (the `SEBin` property in their `.csproj`) instead of `lib/`, because `lib/` is missing newer blocks such as the AI blocks. Building them needs the game installed.
+
+## Minifying for the game
+
+```
+python tools/pbmin.py src/<Project>/Program.cs
+```
+
+- It takes the code between the copy markers and removes comments, indentation and blank lines. Comments inside the `// ------- CONFIG -------` block stay, so the settings are still explained in the game.
+- It writes `<script>.min.cs` next to the source and copies the result to the Windows clipboard. The README of each newer script tells the user to paste from the clipboard.
+- The PB accepts at most 100,000 characters, so large scripts (SunChaser is about 80 KB of source) depend on this step.
+- To check the minified version compiles: copy the project to a scratch folder, replace the code between the markers with the `.min.cs` content, and build it the same way.
 
 ## PB compiler constraints
 
@@ -29,6 +41,7 @@ cd src/<Project> && dotnet build <Project>.csproj -v minimal -nologo -p:LangVers
 - Allowed: `$""` interpolation, `?.`, `??`, `nameof`, expression-bodied members.
 - Only `Sandbox.ModAPI.Ingame` and `VRage.Game.ModAPI.Ingame` APIs exist in the game (block groups are read-only; `MyIni` is available in `VRage.Game.ModAPI.Ingame.Utilities`).
 - `IMyInventory.CurrentVolume` and `MaxVolume` are in m³, not liters.
+- Config switches are written as `static readonly bool`, not `const bool`. With `const`, the branches the switch turns off become unreachable code and produce compiler warnings.
 
 ## Adding a new script
 
@@ -52,6 +65,12 @@ cd src/<Project> && dotnet build <Project>.csproj -v minimal -nologo -p:LangVers
   - A `[Tag]` in a block's CustomName chooses which view that LCD shows.
   - The output is monospace text with `█`/`░` bars.
   - CargoDisplay splits long output into pages and never separates a section title from its items.
+- **Sprite HUDs on cockpit screens** (`BastionCopterHUD`, `MicroBarrleCopterHUD`, `SunChaser`):
+  - These draw with `IMyTextSurface.DrawFrame()` and `MySprite`, not with text, using built-in textures such as `SquareSimple`, `Triangle`, `Circle`, `CircleHollow`, `IconEnergy`, `IconOxygen` and `IconHydrogen`. Item icons such as `MyObjectBuilder_Ore/Ice` also work as textures. The full list of built-in textures is in the game's `Content/Data/LCDTextures.sbc`.
+  - Sprite rotation is in radians, clockwise.
+  - Before drawing, the script fits the layout to the visible part of the screen: `(TextureSize - SurfaceSize) / 2` and `SurfaceSize`.
+  - SunChaser shows 3 screens when the cockpit has enough of them, and otherwise falls back to a single combined screen (`HudOne`).
+  - SunChaser looks up its blocks again every 90 runs (every 12 while a key block is missing), so a ship rebuilt in the game is picked up without recompiling.
 - **Configuration:** each script has a `// ------- CONFIG -------` block of consts at the top of the class. Newer scripts can also be configured through INI in the PB's CustomData. Blocks with `Ignore` in their name are skipped by automatic managers.
 
 ## Repo quirks
