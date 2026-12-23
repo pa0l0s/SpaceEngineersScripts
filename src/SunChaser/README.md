@@ -34,7 +34,7 @@ Alarm (światła i Sound Block z `[Sun]` w nazwie) - każdy powód ma swój kolo
 | Brak amunicji (pusty magazynek wieżyczki) | żółte, krótki błysk co 2 s | Alert 3, raz |
 | Lądowanie | pomarańczowe, 1,2 s | Alert 1, raz |
 
-Bez alarmu światła `[Sun]` świecą stale kolorem trybu: stop - biały, auto nisko - zielony, auto wysoko - niebieski, ECO nisko - turkusowy, ECO wysoko - różowy (`ColStop`, `ColAutoLow`, `ColAutoHigh`, `ColEcoLow`, `ColEcoHigh`). Skrypt w pełni steruje tymi lampami - ich własny kolor nie wraca. Ekran klawiatury kokpitu (gdy kokpit ma pełny HUD) pokazuje legendę 3x3 - słowo w kolorze lampy, aktualny tryb/alarm w ramce i pulsuje (`KeyLegend`). Echo PB pokazuje linię `Alarm: ...` z liczbą lamp i głośnikiem (dźwięk + głośność) - jeśli głośnika brak, nazwij Sound Block z `[Sun]`. Bez wieżyczki nie ma alarmów wroga i amunicji. Kolory w CONFIG: `ColEnemy`, `ColLowBat`, `ColAmmo`, `ColLand`.
+Bez alarmu światła `[Sun]` świecą stale kolorem trybu: stop - biały, auto nisko - zielony, auto wysoko - niebieski, ECO nisko - turkusowy, ECO wysoko - różowy (`ColStop`, `ColAutoLow`, `ColAutoHigh`, `ColEcoLow`, `ColEcoHigh`). Skrypt w pełni steruje tymi lampami - ich własny kolor nie wraca. Ekran klawiatury kokpitu (gdy kokpit ma pełny HUD) pokazuje legendę 4x3 - słowo w kolorze lampy, aktualny tryb/alarm w ramce i pulsuje (`KeyLegend`). Echo PB pokazuje linię `Alarm: ...` z liczbą lamp i głośnikiem (dźwięk + głośność) - jeśli głośnika brak, nazwij Sound Block z `[Sun]`. Bez wieżyczki nie ma alarmów wroga i amunicji. Kolory w CONFIG: `ColEnemy`, `ColLowBat`, `ColAmmo`, `ColLand`.
 
 ## Tryb ECO (argument `eco`)
 
@@ -71,6 +71,10 @@ Fotel z 1-2 ekranami (np. Suspended Control Seat) dostaje jeden wspólny widok z
 - **Lewy - ENERGIA (ikonki):** bateria (ikona wypełnia się, %, strzałka bilansu w górę/w dół zmienia kolor, kW, czas do pełna / do progu lądowania), słońce w kW, pobór w kW (thrustery na tle całego statku), ładunek (masa towaru jak w inwentarzu i zapas w tonach towaru), gaz (ikona generatora świeci gdy włączony, czerwona bez lodu; O2 %, H2 %, lód).
 - **Środek - stan:** nazwa stanu (miga na czerwono przy alarmie), komunikat lub brak bloku, prędkość / zadana, wysokość.
 - **Prawy - LOT (ikonki):** prędkość / zadana i prędkość pionowa w jednej linii, mini kompas słońca (w górę = dziób) z podpowiedzią LEWO/PRAWO i kątem od pionu, przechył, wysokość nad poziomem morza i gęstość powietrza (pow %).
+
+## Asysta (argument `asyst`)
+
+Sterujesz sam (stan STOP). Gdy puścisz mysz i klawisze obrotu (Q/E), po `AssistDelay` (0,6 s) żyroskopy powoli (`AssistRate` 0,12 rad/s) prostują statek do pionu, kurs zostaje. Każdy ruch myszą lub Q/E od razu oddaje Ci żyroskopy. Nie działa z zablokowanym podwoziem i zadokowanym. `asyst` ponownie, `stop`, `start` lub `eco` wyłącza. HUD: tytuł ASYSTA, światła limonkowe (`ColAssist`).
 
 ## Dokowanie (konektor)
 

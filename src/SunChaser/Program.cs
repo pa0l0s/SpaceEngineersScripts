@@ -49,6 +49,7 @@ namespace ScriptingClass
         const double EcoMaxSpeed = 100;        // ECO top speed
         const double EcoSafeClimb = 8;         // obstacle needs a faster climb than this: brakes on, nose up, full climb
         const double GyroGain = 1.0, GyroMaxRate = 0.3;  // rad/s per rad of error, max rad/s
+        const double AssistRate = 0.12, AssistDelay = 0.6;  // asyst: max rad/s back to level; s after the pilot lets go
         const double EcoTurnRate = 3;          // deg/s the ECO heading may turn (gentle, no swinging)
         const double AttitudeSign = -1;        // SE gyro override polarity; flip if the ship turns away     // m, far enough that the RC never brakes for it
         const double HeadingDeadbandDeg = 2;   // move the waypoint only when the sun bearing changes more
@@ -69,7 +70,7 @@ namespace ScriptingClass
         static readonly Color ColLand = new Color(255, 90, 0), ColAmmo = new Color(255, 210, 0), ColLowBat = new Color(255, 0, 0), ColEnemy = new Color(170, 0, 255);
         // [Sun] lights without an alarm show the mode, steady: stop / auto low / auto high / ECO low / ECO high.
         static readonly Color ColStop = new Color(255, 255, 255), ColAutoLow = new Color(0, 255, 40), ColAutoHigh = new Color(0, 90, 255),
-            ColEcoLow = new Color(0, 255, 220), ColEcoHigh = new Color(255, 80, 160);
+            ColEcoLow = new Color(0, 255, 220), ColEcoHigh = new Color(255, 80, 160), ColAssist = new Color(200, 255, 0);
         static readonly bool CockpitHud = true; // graphic HUD on the main cockpit's screens 1-3 (industrial: the 3 top ones)
         static readonly bool KeyLegend = true;   // cockpit keyboard screen: what each [Sun] light color means
         static readonly bool DockCharge = true;  // docked and nobody at the controls = batteries on Recharge, else Auto
@@ -196,6 +197,7 @@ namespace ScriptingClass
                 if (_st == St.Descend || _st == St.Flare) LandTick();
                 if ((_st == St.Chase && TerrainFollow) || _st == St.Descend || _st == St.Flare) ScanTerrain();   // down camera = real ground while landing   // every run, limited by the camera's charge
                 if (_st == St.Chase && _eco) EcoFly();
+                if (_assist) AssistTick();
                 Chutes();
             }
             else if (_st != St.Off)
@@ -216,11 +218,15 @@ namespace ScriptingClass
             switch (arg)
             {
                 case "refresh": Refresh(); _status = "odswiezono"; break;
-                case "stop": ReleaseAll(); ThrustersOn(); SetState(St.Off); _status = "stop - sterujesz ty"; break;
+                case "stop": AssistOff(); ReleaseAll(); ThrustersOn(); SetState(St.Off); _status = "stop - sterujesz ty"; break;
                 case "land":
                     if (_rc == null || _rc.Closed) { _status = "brak RC"; break; }
                     SetState(St.Descend); _status = "laduje (reczne)"; break;
                 case "undock": Undock(); break;
+                case "asyst": case "assist":
+                    if (_assist) AssistOff(); else if (_st != St.Off && _st != St.Landed) _status = "asyst tylko gdy sterujesz ty (stop)";
+                    else { _assist = true; _assistQuiet = _time; _status = "asyst: puszczasz - wraca do pionu"; }
+                    break;
                 case "start": Start(false); break;
                 case "eco": case "start eco": Start(true); break;
                 case "wysoko": case "high": _high = true; _wp = Vector3D.Zero; _status = "tryb: wysoko (" + (TargetAtmEff * 100).ToString("0") + "% ciagu)"; break;
@@ -665,6 +671,7 @@ namespace ScriptingClass
 
         void Start(bool eco)
         {
+            AssistOff();
             if (_rc == null || _rc.Closed) { _status = "brak RC"; return; }
             if (Docked()) { _status = "najpierw odlacz konektor (undock)"; return; }
             ReleaseAll();          // e.g. start during a descent: drop the lift override
@@ -874,14 +881,14 @@ namespace ScriptingClass
         }
 
         // Gyros: nose along the horizontal direction dir, pitched pitchDeg down, wings level.
-        void Attitude(Vector3D dir, double pitchDeg)
+        void Attitude(Vector3D dir, double pitchDeg, double maxRate = GyroMaxRate)
         {
             double p = MathHelper.ToRadians(pitchDeg);
             Vector3D fwd = dir * Math.Cos(p) - _up * Math.Sin(p);
             Vector3D up = _up * Math.Cos(p) + dir * Math.Sin(p);
             MatrixD wm = _rc.WorldMatrix;
             Vector3D err = (wm.Up.Cross(up) + wm.Forward.Cross(fwd)) * (AttitudeSign * GyroGain);
-            if (err.Length() > GyroMaxRate) err = Vector3D.Normalize(err) * GyroMaxRate;
+            if (err.Length() > maxRate) err = Vector3D.Normalize(err) * maxRate;
             for (int i = 0; i < _gyros.Count; i++)
             {
                 var g = _gyros[i];
@@ -889,6 +896,46 @@ namespace ScriptingClass
                 Vector3D l = Vector3D.TransformNormal(err, MatrixD.Transpose(g.WorldMatrix));
                 g.Pitch = (float)l.X; g.Yaw = (float)l.Y; g.Roll = (float)l.Z; g.GyroOverride = true;
             }
+        }
+
+        // =====================================================================
+        // Asyst: the pilot flies; when the stick is let go, the gyros slowly bring the
+        // ship back level, keeping the heading. Any mouse / roll input hands them back.
+        // =====================================================================
+
+        bool _assist, _assistHold;
+        double _assistQuiet;
+
+        void AssistTick()
+        {
+            if (_st != St.Off && _st != St.Landed) { AssistOff(); return; }   // autopilot / landing took over
+            IMyShipController c = null;
+            for (int i = 0; i < _ctrl.Count && c == null; i++) if (!_ctrl[i].Closed && _ctrl[i].IsUnderControl) c = _ctrl[i];
+            bool locked = _docked;
+            for (int i = 0; i < _gears.Count; i++) if (!_gears[i].Closed && _gears[i].IsLocked) locked = true;
+            bool input = c != null && (c.RotationIndicator.LengthSquared() > 1e-4 || Math.Abs(c.RollIndicator) > 0.01);
+            if (input || locked || !_hasGrav) _assistQuiet = _time;
+            if (_time - _assistQuiet < AssistDelay) { AssistFree(); return; }
+            Vector3D f = _rc.WorldMatrix.Forward - _up * Vector3D.Dot(_rc.WorldMatrix.Forward, _up);
+            if (f.LengthSquared() < 0.01) f = _rc.WorldMatrix.Up - _up * Vector3D.Dot(_rc.WorldMatrix.Up, _up);   // nose straight up/down
+            Attitude(Vector3D.Normalize(f), 0, AssistRate);
+            _assistHold = true;
+        }
+
+        void AssistFree()
+        {
+            if (!_assistHold) return;
+            _assistHold = false;
+            for (int i = 0; i < _gyros.Count; i++)
+                if (!_gyros[i].Closed) { _gyros[i].GyroOverride = false; _gyros[i].Pitch = _gyros[i].Yaw = _gyros[i].Roll = 0; }
+        }
+
+        void AssistOff()
+        {
+            if (!_assist) return;
+            AssistFree();
+            _assist = false;
+            _status = "asyst wylaczony";
         }
 
         // Lift thrusters' override for a vertical speed target; false if none can lift.
@@ -1088,7 +1135,7 @@ namespace ScriptingClass
                 if (k == AAmmo) len = 15;
             }
             else if (_st == St.Chase) c = _eco ? (_high ? ColEcoHigh : ColEcoLow) : (_high ? ColAutoHigh : ColAutoLow);
-            else c = ColStop;
+            else c = _assist ? ColAssist : ColStop;
             uint key = c.PackedValue ^ (uint)(iv * 10) << 24 ^ (uint)len;
             if (key == _litKey && _lights.Count == _litN && _run % 90 != 1) return;
             _litKey = key; _litN = _lights.Count;
@@ -1136,7 +1183,7 @@ namespace ScriptingClass
         void Show()
         {
             _sb.Clear();
-            _sb.Append("SunChaser: ").Append(StName[(int)_st]).Append('\n');
+            _sb.Append("SunChaser: ").Append(StName[(int)_st]).Append(_assist ? " + ASYSTA" : "").Append('\n');
             if (_status.Length > 0) _sb.Append(_status).Append('\n');
             if (_docked) _sb.Append("Zadokowany: ").Append(_dockMsg).Append('\n');
             if (_enemy) _sb.Append("WROG ").Append(_enemyDist.ToString("0")).Append(" m\n");
@@ -1330,7 +1377,7 @@ namespace ScriptingClass
         {
             RectangleF v; float rh;
             bool alarm = _st == St.Descend || _st == St.Flare || (_st == St.Chase && _alarm);
-            var f = Frame(s, _enemy ? "WROG " + _enemyDist.ToString("0") + " m" : _docked ? "ZADOKOWANY" : _st == St.Chase && _eco ? "GONI SLONCE ECO" : StName[(int)_st], (alarm || _enemy) && _run % 12 < 6 ? CRed : _docked ? CCyan : StColor[(int)_st], 3, out v, out rh);
+            var f = Frame(s, _enemy ? "WROG " + _enemyDist.ToString("0") + " m" : _docked ? "ZADOKOWANY" : _st == St.Chase && _eco ? "GONI SLONCE ECO" : _assist && _st == St.Off ? "ASYSTA" : StName[(int)_st], (alarm || _enemy) && _run % 12 < 6 ? CRed : _docked ? CCyan : StColor[(int)_st], 3, out v, out rh);
             string msg = _missing.Length > 0 ? _missing.Split('\n')[0] : _noAmmo ? "BRAK AMUNICJI" : _status.Length > 0 ? _status : _dockMsg;
             if (msg.Length > 0) Txt(f, s, msg, v.Center.X, RowRect(v, rh, 0).Center.Y, v.Width * 0.92f, rh * 0.6f, _missing.Length > 0 ? CRed : _noAmmo ? CYellow : CWhite, TextAlignment.CENTER);
             if (Live)
@@ -1391,7 +1438,7 @@ namespace ScriptingClass
         {
             RectangleF v; float rh;
             bool alarm = _st == St.Descend || _st == St.Flare || (_st == St.Chase && _alarm);
-            string title = _docked ? "ZADOKOWANY" : StName[(int)_st];
+            string title = _docked ? "ZADOKOWANY" : _assist && _st == St.Off ? "ASYSTA" : StName[(int)_st];
             if (_st == St.Chase) title += (_eco ? " ECO" : "") + (_high ? " W" : " N");   // W = wysoko, N = nisko
             if (_enemy) { title = "WROG " + _enemyDist.ToString("0") + " m"; alarm = true; }
             var f = Frame(s, title, alarm && _run % 12 < 6 ? CRed : _docked ? CCyan : StColor[(int)_st], 6, out v, out rh);
@@ -1460,20 +1507,20 @@ namespace ScriptingClass
             f.Dispose();
         }
 
-        // 3 x 3 words in the light colors; the one shown now is framed and pulses.
-        static readonly string[] KeyWord = { "STOP", "AUTO N", "AUTO W", "ECO N", "ECO W", "WROG", "PRAD", "AMUN", "LAD" };
+        // 4 x 3 words in the light colors; the one shown now is framed and pulses.
+        static readonly string[] KeyWord = { "STOP", "ASYST", "AUTO N", "AUTO W", "ECO N", "ECO W", "WROG", "PRAD", "AMUN", "LAD" };
 
         void KeyLegendDraw(IMyTextSurface s)
         {
             var v = new RectangleF((s.TextureSize - s.SurfaceSize) / 2f, s.SurfaceSize);
-            Color[] col = { ColStop, ColAutoLow, ColAutoHigh, ColEcoLow, ColEcoHigh, ColEnemy, ColLowBat, ColAmmo, ColLand };
-            int now = _alarmKind == AEnemy ? 5 : _alarmKind == ALowBat ? 6 : _alarmKind == AAmmo ? 7 : _alarmKind == ALand ? 8
-                : _st != St.Chase ? 0 : (_eco ? 3 : 1) + (_high ? 1 : 0);
+            Color[] col = { ColStop, ColAssist, ColAutoLow, ColAutoHigh, ColEcoLow, ColEcoHigh, ColEnemy, ColLowBat, ColAmmo, ColLand };
+            int now = _alarmKind == AEnemy ? 6 : _alarmKind == ALowBat ? 7 : _alarmKind == AAmmo ? 8 : _alarmKind == ALand ? 9
+                : _st != St.Chase ? (_assist ? 1 : 0) : (_eco ? 4 : 2) + (_high ? 1 : 0);
             var f = s.DrawFrame();
-            float cw = v.Width / 3, ch = v.Height / 3;
-            for (int i = 0; i < 9; i++)
+            float cw = v.Width / 4, ch = v.Height / 3;
+            for (int i = 0; i < 10; i++)
             {
-                float cx = v.X + cw * (i % 3 + 0.5f), cy = v.Y + ch * (i / 3 + 0.5f);
+                float cx = v.X + cw * (i % 4 + 0.5f), cy = v.Y + ch * (i / 4 + 0.5f);
                 Color c = col[i];
                 if (i == now)
                 {
