@@ -25,9 +25,16 @@ Skrypt PB: trzyma statek atmosferyczny na energii słonecznej pod słońcem (way
 
 Lądowanie automatyczne: gdy bateria spadnie poniżej progu (30% albo więcej, jeśli zejście z obecnej wysokości wymaga więcej energii). Statek opada 5 m/s, od 30 m (albo gdy sensor zobaczy ziemię) 1 m/s, kończy po zablokowaniu podwozia. Przy szybkim spadaniu (> 20 m/s poniżej 300 m) otwiera spadochrony.
 
-Alarm (światła `[Sun]` na pomarańczowo + Sound Block `[Sun]`): w trakcie lądowania i gdy bateria < 40% w locie.
+Alarm (światła i Sound Block z `[Sun]` w nazwie) - każdy powód ma swój kolor i miganie, wygrywa ważniejszy:
 
-Alarm wroga: gdy którakolwiek wieżyczka na statku ma cel, tytuł HUD zmienia się na "WROG X m" (miga na czerwono) i włącza się ten sam alarm świateł i dźwięku. Trzyma się jeszcze 5 s po zgubieniu celu (`EnemyHoldSec`). Statek bez wieżyczki po prostu nie ma tego alarmu.
+| Powód | Światła | Dźwięk |
+|---|---|---|
+| WROG (wieżyczka ma cel, trzyma 5 s po zgubieniu - `EnemyHoldSec`) | fioletowe, szybko (0,4 s) | EnemyDetected, w pętli |
+| Mało prądu (bateria < 40% w locie) | czerwone, 0,8 s | Alert 2, w pętli |
+| Brak amunicji (pusty magazynek wieżyczki) | żółte, krótki błysk co 2 s | Alert 3, raz |
+| Lądowanie | pomarańczowe, 1,2 s | Alert 1, raz |
+
+Bez alarmu światła `[Sun]` świecą stale kolorem trybu: stop - biały, auto nisko - zielony, auto wysoko - niebieski, ECO nisko - turkusowy, ECO wysoko - różowy (`ColStop`, `ColAutoLow`, `ColAutoHigh`, `ColEcoLow`, `ColEcoHigh`). Skrypt w pełni steruje tymi lampami - ich własny kolor nie wraca. Ekran klawiatury kokpitu (gdy kokpit ma pełny HUD) pokazuje legendę 3x3 - słowo w kolorze lampy, aktualny tryb/alarm w ramce i pulsuje (`KeyLegend`). Echo PB pokazuje linię `Alarm: ...` z liczbą lamp i głośnikiem (dźwięk + głośność) - jeśli głośnika brak, nazwij Sound Block z `[Sun]`. Bez wieżyczki nie ma alarmów wroga i amunicji. Kolory w CONFIG: `ColEnemy`, `ColLowBat`, `ColAmmo`, `ColLand`.
 
 ## Tryb ECO (argument `eco`)
 

@@ -65,8 +65,13 @@ namespace ScriptingClass
         const string Tag = "[Sun]";            // alarm lights + sound block
         const double EnemyHoldSec = 5;         // enemy alarm stays this long after the last turret target
         const string ScreenTag = "[SunChaser]";
-        static readonly Color AlarmColor = new Color(255, 90, 0);
+        // Alarm lights per reason: color, blink interval s, blink length %. Sound block: sound name part, loop s.
+        static readonly Color ColLand = new Color(255, 90, 0), ColAmmo = new Color(255, 210, 0), ColLowBat = new Color(255, 0, 0), ColEnemy = new Color(170, 0, 255);
+        // [Sun] lights without an alarm show the mode, steady: stop / auto low / auto high / ECO low / ECO high.
+        static readonly Color ColStop = new Color(255, 255, 255), ColAutoLow = new Color(0, 255, 40), ColAutoHigh = new Color(0, 90, 255),
+            ColEcoLow = new Color(0, 255, 220), ColEcoHigh = new Color(255, 80, 160);
         static readonly bool CockpitHud = true; // graphic HUD on the main cockpit's screens 1-3 (industrial: the 3 top ones)
+        static readonly bool KeyLegend = true;   // cockpit keyboard screen: what each [Sun] light color means
         static readonly bool DockCharge = true;  // docked and nobody at the controls = batteries on Recharge, else Auto
         const double CloudMemorySec = 600;      // storm: fly by the remembered sun at most this long
         const int HudFirstSurface = 0;          // first of the 3 cockpit screens used
@@ -74,7 +79,6 @@ namespace ScriptingClass
 
         enum St { Off, Chase, Descend, Flare, Landed }
 
-        class LightState { public Color C; public bool On; public float Interval, Length; }
 
         St _st = St.Off;
         IMyRemoteControl _rc;
@@ -91,9 +95,9 @@ namespace ScriptingClass
         readonly List<IMyLandingGear> _gears = new List<IMyLandingGear>();
         readonly List<IMyTextSurface> _screens = new List<IMyTextSurface>();
         readonly List<IMyTextSurface> _hud = new List<IMyTextSurface>();
+        IMyTextSurface _keys;   // cockpit keyboard screen: light color legend
         readonly StringBuilder _hb = new StringBuilder();
         readonly List<IMyTerminalBlock> _tmp = new List<IMyTerminalBlock>();
-        readonly Dictionary<long, LightState> _saved = new Dictionary<long, LightState>();
         IMySoundBlock _sound;
         readonly List<IMyShipConnector> _cons = new List<IMyShipConnector>();
         readonly List<IMyShipController> _ctrl = new List<IMyShipController>();
@@ -157,7 +161,6 @@ namespace ScriptingClass
             ReleaseAll();
             ThrustersOn();   // recompile / reload mid-ECO: brakes back on for sure
             var parts = (Storage ?? "").Split('\n');
-            RestoreLights(parts[0]);   // alarm was on during a recompile / reload
             if (parts.Length > 1)      // ECO was on: switch its brake thrusters back on
                 foreach (var id in parts[1].Split(','))
                 {
@@ -170,33 +173,10 @@ namespace ScriptingClass
 
         public void Save()
         {
-            // Alarm lights' own colors, so a recompile can put them back.
             _sb.Clear();
-            foreach (var kv in _saved)
-            {
-                var l = kv.Value;
-                _sb.Append(kv.Key).Append(',').Append(l.C.PackedValue).Append(',').Append(l.On ? 1 : 0)
-                   .Append(',').Append(l.Interval).Append(',').Append(l.Length).Append(';');
-            }
-            _sb.Append('\n');
+            _sb.Append('\n');   // first line was the old light backup, kept so the format stays the same
             for (int i = 0; i < _ecoOff.Count; i++) _sb.Append(_ecoOff[i].EntityId).Append(',');
             Storage = _sb.ToString();
-        }
-
-        void RestoreLights(string data)
-        {
-            if (string.IsNullOrEmpty(data)) return;
-            var items = data.Split(';');
-            for (int i = 0; i < items.Length; i++)
-            {
-                var f = items[i].Split(',');
-                long id; uint c; float iv, ln;
-                if (f.Length < 5 || !long.TryParse(f[0], out id) || !uint.TryParse(f[1], out c)
-                    || !float.TryParse(f[3], out iv) || !float.TryParse(f[4], out ln)) continue;
-                var l = GridTerminalSystem.GetBlockWithId(id) as IMyLightingBlock;
-                if (l == null) continue;
-                l.Color = new Color(c); l.Enabled = f[2] == "1"; l.BlinkIntervalSeconds = iv; l.BlinkLength = ln;
-            }
         }
 
         public void Main(string arg, UpdateType u)
@@ -224,8 +204,9 @@ namespace ScriptingClass
                 ReleaseAll(); _st = St.Off; _status = "brak RC - stop";
             }
             if (_run % 6 == 0) EnemyTick();
-            Alarm(_st == St.Descend || _st == St.Flare || (_st == St.Chase && _alarm) || _enemy);
+            Alarm(_enemy ? AEnemy : _st == St.Chase && _alarm ? ALowBat : _noAmmo ? AAmmo : _st == St.Descend || _st == St.Flare ? ALand : 0);
             if (_run % 6 == 0) { GenTick(); Show(); }
+            if (_keys != null && _run % 2 == 0) KeyLegendDraw(_keys);   // 3x a second: the active word pulses
             Echo(_text);   // the PB clears Echo every run
             Echo("Runtime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
         }
@@ -420,7 +401,7 @@ namespace ScriptingClass
                 var l = b as IMyLightingBlock; if (l != null && tagged) { _lights.Add(l); continue; }
                 var snd = b as IMySoundBlock; if (snd != null && tagged && _sound == null) { _sound = snd; continue; }
             }
-            _hud.Clear();
+            _hud.Clear(); _keys = null;
             var hp = _pit as IMyTextSurfaceProvider;
             // 3 screens = full HUD; a seat with 1-2 screens gets one view with icons.
             int nHud = !CockpitHud || hp == null ? 0 : hp.SurfaceCount >= HudFirstSurface + 3 ? 3 : Math.Min(hp.SurfaceCount, 1);
@@ -432,6 +413,18 @@ namespace ScriptingClass
                     _hud.Add(hs);
                     _screens.Remove(hs);
                 }
+            // Keyboard screen (found by its name; a 4-screen seat: the 4th) = color legend.
+            if (KeyLegend && nHud == 3)
+            {
+                for (int k = 0; k < hp.SurfaceCount && _keys == null; k++)
+                {
+                    string dn = hp.GetSurface(k).DisplayName.ToLowerInvariant();
+                    if (dn.Contains("keyboard") || dn.Contains("klawiat")) _keys = hp.GetSurface(k);
+                }
+                if (_keys == null && hp.SurfaceCount == HudFirstSurface + 4) _keys = hp.GetSurface(HudFirstSurface + 3);
+                if (_keys != null && _hud.Contains(_keys)) _keys = null;
+                if (_keys != null) { _keys.ContentType = ContentType.SCRIPT; _keys.Script = ""; _keys.ScriptBackgroundColor = Color.Black; _screens.Remove(_keys); }
+            }
             for (int i = 0; i < _screens.Count; i++)
             {
                 _screens[i].ContentType = ContentType.TEXT_AND_IMAGE;
@@ -1048,7 +1041,7 @@ namespace ScriptingClass
         // Enemy alarm: any turret on the ship that has a target. No turret = no alarm.
         // =====================================================================
 
-        bool _enemy;
+        bool _enemy, _noAmmo;   // _noAmmo: a turret's magazine slot is empty (the loaded round may still fire)
         double _enemyDist, _enemySeen = -100;
 
         void EnemyTick()
@@ -1062,6 +1055,12 @@ namespace ScriptingClass
                 if (e.IsEmpty()) continue;
                 d = Math.Min(d, Vector3D.Distance(e.Position, t.GetPosition()));
             }
+            _noAmmo = false;
+            for (int i = 0; i < _turrets.Count; i++)
+            {
+                var t = _turrets[i];
+                if (!t.Closed && t.IsFunctional && t.HasInventory && t.GetInventory(0).ItemCount == 0) _noAmmo = true;
+            }
             if (d < double.MaxValue) { _enemySeen = _time; _enemyDist = d; }
             _enemy = _time - _enemySeen < EnemyHoldSec;   // the turret loses the lock for a moment while turning
         }
@@ -1070,42 +1069,62 @@ namespace ScriptingClass
         // Alarm: [Sun] lights orange + blinking, [Sun] sound block
         // =====================================================================
 
-        bool _alarmOn;
+        const int ALand = 1, AAmmo = 2, ALowBat = 3, AEnemy = 4;   // higher wins
+        static readonly string[] AName = { "", "ladowanie", "brak amunicji", "malo pradu", "WROG" };
+        int _alarmKind;
+        bool _soundPending;
 
-        void Alarm(bool on)
+        // Lights: an alarm's own color and blink, otherwise the mode's color, steady.
+        // Applied only when it changes, and again after a block rescan (new lights).
+        uint _litKey; int _litN = -1;
+
+        void Lights(int k)
         {
-            if (on == _alarmOn) return;
-            _alarmOn = on;
+            Color c; float iv = 0, len = 50;
+            if (k != 0)
+            {
+                c = k == AEnemy ? ColEnemy : k == ALowBat ? ColLowBat : k == AAmmo ? ColAmmo : ColLand;
+                iv = k == AEnemy ? 0.4f : k == ALowBat ? 0.8f : k == AAmmo ? 2f : 1.2f;
+                if (k == AAmmo) len = 15;
+            }
+            else if (_st == St.Chase) c = _eco ? (_high ? ColEcoHigh : ColEcoLow) : (_high ? ColAutoHigh : ColAutoLow);
+            else c = ColStop;
+            uint key = c.PackedValue ^ (uint)(iv * 10) << 24 ^ (uint)len;
+            if (key == _litKey && _lights.Count == _litN && _run % 90 != 1) return;
+            _litKey = key; _litN = _lights.Count;
             for (int i = 0; i < _lights.Count; i++)
             {
                 var l = _lights[i];
                 if (l.Closed) continue;
-                if (on)
-                {
-                    _saved[l.EntityId] = new LightState { C = l.Color, On = l.Enabled, Interval = l.BlinkIntervalSeconds, Length = l.BlinkLength };
-                    l.Color = AlarmColor; l.BlinkIntervalSeconds = 1; l.BlinkLength = 50; l.Enabled = true;
-                }
-                else
-                {
-                    LightState s;
-                    if (!_saved.TryGetValue(l.EntityId, out s)) continue;
-                    l.Color = s.C; l.BlinkIntervalSeconds = s.Interval; l.BlinkLength = s.Length; l.Enabled = s.On;
-                }
+                l.Color = c; l.BlinkIntervalSeconds = iv; l.BlinkLength = len; l.Enabled = true;
             }
-            if (!on) _saved.Clear();
-            if (_sound == null || _sound.Closed) return;
-            if (on)
+        }
+
+        // Sound: the new sound is picked now and played on the NEXT run - a sound block
+        // ignores Play() in the same run its SelectedSound changed.
+        void Alarm(int k)
+        {
+            Lights(k);
+            if (k == _alarmKind)
             {
-                var names = new List<string>();
-                _sound.GetSounds(names);
-                string pick = null;
-                for (int i = 0; i < names.Count && pick == null; i++) if (names[i].Contains("Alert")) pick = names[i];
-                if (pick == null && names.Count > 0) pick = names[0];
-                if (pick != null) _sound.SelectedSound = pick;
-                _sound.LoopPeriod = 30;
-                _sound.Play();
+                if (_soundPending && _sound != null && !_sound.Closed) { _sound.Play(); _soundPending = false; }
+                return;
             }
-            else _sound.Stop();
+            _alarmKind = k;
+            _soundPending = false;
+            if (_sound == null || _sound.Closed) return;
+            _sound.Stop();
+            if (k == 0) return;
+            var names = new List<string>();
+            _sound.GetSounds(names);
+            string want = k == AEnemy ? "Enemy" : k == ALowBat ? "Alert2" : k == AAmmo ? "Alert3" : "Alert1";
+            string pick = null;
+            for (int i = 0; i < names.Count && pick == null; i++) if (names[i].Contains(want)) pick = names[i];
+            for (int i = 0; i < names.Count && pick == null; i++) if (names[i].Contains("Alert")) pick = names[i];
+            if (pick == null) return;
+            _sound.SelectedSound = pick;
+            _sound.LoopPeriod = k == AEnemy || k == ALowBat ? 1800 : 6;   // enemy / low power: until it ends; else ~once
+            _soundPending = true;
         }
 
         // =====================================================================
@@ -1121,6 +1140,9 @@ namespace ScriptingClass
             if (_status.Length > 0) _sb.Append(_status).Append('\n');
             if (_docked) _sb.Append("Zadokowany: ").Append(_dockMsg).Append('\n');
             if (_enemy) _sb.Append("WROG ").Append(_enemyDist.ToString("0")).Append(" m\n");
+            if (_noAmmo) _sb.Append("BRAK AMUNICJI w wiezyczce\n");
+            _sb.Append("Alarm: ").Append(_alarmKind > 0 ? AName[_alarmKind] : "-").Append(", lamp ").Append(_lights.Count)
+               .Append(", glosnik ").Append(_sound == null ? "brak (Sound Block z " + Tag + ")" : _sound.SelectedSound + " " + (_sound.Volume * 100).ToString("0") + "%").Append('\n');
             _sb.Append(_missing);
             if (_rc != null && _hasGrav)
             {
@@ -1309,8 +1331,8 @@ namespace ScriptingClass
             RectangleF v; float rh;
             bool alarm = _st == St.Descend || _st == St.Flare || (_st == St.Chase && _alarm);
             var f = Frame(s, _enemy ? "WROG " + _enemyDist.ToString("0") + " m" : _docked ? "ZADOKOWANY" : _st == St.Chase && _eco ? "GONI SLONCE ECO" : StName[(int)_st], (alarm || _enemy) && _run % 12 < 6 ? CRed : _docked ? CCyan : StColor[(int)_st], 3, out v, out rh);
-            string msg = _missing.Length > 0 ? _missing.Split('\n')[0] : _status.Length > 0 ? _status : _dockMsg;
-            if (msg.Length > 0) Txt(f, s, msg, v.Center.X, RowRect(v, rh, 0).Center.Y, v.Width * 0.92f, rh * 0.6f, _missing.Length > 0 ? CRed : CWhite, TextAlignment.CENTER);
+            string msg = _missing.Length > 0 ? _missing.Split('\n')[0] : _noAmmo ? "BRAK AMUNICJI" : _status.Length > 0 ? _status : _dockMsg;
+            if (msg.Length > 0) Txt(f, s, msg, v.Center.X, RowRect(v, rh, 0).Center.Y, v.Width * 0.92f, rh * 0.6f, _missing.Length > 0 ? CRed : _noAmmo ? CYellow : CWhite, TextAlignment.CENTER);
             if (Live)
             {
                 float y1 = RowRect(v, rh, 1).Center.Y;
@@ -1374,8 +1396,8 @@ namespace ScriptingClass
             if (_enemy) { title = "WROG " + _enemyDist.ToString("0") + " m"; alarm = true; }
             var f = Frame(s, title, alarm && _run % 12 < 6 ? CRed : _docked ? CCyan : StColor[(int)_st], 6, out v, out rh);
             float pad = v.Width * 0.02f, my = v.Bottom - rh / 2;
-            string msg = _missing.Length > 0 ? _missing.Split('\n')[0] : _status.Length > 0 ? _status : _dockMsg;
-            if (msg.Length > 0) Txt(f, s, msg, v.X + pad, my, v.Width * 0.64f, rh * 0.75f, _missing.Length > 0 ? CRed : CWhite, TextAlignment.LEFT);
+            string msg = _missing.Length > 0 ? _missing.Split('\n')[0] : _noAmmo ? "BRAK AMUNICJI" : _status.Length > 0 ? _status : _dockMsg;
+            if (msg.Length > 0) Txt(f, s, msg, v.X + pad, my, v.Width * 0.64f, rh * 0.75f, _missing.Length > 0 ? CRed : _noAmmo ? CYellow : CWhite, TextAlignment.LEFT);
             if (!Live)
             {
                 Txt(f, s, "brak danych", v.Center.X, v.Center.Y, v.Width * 0.8f, rh, CGray, TextAlignment.CENTER);
@@ -1435,6 +1457,33 @@ namespace ScriptingClass
             if (_sunDir || _sunLow)
                 Txt(f, s, _zenithDeg.ToString("0") + "\u00b0 " + (_cloud ? "chmura" : _sunLow ? "za nisko" : "od pionu"), cx, v.Y + ch - th * 0.5f, v.Width * 0.36f, th * 0.8f,
                     _sunLow ? CRed : Math.Abs(_zenithDeg - SunZenithDeg) <= SunDeadbandDeg ? CGreen : CYellow, TextAlignment.CENTER);
+            f.Dispose();
+        }
+
+        // 3 x 3 words in the light colors; the one shown now is framed and pulses.
+        static readonly string[] KeyWord = { "STOP", "AUTO N", "AUTO W", "ECO N", "ECO W", "WROG", "PRAD", "AMUN", "LAD" };
+
+        void KeyLegendDraw(IMyTextSurface s)
+        {
+            var v = new RectangleF((s.TextureSize - s.SurfaceSize) / 2f, s.SurfaceSize);
+            Color[] col = { ColStop, ColAutoLow, ColAutoHigh, ColEcoLow, ColEcoHigh, ColEnemy, ColLowBat, ColAmmo, ColLand };
+            int now = _alarmKind == AEnemy ? 5 : _alarmKind == ALowBat ? 6 : _alarmKind == AAmmo ? 7 : _alarmKind == ALand ? 8
+                : _st != St.Chase ? 0 : (_eco ? 3 : 1) + (_high ? 1 : 0);
+            var f = s.DrawFrame();
+            float cw = v.Width / 3, ch = v.Height / 3;
+            for (int i = 0; i < 9; i++)
+            {
+                float cx = v.X + cw * (i % 3 + 0.5f), cy = v.Y + ch * (i / 3 + 0.5f);
+                Color c = col[i];
+                if (i == now)
+                {
+                    float k = 0.35f + 0.65f * (float)(0.5 + 0.5 * Math.Sin(_time * Math.PI * 1.6));   // ~0.8 pulse a second
+                    c = new Color((int)(c.R * k), (int)(c.G * k), (int)(c.B * k));
+                    Box(f, "SquareHollow", cx, cy, cw * 0.94f, ch * 0.86f, c); Box(f, "SquareHollow", cx, cy, cw * 0.9f, ch * 0.78f, c);
+                }
+                else c = new Color(c.R * 2 / 5, c.G * 2 / 5, c.B * 2 / 5);
+                Txt(f, s, KeyWord[i], cx, cy, cw * 0.8f, ch * 0.6f, c, TextAlignment.CENTER);
+            }
             f.Dispose();
         }
 
