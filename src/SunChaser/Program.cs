@@ -63,6 +63,7 @@ namespace ScriptingClass
         static readonly bool GenControl = true; // O2/H2 generator: on when a tank type drops below GenOnPct, off when all are full
         const double GenOnPct = 0.30, GenOffPct = 0.98;
         const string Tag = "[Sun]";            // alarm lights + sound block
+        const double EnemyHoldSec = 5;         // enemy alarm stays this long after the last turret target
         const string ScreenTag = "[SunChaser]";
         static readonly Color AlarmColor = new Color(255, 90, 0);
         static readonly bool CockpitHud = true; // graphic HUD on the main cockpit's screens 1-3 (industrial: the 3 top ones)
@@ -85,6 +86,7 @@ namespace ScriptingClass
         readonly List<IMyBatteryBlock> _bats = new List<IMyBatteryBlock>();
         readonly List<IMyLightingBlock> _lights = new List<IMyLightingBlock>();
         readonly List<IMyParachute> _chutes = new List<IMyParachute>();
+        readonly List<IMyLargeTurretBase> _turrets = new List<IMyLargeTurretBase>();   // optional: enemy alarm
         readonly List<IMySensorBlock> _sensors = new List<IMySensorBlock>();
         readonly List<IMyLandingGear> _gears = new List<IMyLandingGear>();
         readonly List<IMyTextSurface> _screens = new List<IMyTextSurface>();
@@ -221,7 +223,8 @@ namespace ScriptingClass
                 // RC destroyed or removed: hand control back at once.
                 ReleaseAll(); _st = St.Off; _status = "brak RC - stop";
             }
-            Alarm(_st == St.Descend || _st == St.Flare || (_st == St.Chase && _alarm));
+            if (_run % 6 == 0) EnemyTick();
+            Alarm(_st == St.Descend || _st == St.Flare || (_st == St.Chase && _alarm) || _enemy);
             if (_run % 6 == 0) { GenTick(); Show(); }
             Echo(_text);   // the PB clears Echo every run
             Echo("Runtime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
@@ -285,6 +288,7 @@ namespace ScriptingClass
         {
             for (int i = 0; i < _ecoOff.Count; i++) if (!_ecoOff[i].Closed) _ecoOff[i].Enabled = true;
             _ecoOff.Clear(); _ecoBrakes.Clear(); _danger = false;
+            ThrustersOn();   // also brakes the list missed (switched off before a reload, when the grid was not loaded yet)
             for (int i = 0; i < _gyros.Count; i++)
                 if (!_gyros[i].Closed) { _gyros[i].GyroOverride = false; _gyros[i].Pitch = _gyros[i].Yaw = _gyros[i].Roll = 0; }
             _eco = false;
@@ -380,7 +384,7 @@ namespace ScriptingClass
         void Refresh()
         {
             _rc = null; _pit = null; _sound = null; _cons.Clear(); _ctrl.Clear();
-            _panels.Clear(); _thr.Clear(); _bats.Clear(); _lights.Clear(); _chutes.Clear();
+            _panels.Clear(); _thr.Clear(); _bats.Clear(); _lights.Clear(); _chutes.Clear(); _turrets.Clear();
             _sensors.Clear(); _gears.Clear(); _screens.Clear(); _cams.Clear(); _gyros.Clear(); _prod.Clear(); _gens.Clear(); _tanks.Clear(); _inv.Clear(); _genKnown = false;
             _tmp.Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
@@ -410,6 +414,7 @@ namespace ScriptingClass
                 var t = b as IMyThrust; if (t != null) { _thr.Add(t); continue; }
                 var bat = b as IMyBatteryBlock; if (bat != null) { _bats.Add(bat); continue; }
                 var ch = b as IMyParachute; if (ch != null) { _chutes.Add(ch); continue; }
+                var tu = b as IMyLargeTurretBase; if (tu != null) { _turrets.Add(tu); continue; }
                 var se = b as IMySensorBlock; if (se != null) { _sensors.Add(se); continue; }
                 var g = b as IMyLandingGear; if (g != null) { _gears.Add(g); continue; }
                 var l = b as IMyLightingBlock; if (l != null && tagged) { _lights.Add(l); continue; }
@@ -1040,6 +1045,28 @@ namespace ScriptingClass
         }
 
         // =====================================================================
+        // Enemy alarm: any turret on the ship that has a target. No turret = no alarm.
+        // =====================================================================
+
+        bool _enemy;
+        double _enemyDist, _enemySeen = -100;
+
+        void EnemyTick()
+        {
+            double d = double.MaxValue;
+            for (int i = 0; i < _turrets.Count; i++)
+            {
+                var t = _turrets[i];
+                if (t.Closed || !t.IsFunctional || !t.HasTarget) continue;
+                var e = t.GetTargetedEntity();
+                if (e.IsEmpty()) continue;
+                d = Math.Min(d, Vector3D.Distance(e.Position, t.GetPosition()));
+            }
+            if (d < double.MaxValue) { _enemySeen = _time; _enemyDist = d; }
+            _enemy = _time - _enemySeen < EnemyHoldSec;   // the turret loses the lock for a moment while turning
+        }
+
+        // =====================================================================
         // Alarm: [Sun] lights orange + blinking, [Sun] sound block
         // =====================================================================
 
@@ -1093,6 +1120,7 @@ namespace ScriptingClass
             _sb.Append("SunChaser: ").Append(StName[(int)_st]).Append('\n');
             if (_status.Length > 0) _sb.Append(_status).Append('\n');
             if (_docked) _sb.Append("Zadokowany: ").Append(_dockMsg).Append('\n');
+            if (_enemy) _sb.Append("WROG ").Append(_enemyDist.ToString("0")).Append(" m\n");
             _sb.Append(_missing);
             if (_rc != null && _hasGrav)
             {
@@ -1280,7 +1308,7 @@ namespace ScriptingClass
         {
             RectangleF v; float rh;
             bool alarm = _st == St.Descend || _st == St.Flare || (_st == St.Chase && _alarm);
-            var f = Frame(s, _docked ? "ZADOKOWANY" : _st == St.Chase && _eco ? "GONI SLONCE ECO" : StName[(int)_st], alarm && _run % 12 < 6 ? CRed : _docked ? CCyan : StColor[(int)_st], 3, out v, out rh);
+            var f = Frame(s, _enemy ? "WROG " + _enemyDist.ToString("0") + " m" : _docked ? "ZADOKOWANY" : _st == St.Chase && _eco ? "GONI SLONCE ECO" : StName[(int)_st], (alarm || _enemy) && _run % 12 < 6 ? CRed : _docked ? CCyan : StColor[(int)_st], 3, out v, out rh);
             string msg = _missing.Length > 0 ? _missing.Split('\n')[0] : _status.Length > 0 ? _status : _dockMsg;
             if (msg.Length > 0) Txt(f, s, msg, v.Center.X, RowRect(v, rh, 0).Center.Y, v.Width * 0.92f, rh * 0.6f, _missing.Length > 0 ? CRed : CWhite, TextAlignment.CENTER);
             if (Live)
@@ -1343,6 +1371,7 @@ namespace ScriptingClass
             bool alarm = _st == St.Descend || _st == St.Flare || (_st == St.Chase && _alarm);
             string title = _docked ? "ZADOKOWANY" : StName[(int)_st];
             if (_st == St.Chase) title += (_eco ? " ECO" : "") + (_high ? " W" : " N");   // W = wysoko, N = nisko
+            if (_enemy) { title = "WROG " + _enemyDist.ToString("0") + " m"; alarm = true; }
             var f = Frame(s, title, alarm && _run % 12 < 6 ? CRed : _docked ? CCyan : StColor[(int)_st], 6, out v, out rh);
             float pad = v.Width * 0.02f, my = v.Bottom - rh / 2;
             string msg = _missing.Length > 0 ? _missing.Split('\n')[0] : _status.Length > 0 ? _status : _dockMsg;

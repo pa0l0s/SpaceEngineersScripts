@@ -27,6 +27,8 @@ Lądowanie automatyczne: gdy bateria spadnie poniżej progu (30% albo więcej, j
 
 Alarm (światła `[Sun]` na pomarańczowo + Sound Block `[Sun]`): w trakcie lądowania i gdy bateria < 40% w locie.
 
+Alarm wroga: gdy którakolwiek wieżyczka na statku ma cel, tytuł HUD zmienia się na "WROG X m" (miga na czerwono) i włącza się ten sam alarm świateł i dźwięku. Trzyma się jeszcze 5 s po zgubieniu celu (`EnemyHoldSec`). Statek bez wieżyczki po prostu nie ma tego alarmu.
+
 ## Tryb ECO (argument `eco`)
 
 Oszczędna alternatywa dla `start`: skrypt leci sam, bez autopilota RC, tak jak pilot.
