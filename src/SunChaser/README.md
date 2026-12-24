@@ -72,6 +72,12 @@ Fotel z 1-2 ekranami (np. Suspended Control Seat) dostaje jeden wspólny widok z
 - **Środek - stan:** nazwa stanu (miga na czerwono przy alarmie), komunikat lub brak bloku, prędkość / zadana, wysokość.
 - **Prawy - LOT (ikonki):** prędkość / zadana i prędkość pionowa w jednej linii, mini kompas słońca (w górę = dziób) z podpowiedzią LEWO/PRAWO i kątem od pionu, przechył, wysokość nad poziomem morza i gęstość powietrza (pow %).
 
+Na serwerze gra czasem gubi pojedyncze ikonki (błąd pamięci sprite'ów po stronie klienta). Skrypt co 6 s zmusza grę do przesłania całego ekranu, więc zgubiony element wraca najpóźniej po 3 s.
+
+## Ucieczka przed wrogiem (`Flee`)
+
+W locie (auto lub ECO), gdy wieżyczka ma cel: statek przechodzi na wysoko i leci prosto od wroga (wróg za rufą). Bliżej niż `FleeNear` (1000 m) - pełna prędkość, dalej niż `FleeFar` (1400 m) - zwalnia, żeby wieżyczka sięgała. Między nimi trzyma prędkość. Gdy wieżyczka zgubi cel, leci dalej od ostatniej znanej pozycji; po `FleeHoldSec` (30 s) bez wroga wraca do poprzedniej wysokości i do słońca. Ucieczka zawsze leci jak ECO: pochyla nos w dół do `FleePitchDeg` (35°), więc duże silniki nośne pchają też do przodu - ale nie bardziej, niż pozwala ich zapas ciągu (ze statkiem pełnym i rzadkim powietrzem mniej). Skręca szybciej (`FleeTurnRate` 15°/s). Po ucieczce w trybie auto wraca autopilot. Niski stan baterii nadal ląduje. Bez wieżyczki nic się nie zmienia. Wyłączenie: `Flee = false`.
+
 ## Asysta (argument `asyst`)
 
 Sterujesz sam (stan STOP). Gdy puścisz mysz i klawisze obrotu (Q/E), po `AssistDelay` (0,6 s) żyroskopy powoli (`AssistRate` 0,12 rad/s) prostują statek do pionu, kurs zostaje. Każdy ruch myszą lub Q/E od razu oddaje Ci żyroskopy. Nie działa z zablokowanym podwoziem i zadokowanym. `asyst` ponownie, `stop`, `start` lub `eco` wyłącza. HUD: tytuł ASYSTA, światła limonkowe (`ColAssist`).

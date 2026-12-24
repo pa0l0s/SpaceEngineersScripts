@@ -65,6 +65,10 @@ namespace ScriptingClass
         const double GenOnPct = 0.30, GenOffPct = 0.98;
         const string Tag = "[Sun]";            // alarm lights + sound block
         const double EnemyHoldSec = 5;         // enemy alarm stays this long after the last turret target
+        static readonly bool Flee = true;       // in flight: enemy seen = fly high, away from it, keep it FleeNear-FleeFar m behind
+        const double FleeNear = 1000, FleeFar = 1400, FleeHoldSec = 30;   // m, m; s after the last sighting before the sun again
+        const double FleePitchDeg = 35, FleePitchRate = 10, FleeTurnRate = 15;   // flee flies ECO-style: nose down up to this (lift thrusters
+                                                                              // push forward too; less if they could not hold the height), deg/s
         const string ScreenTag = "[SunChaser]";
         // Alarm lights per reason: color, blink interval s, blink length %. Sound block: sound name part, loop s.
         static readonly Color ColLand = new Color(255, 90, 0), ColAmmo = new Color(255, 210, 0), ColLowBat = new Color(255, 0, 0), ColEnemy = new Color(170, 0, 255);
@@ -672,6 +676,7 @@ namespace ScriptingClass
         void Start(bool eco)
         {
             AssistOff();
+            _fleeing = _fleeEco = false;
             if (_rc == null || _rc.Closed) { _status = "brak RC"; return; }
             if (Docked()) { _status = "najpierw odlacz konektor (undock)"; return; }
             ReleaseAll();          // e.g. start during a descent: drop the lift override
@@ -687,30 +692,68 @@ namespace ScriptingClass
             if (eco)
             {
                 if (_gyros.Count == 0) { _status = "ECO: brak zyroskopu"; return; }
-                // Off: thrusters that push backward (brakes - the dampeners would eat the speed)
-                // and down (the dampeners would fight every climb).
-                for (int i = 0; i < _thr.Count; i++)
-                {
-                    var t = _thr[i];
-                    if (t.Closed || !t.Enabled) continue;
-                    Vector3D push = t.WorldMatrix.Backward;
-                    bool brake = Vector3D.Dot(push, _rc.WorldMatrix.Forward) < -0.9;
-                    if (brake || Vector3D.Dot(push, _up) < -0.9) { t.Enabled = false; _ecoOff.Add(t); }
-                    if (brake) _ecoBrakes.Add(t);
+                EcoOn();
+            }
+            _st = St.Chase;
+            _status = eco ? "ECO: gonie slonce" : "gonie slonce";
+        }
+
+        void EcoOn()
+        {
+            // Off: thrusters that push backward (brakes - the dampeners would eat the speed)
+            // and down (the dampeners would fight every climb).
+            for (int i = 0; i < _thr.Count; i++)
+            {
+                var t = _thr[i];
+                if (t.Closed || !t.Enabled) continue;
+                Vector3D push = t.WorldMatrix.Backward;
+                bool brake = Vector3D.Dot(push, _rc.WorldMatrix.Forward) < -0.9;
+                if (brake || Vector3D.Dot(push, _up) < -0.9) { t.Enabled = false; _ecoOff.Add(t); }
+                if (brake) _ecoBrakes.Add(t);
                 }
                 _eco = true; _ecoPitch = 0; _ecoVz = 0;
                 // Start from where the nose points now and turn toward the sun slowly.
                 Vector3D nf = _rc.WorldMatrix.Forward - _up * Vector3D.Dot(_rc.WorldMatrix.Forward, _up);
                 _ecoDir = nf.LengthSquared() > 0.01 ? Vector3D.Normalize(nf) : _wpDir;
+        }
+
+        // Flee: high, the enemy straight behind; full speed when it is nearer than FleeNear,
+        // slower when it falls back past FleeFar (the turret reaches it there). The last
+        // known position is used while the turret has lost it.
+        void FleeTick()
+        {
+            if (!_fleeing)
+            {
+                _fleeing = true; _fleeHighWas = _high; _high = true; _wp = Vector3D.Zero;
+                _fleeEco = !_eco && _gyros.Count > 0;   // auto mode: fly ECO-style (tilt) for the escape
+                if (_fleeEco) { _rc.SetAutoPilotEnabled(false); _rc.ClearWaypoints(); EcoOn(); }
             }
-            _st = St.Chase;
-            _status = eco ? "ECO: gonie slonce" : "gonie slonce";
+            Vector3D away = _rc.GetPosition() - _enemyPos;
+            away -= _up * Vector3D.Dot(away, _up);
+            if (away.LengthSquared() > 1) _wpDir = Vector3D.Normalize(away);
+            double vmax = _eco ? EcoMaxSpeed : MaxSpeed;
+            if (_enemyDist < FleeNear) _vCmd = vmax;
+            else if (_enemyDist > FleeFar) _vCmd = Math.Max(MinSpeed + 1, _vCmd - SpeedStep * 4);
+            _status = "UCIECZKA: wrog " + _enemyDist.ToString("0") + " m za nami";
+            if (_eco) { EcoAltitude(); EcoTick(false); return; }
+            // no gyro: the RC autopilot flies it
+            double turn = MathHelper.ToDegrees(Math.Acos(MathHelper.Clamp(Vector3D.Dot(_rc.WorldMatrix.Forward, _wpDir), -1, 1)));
+            AutoFly(_wp == Vector3D.Zero || !_rc.IsAutoPilotEnabled || turn > 20 || Vector3D.Distance(_rc.GetPosition(), _wp) < WaypointAhead / 2);
+        }
+
+        void FleeEnd()
+        {
+            _fleeing = false; _high = _fleeHighWas; _wp = Vector3D.Zero;
+            if (_fleeEco) { _fleeEco = false; EcoOff(); }   // back to the autopilot
+            _status = "wrog zgubiony - wracam do slonca";
         }
 
         void ChaseTick()
         {
             _alarm = _batPct < WarnBatPct;
             if (_batPct < LandThresholdPct()) { SetState(St.Descend); _status = "bateria - laduje"; return; }
+            if (Flee && _turrets.Count > 0 && _time - _enemySeen < FleeHoldSec) { FleeTick(); return; }
+            if (_fleeing) FleeEnd();
             if (_eco) EcoAltitude();
             if (!_sunOk) return;   // dusk / cloud: keep course and speed
 
@@ -736,6 +779,12 @@ namespace ScriptingClass
             bool newWp = _wp == Vector3D.Zero || !_rc.IsAutoPilotEnabled
                 || Vector3D.Distance(_rc.GetPosition(), _wp) < WaypointAhead / 2;
             if (ahead && turn > HeadingDeadbandDeg) { _wpDir = _sunHoriz; newWp = true; }
+            AutoFly(newWp);
+        }
+
+        // RC autopilot: a waypoint far ahead along _wpDir at the cruise altitude, speed _vCmd.
+        void AutoFly(bool newWp)
+        {
             if (TerrainFollow || _high)
             {
                 double rT = AltRadius();
@@ -813,8 +862,16 @@ namespace ScriptingClass
             Vector3D vel = _rc.GetShipVelocities().LinearVelocity;
             double vf = Vector3D.Dot(vel, _ecoDir);
             double err = _vCmd - vf;
-            double want = Math.Abs(err) < EcoSpeedDeadband ? 0 : MathHelper.Clamp(err * EcoPitchGain, -EcoMaxPitchDeg, EcoMaxPitchDeg);
-            _ecoPitch += MathHelper.Clamp(want - _ecoPitch, -EcoPitchRate, EcoPitchRate);
+            double max = EcoMaxPitchDeg, rate = EcoPitchRate;
+            if (_fleeing)
+            {
+                // Tilt only as far as the lift thrusters still hold the weight (10% spare).
+                double lift = _liftRated * _atmEff * 0.9;
+                max = lift > _weight ? Math.Min(FleePitchDeg, MathHelper.ToDegrees(Math.Acos(_weight / lift))) : EcoMaxPitchDeg;
+                rate = FleePitchRate;
+            }
+            double want = Math.Abs(err) < EcoSpeedDeadband ? 0 : MathHelper.Clamp(err * EcoPitchGain, -max, max);
+            _ecoPitch += MathHelper.Clamp(want - _ecoPitch, -rate, rate);
         }
 
         // ECO vertical target, every second - also while the sun is unsure, so an old
@@ -838,7 +895,7 @@ namespace ScriptingClass
             Vector3D cur = _ecoDir - _up * Vector3D.Dot(_ecoDir, _up);
             cur = cur.LengthSquared() > 1e-6 ? Vector3D.Normalize(cur) : _wpDir;
             double ang = Math.Acos(MathHelper.Clamp(Vector3D.Dot(cur, _wpDir), -1, 1));
-            double step = MathHelper.ToRadians(EcoTurnRate) * Runtime.TimeSinceLastRun.TotalSeconds;
+            double step = MathHelper.ToRadians(_fleeing ? FleeTurnRate : EcoTurnRate) * Runtime.TimeSinceLastRun.TotalSeconds;
             if (ang <= step) _ecoDir = _wpDir;
             else
             {
@@ -1090,6 +1147,8 @@ namespace ScriptingClass
 
         bool _enemy, _noAmmo;   // _noAmmo: a turret's magazine slot is empty (the loaded round may still fire)
         double _enemyDist, _enemySeen = -100;
+        Vector3D _enemyPos;
+        bool _fleeing, _fleeHighWas, _fleeEco;
 
         void EnemyTick()
         {
@@ -1100,7 +1159,8 @@ namespace ScriptingClass
                 if (t.Closed || !t.IsFunctional || !t.HasTarget) continue;
                 var e = t.GetTargetedEntity();
                 if (e.IsEmpty()) continue;
-                d = Math.Min(d, Vector3D.Distance(e.Position, t.GetPosition()));
+                double dd = Vector3D.Distance(e.Position, t.GetPosition());
+                if (dd < d) { d = dd; _enemyPos = e.Position; }
             }
             _noAmmo = false;
             for (int i = 0; i < _turrets.Count; i++)
@@ -1235,12 +1295,22 @@ namespace ScriptingClass
         MySpriteDrawFrame Frame(IMyTextSurface s, string title, Color bg, int rows, out RectangleF view, out float rowH)
         {
             view = new RectangleF((s.TextureSize - s.SurfaceSize) / 2f, s.SurfaceSize);
-            var f = s.DrawFrame();
+            var f = NewFrame(s);
             float hh = view.Height * 0.2f;
             f.Add(new MySprite(SpriteType.TEXTURE, "SquareSimple", new Vector2(view.Center.X, view.Y + hh / 2), new Vector2(view.Width * 0.98f, hh * 0.9f), bg));
             Txt(f, s, title, view.X + view.Width * 0.04f, view.Y + hh / 2, view.Width * 0.9f, hh * 0.75f, Color.Black, TextAlignment.LEFT);
             rowH = (view.Height - hh) / rows;
             view = new RectangleF(view.X, view.Y + hh, view.Width, view.Height - hh);
+            return f;
+        }
+
+        // SE bug: the client's sprite cache can drop sprites (multiplayer), and they stay gone while
+        // the list does not change. An empty sprite first, every other 3 s, shifts every index and
+        // makes the game resend the whole frame, so lost sprites come back within 3 s.
+        MySpriteDrawFrame NewFrame(IMyTextSurface s)
+        {
+            var f = s.DrawFrame();
+            if (_run / 30 % 2 == 1) f.Add(new MySprite());
             return f;
         }
 
@@ -1516,7 +1586,7 @@ namespace ScriptingClass
             Color[] col = { ColStop, ColAssist, ColAutoLow, ColAutoHigh, ColEcoLow, ColEcoHigh, ColEnemy, ColLowBat, ColAmmo, ColLand };
             int now = _alarmKind == AEnemy ? 6 : _alarmKind == ALowBat ? 7 : _alarmKind == AAmmo ? 8 : _alarmKind == ALand ? 9
                 : _st != St.Chase ? (_assist ? 1 : 0) : (_eco ? 4 : 2) + (_high ? 1 : 0);
-            var f = s.DrawFrame();
+            var f = NewFrame(s);
             float cw = v.Width / 4, ch = v.Height / 3;
             for (int i = 0; i < 10; i++)
             {
