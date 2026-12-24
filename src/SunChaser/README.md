@@ -68,11 +68,24 @@ Skrypt rysuje na 3 pierwszych ekranach głównego kokpitu (w Industrial Cockpit 
 
 Fotel z 1-2 ekranami (np. Suspended Control Seat) dostaje jeden wspólny widok z ikonkami: bateria i strzałka bilansu, słońce, pobór, wysokość, prędkość, kompas słońca. Pokazuje "chmura", gdy burza przygasi panele - statek leci wtedy wg zapamiętanego kierunku słońca (najwyżej `CloudMemorySec` = 10 min; tylko statki bez tylnej ściany). Po przebudowie kokpitu lub kamery skrypt sam znajduje nowy blok w kilka sekund.
 
-- **Lewy - ENERGIA (ikonki):** bateria (ikona wypełnia się, %, strzałka bilansu w górę/w dół zmienia kolor, kW, czas do pełna / do progu lądowania), słońce w kW, pobór w kW (thrustery na tle całego statku), ładunek (masa towaru jak w inwentarzu i zapas w tonach towaru), gaz (ikona generatora świeci gdy włączony, czerwona bez lodu; O2 %, H2 %, lód).
+- **Lewy - ENERGIA (ikonki):** bateria (ikona wypełnia się, %, strzałka bilansu w górę/w dół zmienia kolor, moc, czas do pełna / do progu lądowania), słońce, pobór (thrustery na tle całego statku), ładunek (masa towaru jak w inwentarzu i zapas w tonach towaru), gaz (ikona generatora świeci gdy włączony, czerwona bez lodu; O2 %, H2 %, lód).
 - **Środek - stan:** nazwa stanu (miga na czerwono przy alarmie), komunikat lub brak bloku, prędkość / zadana, wysokość.
 - **Prawy - LOT (ikonki):** prędkość / zadana i prędkość pionowa w jednej linii, mini kompas słońca (w górę = dziób) z podpowiedzią LEWO/PRAWO i kątem od pionu, przechył, wysokość nad poziomem morza i gęstość powietrza (pow %).
 
+Moc każda wartość osobno: poniżej 1000 kW w kW, od 1000 kW w MW (np. "850 kW" obok "36.1 MW").
+
 Na serwerze gra czasem gubi pojedyncze ikonki (błąd pamięci sprite'ów po stronie klienta). Skrypt co 6 s zmusza grę do przesłania całego ekranu, więc zgubiony element wraca najpóźniej po 3 s.
+
+## Dolne ekrany kokpitu: CEL i SILNIK H2
+
+Ekrany kokpitu, które zostają po HUD i klawiaturze (w dużym kokpicie 2 dolne), dostają dwa widoki. Wyłączysz to przez `ExtraScreens = false`.
+
+- **CEL:** odległość do najbliższego celu wieżyczek (czerwona poniżej `FleeNear`, fioletowa do `FleeFar`), kropka na kółku = kierunek z góry (w górę = dziób), typ celu i różnica wysokości, nazwa, czy się zbliża czy oddala, ile wież namierza i czy mają amunicję.
+- **SILNIK H2:** zapas H2 w zbiornikach, ile silnik teraz daje i dlaczego jest włączony albo wyłączony.
+
+## Silnik wodorowy (`H2Engine`)
+
+Zapas na cień, noc, burzę i awarię. Skrypt włącza silnik, gdy bateria spadnie poniżej `H2OnPct` (30%, albo więcej, jeśli zejście z obecnej wysokości potrzebuje więcej) i słońce nie pokrywa poboru. Wyłącza, gdy słońce znów daje 10% więcej niż pobór, gdy bateria dojdzie do `H2OffPct` (60%), po zadokowaniu albo gdy skończy się H2. Argument `h2` włącza silnik ręcznie do `H2OffPct`; drugie `h2` wraca do trybu auto. Silnik przełączony ręcznie w panelu skrypt przestawia z powrotem.
 
 ## Ucieczka przed wrogiem (`Flee`)
 

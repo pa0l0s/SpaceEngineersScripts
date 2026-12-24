@@ -63,6 +63,9 @@ namespace ScriptingClass
         const double LandEnergyMargin = 1.5;   // battery kept for the descent = need x this
         static readonly bool GenControl = true; // O2/H2 generator: on when a tank type drops below GenOnPct, off when all are full
         const double GenOnPct = 0.30, GenOffPct = 0.98;
+        static readonly bool H2Engine = true;   // hydrogen engine = backup: on below H2OnPct when the sun does not cover use (shade, night,
+        const double H2OnPct = 0.30, H2OffPct = 0.60;   // emergency), off at H2OffPct or when the sun does; argument "h2" = on by hand
+        static readonly bool ExtraScreens = true;   // cockpit screens left after HUD + keyboard: 1st = turret target, 2nd = hydrogen engine
         const string Tag = "[Sun]";            // alarm lights + sound block
         const double EnemyHoldSec = 5;         // enemy alarm stays this long after the last turret target
         static readonly bool Flee = true;       // in flight: enemy seen = fly high, away from it, keep it FleeNear-FleeFar m behind
@@ -101,6 +104,11 @@ namespace ScriptingClass
         readonly List<IMyTextSurface> _screens = new List<IMyTextSurface>();
         readonly List<IMyTextSurface> _hud = new List<IMyTextSurface>();
         IMyTextSurface _keys;   // cockpit keyboard screen: light color legend
+        readonly List<IMyTextSurface> _extra = new List<IMyTextSurface>();   // spare cockpit screens: target, hydrogen engine
+        readonly List<IMyPowerProducer> _h2e = new List<IMyPowerProducer>();
+        bool _engOn, _engKnown, _engForce;
+        double _engMW, _engMaxMW;
+        string _engWhy = "";
         readonly StringBuilder _hb = new StringBuilder();
         readonly List<IMyTerminalBlock> _tmp = new List<IMyTerminalBlock>();
         IMySoundBlock _sound;
@@ -209,10 +217,11 @@ namespace ScriptingClass
                 // RC destroyed or removed: hand control back at once.
                 ReleaseAll(); _st = St.Off; _status = "brak RC - stop";
             }
-            if (_run % 6 == 0) EnemyTick();
+            if (_run % 2 == 0) EnemyTick();
             Alarm(_enemy ? AEnemy : _st == St.Chase && _alarm ? ALowBat : _noAmmo ? AAmmo : _st == St.Descend || _st == St.Flare ? ALand : 0);
-            if (_run % 6 == 0) { GenTick(); Show(); }
+            if (_run % 6 == 0) { GenTick(); EngineTick(); Show(); }
             if (_keys != null && _run % 2 == 0) KeyLegendDraw(_keys);   // 3x a second: the active word pulses
+            if (_extra.Count > 0 && _run % 2 == 0) HudTarget(_extra[0]);
             Echo(_text);   // the PB clears Echo every run
             Echo("Runtime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
         }
@@ -227,6 +236,7 @@ namespace ScriptingClass
                     if (_rc == null || _rc.Closed) { _status = "brak RC"; break; }
                     SetState(St.Descend); _status = "laduje (reczne)"; break;
                 case "undock": Undock(); break;
+                case "h2": _engForce = !_engForce; _status = _engForce ? "silnik H2: recznie do " + (H2OffPct * 100).ToString("0") + "%" : "silnik H2: auto"; break;
                 case "asyst": case "assist":
                     if (_assist) AssistOff(); else if (_st != St.Off && _st != St.Landed) _status = "asyst tylko gdy sterujesz ty (stop)";
                     else { _assist = true; _assistQuiet = _time; _status = "asyst: puszczasz - wraca do pionu"; }
@@ -376,7 +386,7 @@ namespace ScriptingClass
         {
             _rc = null; _pit = null; _sound = null; _cons.Clear(); _ctrl.Clear();
             _panels.Clear(); _thr.Clear(); _bats.Clear(); _lights.Clear(); _chutes.Clear(); _turrets.Clear();
-            _sensors.Clear(); _gears.Clear(); _screens.Clear(); _cams.Clear(); _gyros.Clear(); _prod.Clear(); _gens.Clear(); _tanks.Clear(); _inv.Clear(); _genKnown = false;
+            _sensors.Clear(); _gears.Clear(); _screens.Clear(); _cams.Clear(); _gyros.Clear(); _prod.Clear(); _gens.Clear(); _tanks.Clear(); _inv.Clear(); _genKnown = false; _h2e.Clear(); _engKnown = false;
             _tmp.Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
             for (int i = 0; i < _tmp.Count; i++)
@@ -399,6 +409,7 @@ namespace ScriptingClass
                 var cam = b as IMyCameraBlock; if (cam != null) { _cams.Add(cam); continue; }
                 var gy = b as IMyGyro; if (gy != null) { _gyros.Add(gy); continue; }
                 var pp = b as IMyPowerProducer; if (pp != null && !(b is IMyBatteryBlock)) _prod.Add(pp);
+                if (pp != null && b.BlockDefinition.TypeIdString.Contains("HydrogenEngine")) _h2e.Add(pp);
                 var gen = b as IMyGasGenerator; if (gen != null) { _gens.Add(gen); continue; }
                 var tank = b as IMyGasTank; if (tank != null) { _tanks.Add(tank); continue; }
                 var pnl = b as IMySolarPanel; if (pnl != null) { _panels.Add(pnl); continue; }
@@ -435,6 +446,17 @@ namespace ScriptingClass
                 if (_keys != null && _hud.Contains(_keys)) _keys = null;
                 if (_keys != null) { _keys.ContentType = ContentType.SCRIPT; _keys.Script = ""; _keys.ScriptBackgroundColor = Color.Black; _screens.Remove(_keys); }
             }
+            // Screens still free (large cockpit: the 2 bottom ones) = target, hydrogen engine.
+            _extra.Clear();
+            if (ExtraScreens && nHud == 3)
+                for (int k = HudFirstSurface + 3; k < hp.SurfaceCount && _extra.Count < 2; k++)
+                {
+                    var es = hp.GetSurface(k);
+                    string dn = es.DisplayName.ToLowerInvariant();
+                    if (es == _keys || dn.Contains("keyboard") || dn.Contains("klawiat")) continue;
+                    es.ContentType = ContentType.SCRIPT; es.Script = ""; es.ScriptBackgroundColor = Color.Black;
+                    _extra.Add(es); _screens.Remove(es);
+                }
             for (int i = 0; i < _screens.Count; i++)
             {
                 _screens[i].ContentType = ContentType.TEXT_AND_IMAGE;
@@ -851,6 +873,38 @@ namespace ScriptingClass
                 if (!_gens[i].Closed && _gens[i].Enabled != _genOn) _gens[i].Enabled = _genOn;
         }
 
+        // Hydrogen engine: charges the battery where the sun cannot (shade, night, storm) and saves
+        // a ship whose battery runs low. Off when the sun covers the use again or the battery is full enough.
+        void EngineTick()
+        {
+            _engMW = _engMaxMW = 0;
+            for (int i = 0; i < _h2e.Count; i++)
+            {
+                var e = _h2e[i];
+                if (e.Closed || !e.IsFunctional) continue;
+                _engMW += e.CurrentOutput; _engMaxMW += e.CubeGrid.GridSizeEnum == MyCubeSize.Large ? 5 : 0.5;
+            }
+            if (!H2Engine || _h2e.Count == 0 || _batMax <= 0) { _engWhy = ""; return; }
+            if (!_engKnown)
+            {
+                _engKnown = true; _engOn = false;
+                for (int i = 0; i < _h2e.Count; i++) if (_h2e[i].Enabled) _engOn = true;
+            }
+            double on = Math.Max(H2OnPct, LandThresholdPct() + 0.05);
+            if (_h2Fill >= 0 && _h2Fill < 0.01) { _engOn = _engForce = false; _engWhy = "brak H2"; }
+            else if (_docked) { _engOn = false; _engWhy = "zadokowany"; }
+            else if (_batPct >= H2OffPct) { _engOn = _engForce = false; _engWhy = "bateria >" + (H2OffPct * 100).ToString("0") + "%"; }
+            else if (_engForce) { _engOn = true; _engWhy = "recznie (h2)"; }
+            else if (!_engOn && _batPct < on && _solarMW < _useMW) { _engOn = true; _engWhy = "slonca za malo"; }
+            else if (_engOn && _solarMW > _useMW * 1.1) { _engOn = false; _engWhy = "slonce wystarcza"; }
+            else if (!_engOn) _engWhy = "czeka <" + (on * 100).ToString("0") + "%";
+            for (int i = 0; i < _h2e.Count; i++)   // also undoes an engine switched by hand
+            {
+                var e = _h2e[i];
+                if (!e.Closed && e.Enabled != _engOn) e.Enabled = _engOn;
+            }
+        }
+
         // =====================================================================
         // ECO: once a second set heading, pitch and vertical target; EcoFly
         // applies them every run (gyros + lift thrust override).
@@ -1150,17 +1204,22 @@ namespace ScriptingClass
         Vector3D _enemyPos;
         bool _fleeing, _fleeHighWas, _fleeEco;
 
+        MyDetectedEntityInfo _tgt;   // nearest target of any turret
+        int _tgtN;                   // turrets locked on something now
+
         void EnemyTick()
         {
             double d = double.MaxValue;
+            _tgtN = 0;
             for (int i = 0; i < _turrets.Count; i++)
             {
                 var t = _turrets[i];
                 if (t.Closed || !t.IsFunctional || !t.HasTarget) continue;
                 var e = t.GetTargetedEntity();
                 if (e.IsEmpty()) continue;
+                _tgtN++;
                 double dd = Vector3D.Distance(e.Position, t.GetPosition());
-                if (dd < d) { d = dd; _enemyPos = e.Position; }
+                if (dd < d) { d = dd; _enemyPos = e.Position; _tgt = e; }
             }
             _noAmmo = false;
             for (int i = 0; i < _turrets.Count; i++)
@@ -1248,6 +1307,7 @@ namespace ScriptingClass
             if (_docked) _sb.Append("Zadokowany: ").Append(_dockMsg).Append('\n');
             if (_enemy) _sb.Append("WROG ").Append(_enemyDist.ToString("0")).Append(" m\n");
             if (_noAmmo) _sb.Append("BRAK AMUNICJI w wiezyczce\n");
+            if (_h2e.Count > 0) _sb.Append("Silnik H2: ").Append(_engOn ? "wl " + Pw(_engMW) : "wyl").Append(", ").Append(_engWhy).Append('\n');
             _sb.Append("Alarm: ").Append(_alarmKind > 0 ? AName[_alarmKind] : "-").Append(", lamp ").Append(_lights.Count)
                .Append(", glosnik ").Append(_sound == null ? "brak (Sound Block z " + Tag + ")" : _sound.SelectedSound + " " + (_sound.Volume * 100).ToString("0") + "%").Append('\n');
             _sb.Append(_missing);
@@ -1273,6 +1333,90 @@ namespace ScriptingClass
             for (int i = 0; i < _screens.Count; i++) _screens[i].WriteText(_text);
             if (_hud.Count == 3) { HudEnergy(_hud[0]); HudState(_hud[1]); HudFlight(_hud[2]); }
             else if (_hud.Count == 1) HudOne(_hud[0]);
+            if (_extra.Count > 1) HudEngine(_extra[1]);
+        }
+
+        static string TgtType(MyDetectedEntityType t)
+        {
+            switch (t)
+            {
+                case MyDetectedEntityType.LargeGrid: return "duzy statek";
+                case MyDetectedEntityType.SmallGrid: return "maly statek";
+                case MyDetectedEntityType.CharacterHuman: case MyDetectedEntityType.CharacterOther: return "postac";
+                case MyDetectedEntityType.Missile: return "rakieta";
+                case MyDetectedEntityType.Meteor: return "meteor";
+                default: return "cel";
+            }
+        }
+
+        // Spare screen 1: what the turrets lock on. Top view: up = nose, the dot = target.
+        void HudTarget(IMyTextSurface s)
+        {
+            RectangleF v; float rh;
+            bool on = _enemy && _rc != null && !_rc.Closed;
+            var f = Frame(s, on ? (_tgtN > 0 ? "CEL" : "CEL zgubiony") : "CEL", on ? ColEnemy : CGray, 5, out v, out rh);
+            float pad = v.Width * 0.03f;
+            string tur = _turrets.Count == 0 ? "brak wiezyczek" : "wieze " + _tgtN + "/" + _turrets.Count + (_noAmmo ? "  BRAK AMUNICJI" : "  amunicja OK");
+            Txt(f, s, tur, v.X + pad, v.Bottom - rh * 0.5f, v.Width - pad * 2, rh * 0.7f, _noAmmo ? CYellow : CGray, TextAlignment.LEFT);
+            if (!on)
+            {
+                Txt(f, s, "brak celu", v.Center.X, v.Y + rh * 2, v.Width * 0.8f, rh * 1.2f, CGray, TextAlignment.CENTER);
+                f.Dispose(); return;
+            }
+            Vector3D me = _rc.GetPosition(), dir = _enemyPos - me;
+            var m = _rc.WorldMatrix;
+            double dist = dir.Length(), up = _hasGrav ? Vector3D.Dot(dir, _up) : 0;
+            Vector3D hz = _hasGrav ? dir - _up * up : dir;
+            double rad = Math.Atan2(Vector3D.Dot(hz, m.Right), Vector3D.Dot(hz, m.Forward));
+            Color c = dist < FleeNear ? CRed : dist < FleeFar ? ColEnemy : CYellow;
+            if (_tgtN == 0) c = CGray;
+            float d = Math.Min(rh * 3.6f, v.Width * 0.36f), cx = v.X + pad + d / 2, cy = v.Y + rh * 1.9f;
+            Box(f, "CircleHollow", cx, cy, d, d, CSteel);
+            Box(f, "Triangle", cx, cy, d * 0.14f, d * 0.2f, CWhite);
+            Box(f, "Circle", cx + (float)Math.Sin(rad) * d * 0.42f, cy - (float)Math.Cos(rad) * d * 0.42f, d * 0.2f, d * 0.2f, c);
+            float x = cx + d / 2 + pad * 2, w = v.Right - pad - x;
+            Txt(f, s, dist.ToString("0") + " m", x, v.Y + rh * 0.6f, w, rh * 1.1f, c, TextAlignment.LEFT);
+            Txt(f, s, TgtType(_tgt.Type) + (up >= 0 ? "  +" : "  ") + up.ToString("0") + " m", x, v.Y + rh * 1.6f, w, rh * 0.7f, CWhite, TextAlignment.LEFT);
+            string nm = _tgt.Name ?? "";
+            if (nm.Length > 16) nm = nm.Substring(0, 16);
+            if (nm.Length > 0) Txt(f, s, nm, x, v.Y + rh * 2.4f, w, rh * 0.6f, CGray, TextAlignment.LEFT);
+            if (dist > 1)
+            {
+                Vector3D rel = (Vector3D)_tgt.Velocity - _rc.GetShipVelocities().LinearVelocity;
+                double close = -Vector3D.Dot(rel, dir / dist);
+                Txt(f, s, (close >= 0 ? "zbliza " : "oddala ") + Math.Abs(close).ToString("0") + " m/s", x, v.Y + rh * 3.25f, w, rh * 0.7f,
+                    close > 2 ? CRed : close < -2 ? CGreen : CWhite, TextAlignment.LEFT);
+            }
+            f.Dispose();
+        }
+
+        // Spare screen 2: hydrogen engine - state and why, H2 left, power given.
+        void HudEngine(IMyTextSurface s)
+        {
+            RectangleF v; float rh;
+            bool noH2 = _h2Fill >= 0 && _h2Fill < 0.01;
+            var f = Frame(s, "SILNIK H2", _engOn ? CCyan : noH2 ? CRed : CGray, 4, out v, out rh);
+            float pad = v.Width * 0.03f;
+            if (_h2e.Count == 0)
+            {
+                Txt(f, s, "brak silnika H2", v.Center.X, v.Center.Y, v.Width * 0.8f, rh, CGray, TextAlignment.CENTER);
+                f.Dispose(); return;
+            }
+            float ic = rh * 0.75f, ix = v.X + pad + ic / 2, x = v.X + pad * 2 + ic, w = v.Right - pad - x;
+            float y = v.Y + rh / 2;
+            Box(f, "IconHydrogen", ix, y, ic, ic, CWhite);
+            IconBar(f, s, x, y, w, rh, Math.Max(_h2Fill, 0), 0, noH2 ? CRed : _h2Fill < 0.2 ? CYellow : CCyan, _h2Fill >= 0 ? (_h2Fill * 100).ToString("0") + "%" : "-");
+            y += rh;
+            Box(f, "IconEnergy", ix, y, ic, ic, _engOn ? CGreen : CGray);
+            IconBar(f, s, x, y, w, rh, _engMaxMW > 0 ? _engMW / _engMaxMW : 0, 0, _engOn ? CGreen : CGray,
+                Pw(_engMW));
+            y += rh;
+            Txt(f, s, (_engOn ? "WL: " : "WYL: ") + (H2Engine ? _engWhy : "bez sterowania"), v.X + pad, y, v.Width - pad * 2, rh * 0.7f,
+                _engOn ? CCyan : noH2 ? CRed : CWhite, TextAlignment.LEFT);
+            y += rh;
+            Txt(f, s, _engForce ? "h2 = wraca do auto" : "auto <" + (H2OnPct * 100).ToString("0") + "% / >" + (H2OffPct * 100).ToString("0") + "%, h2 = recznie",
+                v.X + pad, y, v.Width - pad * 2, rh * 0.55f, CGray, TextAlignment.LEFT);
+            f.Dispose();
         }
 
         // =====================================================================
@@ -1372,11 +1516,11 @@ namespace ScriptingClass
             SunIcon(f, ix, y, h * 0.85f, CSun);
             double thr = _liftMW + _horizMW, sun = Math.Max(_solarMW, 0.01), hr = _useMW / sun;
             double sc = Math.Max(Math.Max(sun, _useMW), _solarRatedMW * 0.5);
-            IconBar(f, s, x, y, w, h, _solarMW / sc, 0, CSun, (_solarMW * 1000).ToString("0") + " kW");
+            IconBar(f, s, x, y, w, h, _solarMW / sc, 0, CSun, Pw(_solarMW));
             y += h;
             Color pc = hr < 0.9 ? CGreen : hr < 1 ? CYellow : CRed;
             Box(f, "IconEnergy", ix, y, h * 0.8f, h * 0.8f, pc);
-            IconBar(f, s, x, y, w, h, thr / sc, _useMW / sc, pc, (_useMW * 1000).ToString("0") + " kW");
+            IconBar(f, s, x, y, w, h, thr / sc, _useMW / sc, pc, Pw(_useMW));
 
             // Cargo: bar = mass vs what the lift thruster holds; items as the inventory shows (x multiplier ignored) and the spare, same units.
             y += h;
@@ -1437,7 +1581,7 @@ namespace ScriptingClass
             Color nc = k >= 0 ? Color.Lerp(CYellow, CGreen, (float)Math.Min(1, k * 2)) : Color.Lerp(CYellow, CRed, (float)Math.Min(1, -k * 2));
             float al = Math.Min(h1 * 0.75f, w * 0.2f);
             Arrow(f, x + w * 0.44f, y, al, nc, k >= 0 ? 0 : Math.PI);
-            Txt(f, s, (net * 1000).ToString("+0;-0;0") + " kW", x + w, y - h1 * 0.2f, w * 0.42f, h1 * 0.38f, nc, TextAlignment.RIGHT);
+            Txt(f, s, Pw(net, true), x + w, y - h1 * 0.2f, w * 0.42f, h1 * 0.38f, nc, TextAlignment.RIGHT);
             if (Math.Abs(net) > 0.002)
                 Txt(f, s, net > 0 ? "pelna " + Dur((1 - _batPct) * _batMax / net * 60) : "zostalo " + Dur((_batPct - land) * _batMax / -net * 60),
                     x + w, y + h1 * 0.2f, w * 0.42f, h1 * 0.34f, CWhite, TextAlignment.RIGHT);
@@ -1490,6 +1634,12 @@ namespace ScriptingClass
             Box(f, "Circle", cx, cy, size * 0.56f, size * 0.56f, c);
         }
 
+        // Power as text: below 1000 kW in kW, from there in MW (each value on its own).
+        static string Pw(double mw, bool sign = false)
+        {
+            return Math.Abs(mw) >= 0.9995 ? mw.ToString(sign ? "+0.0;-0.0" : "0.0") + " MW" : (mw * 1000).ToString(sign ? "+0;-0;0" : "0") + " kW";
+        }
+
         static string Dur(double min) { return min >= 120 ? (min / 60).ToString("0.0") + "h" : Math.Max(0, min).ToString("0") + "min"; }
 
         // Bar with an optional darker layer behind, value on the right.
@@ -1533,11 +1683,11 @@ namespace ScriptingClass
             SunIcon(f, ix, y, h * 0.85f, CSun);
             double thr = _liftMW + _horizMW, sun = Math.Max(_solarMW, 0.01), hr = _useMW / sun;
             double sc = Math.Max(Math.Max(sun, _useMW), _solarRatedMW * 0.5);
-            IconBar(f, s, x, y, w, h, _solarMW / sc, 0, CSun, (_solarMW * 1000).ToString("0") + " kW");
+            IconBar(f, s, x, y, w, h, _solarMW / sc, 0, CSun, Pw(_solarMW));
             y += h;
             Color pc = hr < 0.9 ? CGreen : hr < 1 ? CYellow : CRed;
             Box(f, "IconEnergy", ix, y, h * 0.8f, h * 0.8f, pc);
-            IconBar(f, s, x, y, w, h, thr / sc, _useMW / sc, pc, (_useMW * 1000).ToString("0") + " kW");
+            IconBar(f, s, x, y, w, h, thr / sc, _useMW / sc, pc, Pw(_useMW));
 
             // Sea-level altitude, climb / sink, speed.
             y += h;
