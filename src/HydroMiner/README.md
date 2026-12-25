@@ -51,6 +51,8 @@ Lot: 100 m nad wyższym z dwóch miejsc (start, port), do 30 m/s, zejście 40 m 
 
 Podpięta koparka niesie własny ciężar silnikami, żeby nie przewrócić statku, na którym wisi. Przenosi rudę i sztabki do jego kontenerów, tankuje do 99%, odłącza się, cofa 40 m i ląduje. Lód w generatorach zostaje. Ładunek oddaje tylko zapisanemu portowi, a odłącza się dopiero, gdy ma własne H2 na odwrót i lądowanie oraz sprawne silniki boczne. Gdy port nie daje H2, a własnego jest za mało, zostaje podpięta: dolej H2 i daj jeszcze raz `rozladuj`. Odlatuje wcześniej, gdy nie dostaje H2 i ma go poniżej 25% albo gdy bateria spadnie do 25%.
 
+LargeSunChaser bez pilota, z niepełnymi bateriami, po podłączeniu przestawia je na ładowanie i może brać prąd z koparki.
+
 Z zapisanym portem po każdym kopaniu leci rozładować się sama (`AutoUnload = false` to wyłącza), a rezerwa H2 obejmuje też ten lot, więc kopie krócej.
 
 ## Ekrany kokpitu
@@ -82,4 +84,3 @@ Gdy coś się zmieni po przebudowie statku:
 - Ociera w szybie: zmniejsz `DigPerRad`.
 - Przewraca się zamiast prostować: `stop` i `AttitudeSign` na 1.
 - Po kopaniu udźwig poniżej x1,15: zwiększ `MinLiftRatio`.
-- LargeSunChaser bez pilota po podłączeniu przestawia baterie na ładowanie i może brać prąd z koparki.
