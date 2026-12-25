@@ -68,12 +68,18 @@ Kolejność ekranów zmienia `ScreenNo` w CONFIG, `-1` wyłącza ekran.
 
 Antena i beacon (włączone, 5000 m, nazwa statku), kamery, żyroskopy, silniki, generatory i piec włączone, wiertła wyłączone, baterie Auto, zbiornik H2 bez Stockpile, konektor bez wyrzucania i zbierania. Bloki z `Ignore` w nazwie pomija. Całość wyłącza `Setup = false`.
 
-## Do sprawdzenia w grze
+## Sprawdzone w grze
 
-- Czy przednia kamera koparki (2 bloki nad konektorem) nie zahacza o wieżyczki z tyłu Chasera.
-- Czy pozycja portu jest żywa po odłączeniu: daj `port`, `odlacz`, przestaw Chasera, `rozladuj`.
+2026-12-25, `HydroMinerS_2`: `asyst`, `kop`, `port` i `rozladuj` działają z ustawieniami domyślnymi.
+
+Jeszcze niepotwierdzone osobno:
+
+- `kamien`: wyrzucanie samego kamienia i powrót do szybu.
+- `rozladuj` po przestawieniu Chasera oraz po wczytaniu świata.
+
+Gdy coś się zmieni po przebudowie statku:
+
+- Ociera w szybie: zmniejsz `DigPerRad`.
+- Przewraca się zamiast prostować: `stop` i `AttitudeSign` na 1.
+- Po kopaniu udźwig poniżej x1,15: zwiększ `MinLiftRatio`.
 - LargeSunChaser bez pilota po podłączeniu przestawia baterie na ładowanie i może brać prąd z koparki.
-
-- Czy szyb wiercony z obrotem jest dość szeroki. Gdy statek ociera, zmniejsz `DigPerRad`.
-- Kierunek żyroskopów: gdy po `kop` statek się przewraca zamiast prostować, daj `stop` i zmień `AttitudeSign` na 1.
-- Jak szybko przybywa ładunku. Gdy po końcu kopania udźwig jest poniżej x1,15, zwiększ `MinLiftRatio`.
