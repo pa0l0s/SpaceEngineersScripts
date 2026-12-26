@@ -20,7 +20,7 @@ namespace ScriptingClass
         // distance and supplies on the cockpit screens, runs the O2/H2 generator,
         // fills the cabin with oxygen when the pilot sits down and empties it when they stand up.
         // Never touches the thrusters. Manual: src/StartShip/README.md. Paste-ready copy: tools/pbmin.py.
-        // Arguments: slonce (on / off), stop, refresh.
+        // Arguments: slonce (on / off), gora (on / off, always the top of the ship to the sun), odwroc (the sun is under the belly: turn over), stop, refresh.
 
         // ------- CONFIG -------
         const double SunDelay = 5;             // s after the pilot's last input before the ship turns to the sun
@@ -81,12 +81,14 @@ namespace ScriptingClass
                 Vector3D s = new Vector3D(x, y, z);
                 if (s.LengthSquared() > 0.5 && a > 0) { _sun = Vector3D.Normalize(s); _full = a; _known = true; }
                 if (p.Length >= 6 && double.TryParse(p[5], out a) && a > 0) _max = a;
+                if (p.Length >= 10 && double.TryParse(p[7], out x) && double.TryParse(p[8], out y) && double.TryParse(p[9], out z)) { _top = p[6] == "1"; _side = new Vector3D(x, y, z); }
             }
         }
 
         public void Save()
         {
-            Storage = (_on ? "1" : "0") + ";" + _sun.X + ";" + _sun.Y + ";" + _sun.Z + ";" + _full + ";" + _max;
+            Storage = (_on ? "1" : "0") + ";" + _sun.X + ";" + _sun.Y + ";" + _sun.Z + ";" + _full + ";" + _max
+                + ";" + (_top ? "1" : "0") + ";" + _side.X + ";" + _side.Y + ";" + _side.Z;
         }
 
         public void Main(string arg, UpdateType u)
@@ -110,15 +112,23 @@ namespace ScriptingClass
             if (CabinControl) CabinTick();
 
             if (_run % 6 == 0 || _text.Length == 0) { Measure(); GenTick(); Alarms(); Draw(); BuildText(); }
+            else if (arg.Length > 0) BuildText();   // answer at once: a second "gora" would switch it off again
             Echo(_text);
             Echo("Runtime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
         }
 
+        string _cmd = "";   // last command, shown in the PB panel: tells whether it arrived
+
         void Command(string arg)
         {
-            if (arg == "slonce" && !_on) { _on = true; _quiet = -1e9; NewSearch(); }
-            else if (arg == "slonce" || arg == "stop") { _on = false; _hold = true; FreeGyros(); _sunMsg = ""; }
+            arg = arg.Replace('\u00f3', 'o').Replace('\u0142', 'l').Replace('\u0144', 'n').Replace('\u00f1', 'n').Replace('\u0107', 'c');   // typed with Polish letters
+            _cmd = arg;
+            bool top = arg == "gora", flip = arg == "odwroc";
+            if (flip && _pit != null && !_pit.Closed) _side = -_pit.WorldMatrix.Up;   // the pilot sees it: the sun is under the belly now. Only the half of the sky counts, so it works before the sun is found too
+            if (flip || (top || arg == "slonce") && !(_on && _top == top)) { _on = true; _top = top || flip; _quiet = -1e9; NewSearch(); }
+            else if (top || arg == "slonce" || arg == "stop") { _on = false; _hold = true; FreeGyros(); _sunMsg = ""; }
             else if (arg == "refresh") { FreeGyros(); Refresh(); NewSearch(); }
+            else _cmd += " - nie znam";
         }
 
         bool KeyBlockGone()
@@ -131,7 +141,7 @@ namespace ScriptingClass
 
         void Refresh()
         {
-            _lookT = _time; _missing = ""; _pit = null; _iceT = -1e9;
+            _lookT = _time; _dockT = -1e9; _missing = ""; _pit = null; _iceT = -1e9;
             _ctrl.Clear(); _panels.Clear(); _gyros.Clear(); _thr.Clear(); _bats.Clear(); _prod.Clear(); _tanks.Clear(); _gens.Clear();
             _gears.Clear(); _cons.Clear(); _doors.Clear(); _vents.Clear(); _farms.Clear(); _algae.Clear(); _algaeB.Clear(); _inv.Clear(); _tmp.Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
@@ -178,6 +188,8 @@ namespace ScriptingClass
         // =====================================================================
 
         bool _on, _hold, _known;
+        bool _top;           // the top of the ship, not just the nearer side, goes to the sun
+        Vector3D _side;      // roughly the true direction to the sun (picks s or -s); zero = not known yet. The panels cannot tell it from the opposite one
         Sm _st;
         Vector3D _sun, _tgt, _stillN;
         double _full = 1;          // panel output / rated when they look straight at the sun (server settings may change it)
@@ -225,8 +237,46 @@ namespace ScriptingClass
             if (!gyro) return "brak zyroskopu";
             if (_pit.GetNaturalGravity().Length() > GravityLimit) return "grawitacja";
             for (int i = 0; i < _gears.Count; i++) if (!_gears[i].Closed && _gears[i].IsLocked) return "podwozie trzyma";
-            for (int i = 0; i < _cons.Count; i++) if (!_cons[i].Closed && _cons[i].Status == MyShipConnectorStatus.Connected) return "zadokowany";
+            return Docked();
+        }
+
+        readonly List<IMyShipConnector> _ocons = new List<IMyShipConnector>();   // on the docked ships
+        readonly List<IMyLandingGear> _ogears = new List<IMyLandingGear>();
+        double _dockT = -1e9;
+
+        // A small ship docked to this large one (a miner) turns along with it, unless something else holds that ship.
+        // A station, another large ship or a ship the script cannot look into: no turning.
+        string Docked()
+        {
+            bool any = false;
+            for (int i = 0; i < _cons.Count; i++) if (!_cons[i].Closed && _cons[i].Status == MyShipConnectorStatus.Connected) any = true;
+            if (!any) { _dockT = -1e9; return ""; }
+            if (_time - _dockT > 5)
+            {
+                _dockT = _time;
+                GridTerminalSystem.GetBlocksOfType(_ocons, b => !b.IsSameConstructAs(Me));
+                GridTerminalSystem.GetBlocksOfType(_ogears, b => !b.IsSameConstructAs(Me));
+            }
+            for (int i = 0; i < _cons.Count; i++)
+            {
+                if (_cons[i].Closed || _cons[i].Status != MyShipConnectorStatus.Connected) continue;
+                var o = _cons[i].OtherConnector;
+                if (!Small(o) || !_ocons.Contains(o)) return "zadokowany";
+            }
+            for (int i = 0; i < _ocons.Count; i++)
+            {
+                var c = _ocons[i];
+                if (c.Closed || c.Status != MyShipConnectorStatus.Connected) continue;
+                var o = c.OtherConnector;
+                if (!Small(c) || o == null || !o.IsSameConstructAs(Me)) return "maly statek tez zadokowany";
+            }
+            for (int i = 0; i < _ogears.Count; i++) if (!_ogears[i].Closed && _ogears[i].IsLocked) return "podwozie malego statku trzyma";
             return "";
+        }
+
+        bool Small(IMyShipConnector o)
+        {
+            return o != null && !o.CubeGrid.IsStatic && o.CubeGrid.GridSizeEnum == MyCubeSize.Small && Me.CubeGrid.GridSizeEnum == MyCubeSize.Large;
         }
 
         bool PilotInput()
@@ -265,6 +315,7 @@ namespace ScriptingClass
             switch (_st)
             {
                 case Sm.Resume:
+                    _sunMsg = "start";
                     if (_known) Go(_sun, n); else StartProbe(n);
                     break;
                 case Sm.Probe:
@@ -283,7 +334,7 @@ namespace ScriptingClass
                     break;
                 case Sm.Hold:
                     // Override off: the gyros brake any rotation by themselves and the pilot can steer at once.
-                    _sunMsg = "na sloncu";
+                    _sunMsg = _top ? "gora do slonca" : "na sloncu";
                     if (Angle(n, _tgt) > 0.05) { Go(_tgt, n); break; }
                     if (Light(n) >= _full * 0.92) _lowT = -1;
                     else if (_lowT < 0) _lowT = _time;
@@ -325,14 +376,24 @@ namespace ScriptingClass
         void Settle(Vector3D n, double r)
         {
             if (r < 0.02) { WaitFor("cien"); return; }
+            // First time: assume the lit side is the top one (odwroc corrects it). Then follow the sun; a dim spot may be a false direction.
+            Vector3D up = _pit.WorldMatrix.Up;
+            if (_side == Vector3D.Zero) { if (_top) _side = Vector3D.Dot(n, up) < 0 ? -n : n; }
+            else if (r >= _max * 0.8) _side = Vector3D.Dot(n, _side) < 0 ? -n : n;
             _max = Math.Max(_bestR, r); _full = r; _sun = n; _bestR = 0; _extra = 0; _back = false;
             _st = Sm.Hold; _fails = 0; _waitSec = SunRetrySec; _lowT = -1; FreeGyros();
         }
 
-        // Turn the panels along s or -s, whichever is nearer.
+        // s or -s: where the panels should look. The nearer one, or the one that puts the top of the ship to the sun.
+        Vector3D Want(Vector3D s, Vector3D n)
+        {
+            double d = _top && _side != Vector3D.Zero ? Vector3D.Dot(s, _side) * Vector3D.Dot(n, _pit.WorldMatrix.Up) : Vector3D.Dot(s, n);
+            return d < 0 ? -s : s;
+        }
+
         void Go(Vector3D s, Vector3D n)
         {
-            _tgt = Vector3D.Dot(s, n) < 0 ? -s : s;
+            _tgt = Want(s, n);
             _goT = _time; _st = Sm.Go;
         }
 
@@ -415,6 +476,12 @@ namespace ScriptingClass
         {
             Vector3D ax = Vector3D.Cross(n, t);
             double ang = Angle(n, t), l = ax.Length();
+            if (l < 0.05 && ang > 1)   // almost straight behind: any axis will do, so roll and keep the nose where it is
+            {
+                Vector3D f = _pit.WorldMatrix.Forward;
+                if (Math.Abs(Vector3D.Dot(f, n)) > 0.9) f = _pit.WorldMatrix.Right;
+                ax = f - n * Vector3D.Dot(f, n); l = ax.Length();
+            }
             Vector3D w = l > 1e-6 ? ax / l * (Math.Min(TurnRate, ang) * AttitudeSign) : Vector3D.Zero;
             _hold = true;   // before the first write, so an error half way still frees them
             for (int i = 0; i < _gyros.Count; i++)
@@ -672,7 +739,8 @@ namespace ScriptingClass
             _sb.Clear();
             _sb.Append("StartShip\n").Append(_missing);
             for (int i = 0; i < _alarms.Count; i++) _sb.Append("! ").Append(_alarms[i]).Append('\n');
-            _sb.Append("Slonce: ").Append(_on ? _sunMsg : "wyl (argument slonce)").Append(", moc ").Append(Pct(_light)).Append('\n');
+            _sb.Append("Slonce: ").Append(_on ? _sunMsg : "wyl (argument slonce albo gora)").Append(", moc ").Append(Pct(_light)).Append('\n');
+            if (_cmd.Length > 0) _sb.Append("Polecenie: ").Append(_cmd).Append('\n');
             _sb.Append("Bateria ").Append(Pct(_batPct)).Append("  ").Append(Pw(_batNet, true)).Append("  ").Append(BatTime()).Append('\n');
             _sb.Append("Panele ").Append(Pw(_solarMW)).Append(", pobor ").Append(Pw(_useMW)).Append('\n');
             _sb.Append("O2 ").Append(Pct(_o2)).Append(", H2 ").Append(Pct(_h2)).Append(", lod ").Append(Kg(_iceKg)).Append('\n');
@@ -747,7 +815,7 @@ namespace ScriptingClass
         void HudSun(IMyTextSurface s)
         {
             RectangleF v; float h;
-            var f = Frame(s, "SLONCE", _on ? CSun : CGray, 4, out v, out h);
+            var f = Frame(s, _on && _top ? "SLONCE: GORA" : "SLONCE", _on ? CSun : CGray, 4, out v, out h);
             float d = Math.Min(v.Height * 0.68f, v.Width * 0.44f), cx = v.X + v.Width * 0.25f, cy = v.Y + h * 1.5f;
             Box(f, "CircleHollow", cx, cy, d, d, CGray);
             Box(f, "SquareSimple", cx, cy, d * 0.1f, 2, CGray);
@@ -756,10 +824,11 @@ namespace ScriptingClass
             double ang = -1;
             if (_known && p != null && _pit != null && !_pit.Closed)
             {
-                Vector3D n = p.WorldMatrix.Forward, q = Vector3D.Dot(n, _sun) < 0 ? -_sun : _sun;
+                Vector3D n = p.WorldMatrix.Forward, q = Want(_sun, n);
                 ang = MathHelper.ToDegrees(Angle(n, q));
+                if (_top && Vector3D.Dot(n, _pit.WorldMatrix.Up) < 0) q = -q;   // panels on the belly side: draw the sun, not its opposite
                 Vector3D fw = _pit.WorldMatrix.Forward, rt = _pit.WorldMatrix.Right;
-                SunIcon(f, cx + (float)Vector3D.Dot(q, rt) * d / 2, cy - (float)Vector3D.Dot(q, fw) * d / 2, d * 0.26f, CSun);
+                SunIcon(f, cx + (float)Vector3D.Dot(q, rt) * d / 2, cy - (float)Vector3D.Dot(q, fw) * d / 2, d * 0.26f, ang > 90 ? CGray : CSun);   // gray: behind the panels
             }
             float x = v.X + v.Width * 0.52f, w = v.Width * 0.46f;
             double r = _light;

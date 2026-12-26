@@ -10,16 +10,20 @@ Skrypt PB dla statku kosmicznego `PaoloStartShip`: ustawia panele do słońca ż
 
 ## Argumenty
 
-- `slonce` - włącza ustawianie do słońca, drugi raz wyłącza.
+- `slonce` - włącza ustawianie do słońca, drugi raz wyłącza. Statek staje do słońca górą albo dołem, jak ma bliżej.
+- `gora` - to samo, ale do słońca zawsze staje góra statku. Drugi raz wyłącza.
+- `odwroc` - użyj, gdy w trybie `gora` słońce świeci od spodu. Statek się przewraca i zapamiętuje stronę.
 - `stop` - wyłącza i od razu oddaje żyroskop.
+- Wielkość liter i polskie znaki nie mają znaczenia (`Góra` = `gora`). Panel PB od razu pokazuje ostatnie polecenie w wierszu `Polecenie`. Nie ma tego wiersza = od ostatniego Recompile żadne polecenie nie dotarło (Recompile czyści ten wiersz).
 - `refresh` - szuka bloków od nowa (po dobudowaniu czegoś; Recompile robi to samo).
 
 ## Ustawianie do słońca
 
 - Wszystkie panele patrzą w jedną stronę, więc znają tylko kąt do słońca. Skrypt przechyla statek 3 razy o 25°, liczy kierunek i obraca się na niego. Trwa to ok. 30 s. Kierunek pamięta także po Recompile.
+- **Tryb `gora`:** panele i farmy są dwustronne, więc skrypt nie zmierzy, czy słońce jest nad statkiem, czy pod nim. Za pierwszym razem przyjmuje stronę bliższą górze. Jeśli trafi źle, daj raz `odwroc`. Potem śledzi słońce i pamięta stronę, także po Recompile. Po ok. 30 min bez śledzenia (tryb wyłączony, długi lot) słońce mogło przejść na drugą stronę, wtedy znowu `odwroc`.
 - Mysz, Q/E albo WASD od razu oddają Ci stery. Po 5 s bez ruchu (`SunDelay`) statek wraca do słońca. W długim locie na wprost użyj `stop`, jeśli dziób ma zostać na celu.
 - Na słońcu żyroskop jest wolny. Gdy moc spadnie, skrypt szuka od nowa. W cieniu czeka 2 minuty i próbuje znowu, potem coraz rzadziej (do 10 min).
-- Nie obraca: w grawitacji, z zablokowaną płytą/podwoziem i po zadokowaniu.
+- Nie obraca: w grawitacji, z zablokowaną płytą/podwoziem i po zadokowaniu do stacji albo dużego statku. Mały statek (np. koparka) zadokowany do Twojego nie przeszkadza, chyba że sam jest jeszcze gdzieś zadokowany albo trzyma się podwoziem lub płytą, także Twojego statku (`podwozie malego statku trzyma`). Obrót z koparką wymaga jeszcze sprawdzenia w grze.
 - **Pierwszy test:** jeśli statek ucieka od celu i po minucie pokazuje "statek sie nie obraca", daj `stop` i zmień `AttitudeSign` na `1`.
 - Zanim wyłączysz PB, daj `stop`. PB wyłączony w trakcie obrotu zostawia żyroskop zablokowany (ratunek: w panelu żyroskopu odznacz Override).
 
@@ -59,4 +63,4 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 
 W symulatorze (prawdziwy skrypt, atrapa statku): szukanie słońca, cień, oddawanie sterów, hamowanie, generator, kabina, brak bloków.
 
-W grze: skrypt się kompiluje i działa, kabina (drzwi, tlen) też. Do sprawdzenia w grze: kierunek obrotu do słońca, odczyt farmy alg, wygląd ekranów.
+W grze: skrypt się kompiluje i działa, kabina (drzwi, tlen) i obrót do słońca w trybie `gora` też. Do sprawdzenia w grze: `odwroc`, obrót z zadokowaną koparką, odczyt farmy alg, wygląd ekranów.

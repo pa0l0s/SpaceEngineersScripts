@@ -6,6 +6,7 @@ Zatwierdzony przez Pawła: wariant "z przeżyciem", generator na automacie.
 - **Statek:** duży grid, ok. 80 t z ładunkiem, 8 małych silników H2 (2 przód, 2 tył, po 1 w pozostałe strony), 1 żyroskop, 1 bateria 3 MWh, 2 panele (0,32 MW) i farma tlenu w tej samej osi góra/dół, kokpit z 5 ekranami. Bez Remote Control, kamery, anteny i konektora.
 - **Zakres:** ustawianie do słońca, droga hamowania, alarmy H2/O2/baterii, generator, HUD.
 - **Kabina (dodane po pierwszym teście w grze):** pilot siada - drzwi się zamykają, a po ich domknięciu wentylator napełnia; wstaje - po 2 s odsysa, drzwi zostają zamknięte. Działa tylko na zmianę, nie walczy z ręcznym przełączaniem.
+- **Tryb `gora` (dodany na prośbę Pawła):** do słońca zawsze staje góra statku. Wszystkie bloki słoneczne są dwustronne (`TwoSidedPanel`), więc stronę raz potwierdza pilot (`odwroc`), a skrypt dalej ją śledzi.
 - **Poza zakresem:** sterowanie silnikami, autopilot, tryb postoju i lista uszkodzeń (ewentualnie po teście w grze). SunChaser bez zmian.
 - **Ograniczenia:** C# 6, małe obciążenie serwera (pomiary i ekrany 1x/s), ruch pilota natychmiast zwalnia żyroskop.
 
