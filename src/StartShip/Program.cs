@@ -1,0 +1,876 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using Sandbox.ModAPI.Ingame;
+using Sandbox.ModAPI.Interfaces;
+using SpaceEngineers.Game.ModAPI.Ingame;
+using VRage.Game;
+using VRage.Game.GUI.TextPanel;
+using VRage.Game.ModAPI.Ingame;
+using VRageMath;
+
+namespace ScriptingClass
+{
+    public class Program : MyGridProgram
+    {
+        /// Copy code from here
+
+        // StartShip - by Paolo
+        // Space ship helper: turns the solar panels to the sun with the gyro, shows the stopping
+        // distance and supplies on the cockpit screens, runs the O2/H2 generator,
+        // fills the cabin with oxygen when the pilot sits down and empties it when they stand up.
+        // Never touches the thrusters. Manual: src/StartShip/README.md. Paste-ready copy: tools/pbmin.py.
+        // Arguments: slonce (on / off), stop, refresh.
+
+        // ------- CONFIG -------
+        const double SunDelay = 5;             // s after the pilot's last input before the ship turns to the sun
+        const double TurnRate = 0.25;          // rad/s, fastest turn to the sun
+        const double ProbeDeg = 25;            // tilt of the test turns that find the sun
+        const double SunRetrySec = 120;        // in a shadow: try again after this long (then 2x, up to 10 min)
+        const double AttitudeSign = -1;        // SE gyro override polarity; 1 if the ship turns away
+        const double GravityLimit = 0.05;      // m/s2: in more natural gravity than this the ship is never turned
+        static readonly bool GenControl = true; // O2/H2 generator: on when a tank type is below GenOnPct and there is ice, off when full
+        const double GenOnPct = 0.30, GenOffPct = 0.98;
+        const double GenMinBat = 0.15;         // battery below this: generator off, unless O2 is below O2Alarm
+        const double H2Alarm = 0.15, O2Alarm = 0.15, BatAlarm = 0.20;
+        const double StopReserve = 1.5;        // alarm when H2 is below the need for a full stop x this
+        static readonly bool CabinControl = true; // pilot sits down: doors close, then air vents fill the cabin; stands up: vents pump the oxygen out
+        const double CabinDelay = 2;           // s after standing up before the oxygen is pumped out
+        // Cockpit screen for each view, -1 = none (OpenCockpitLarge: 0 middle, 1 top left, 2 top right, 3 bottom left, 4 bottom right)
+        const int ScrFlight = 0, ScrEnergy = 1, ScrSun = 2, ScrGas = 3, ScrFarm = 4;
+        const string IgnoreTag = "Ignore";     // generators, gyros, doors and air vents with this in the name are left alone
+        // ----------------------
+
+        enum Sm { Resume, Probe, Go, Hold, Wait }
+
+        IMyShipController _pit;
+        readonly List<IMyShipController> _ctrl = new List<IMyShipController>();
+        readonly List<IMySolarPanel> _panels = new List<IMySolarPanel>();
+        readonly List<IMyGyro> _gyros = new List<IMyGyro>();
+        readonly List<IMyThrust> _thr = new List<IMyThrust>();
+        readonly List<IMyBatteryBlock> _bats = new List<IMyBatteryBlock>();
+        readonly List<IMyPowerProducer> _prod = new List<IMyPowerProducer>();   // every producer but batteries
+        readonly List<IMyGasTank> _tanks = new List<IMyGasTank>();
+        readonly List<IMyGasGenerator> _gens = new List<IMyGasGenerator>();
+        readonly List<IMyLandingGear> _gears = new List<IMyLandingGear>();
+        readonly List<IMyShipConnector> _cons = new List<IMyShipConnector>();
+        readonly List<IMyDoor> _doors = new List<IMyDoor>();
+        readonly List<IMyAirVent> _vents = new List<IMyAirVent>();
+        readonly List<IMyOxygenFarm> _farms = new List<IMyOxygenFarm>();
+        readonly List<IMySolarFoodGenerator> _algae = new List<IMySolarFoodGenerator>();
+        readonly List<IMyTerminalBlock> _algaeB = new List<IMyTerminalBlock>();
+        readonly List<IMyTerminalBlock> _inv = new List<IMyTerminalBlock>();
+        readonly List<IMyTerminalBlock> _tmp = new List<IMyTerminalBlock>();
+        readonly List<MyInventoryItem> _items = new List<MyInventoryItem>();
+        readonly List<string> _alarms = new List<string>();
+        readonly StringBuilder _sb = new StringBuilder(), _hb = new StringBuilder();
+        string _missing = "", _text = "";
+        int _run;
+        double _time, _lookT;
+
+        public Program()
+        {
+            Runtime.UpdateFrequency = UpdateFrequency.Update10;
+            Refresh();
+            _hold = true; FreeGyros();   // recompiled in the middle of a turn: hand the gyro back for sure
+            var p = (Storage ?? "").Split(';');
+            double x, y, z, a;
+            if (p.Length >= 5 && double.TryParse(p[1], out x) && double.TryParse(p[2], out y) && double.TryParse(p[3], out z) && double.TryParse(p[4], out a))
+            {
+                _on = p[0] == "1";
+                Vector3D s = new Vector3D(x, y, z);
+                if (s.LengthSquared() > 0.5 && a > 0) { _sun = Vector3D.Normalize(s); _full = a; _known = true; }
+                if (p.Length >= 6 && double.TryParse(p[5], out a) && a > 0) _max = a;
+            }
+        }
+
+        public void Save()
+        {
+            Storage = (_on ? "1" : "0") + ";" + _sun.X + ";" + _sun.Y + ";" + _sun.Z + ";" + _full + ";" + _max;
+        }
+
+        public void Main(string arg, UpdateType u)
+        {
+            // An error stops the PB: it must not leave the gyro overridden, the pilot could not steer.
+            try { Run(arg); }
+            catch (Exception) { FreeGyros(); throw; }
+        }
+
+        void Run(string arg)
+        {
+            _run++;
+            _time += Runtime.TimeSinceLastRun.TotalSeconds;
+            arg = (arg ?? "").Trim().ToLowerInvariant();
+            if (arg.Length > 0) Command(arg);
+            // A lost cockpit / panel / gyro: look for a new one every 30 s, not every run.
+            if (_missing.Length == 0 && (_run % 12 == 0) && KeyBlockGone()) { FreeGyros(); Refresh(); }
+            else if (_missing.Length > 0 && _time - _lookT > 30) Refresh();
+
+            if (_on) AimTick();
+            if (CabinControl) CabinTick();
+
+            if (_run % 6 == 0 || _text.Length == 0) { Measure(); GenTick(); Alarms(); Draw(); BuildText(); }
+            Echo(_text);
+            Echo("Runtime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
+        }
+
+        void Command(string arg)
+        {
+            if (arg == "slonce" && !_on) { _on = true; _quiet = -1e9; NewSearch(); }
+            else if (arg == "slonce" || arg == "stop") { _on = false; _hold = true; FreeGyros(); _sunMsg = ""; }
+            else if (arg == "refresh") { FreeGyros(); Refresh(); NewSearch(); }
+        }
+
+        bool KeyBlockGone()
+        {
+            if (_pit == null || _pit.Closed) return true;
+            for (int i = 0; i < _panels.Count; i++) if (_panels[i].Closed) return true;
+            for (int i = 0; i < _gyros.Count; i++) if (_gyros[i].Closed) return true;
+            return false;
+        }
+
+        void Refresh()
+        {
+            _lookT = _time; _missing = ""; _pit = null; _iceT = -1e9;
+            _ctrl.Clear(); _panels.Clear(); _gyros.Clear(); _thr.Clear(); _bats.Clear(); _prod.Clear(); _tanks.Clear(); _gens.Clear();
+            _gears.Clear(); _cons.Clear(); _doors.Clear(); _vents.Clear(); _farms.Clear(); _algae.Clear(); _algaeB.Clear(); _inv.Clear(); _tmp.Clear();
+            GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
+            int best = -1;
+            for (int i = 0; i < _tmp.Count; i++)
+            {
+                var b = _tmp[i];
+                bool mine = !b.CustomName.Contains(IgnoreTag);
+                if (b.HasInventory) _inv.Add(b);
+                var c = b as IMyShipController;
+                if (c != null)
+                {
+                    _ctrl.Add(c);
+                    var sp = b as IMyTextSurfaceProvider;   // the seat with the most screens
+                    int n = (sp != null ? sp.SurfaceCount : 0) + (c.IsMainCockpit ? 100 : 0);
+                    if (n > best) { best = n; _pit = c; }
+                    continue;
+                }
+                var pn = b as IMySolarPanel; if (pn != null) _panels.Add(pn);
+                var bat = b as IMyBatteryBlock; if (bat != null) { _bats.Add(bat); continue; }
+                var pr = b as IMyPowerProducer; if (pr != null) { _prod.Add(pr); continue; }
+                var gy = b as IMyGyro; if (gy != null) { if (mine) _gyros.Add(gy); continue; }
+                var th = b as IMyThrust; if (th != null) { _thr.Add(th); continue; }
+                var tk = b as IMyGasTank; if (tk != null) { _tanks.Add(tk); continue; }
+                var gn = b as IMyGasGenerator; if (gn != null) { if (mine) _gens.Add(gn); continue; }
+                var lg = b as IMyLandingGear; if (lg != null) { _gears.Add(lg); continue; }
+                var cn = b as IMyShipConnector; if (cn != null) { _cons.Add(cn); continue; }
+                var dr = b as IMyDoor; if (dr != null) { if (mine) _doors.Add(dr); continue; }
+                var av = b as IMyAirVent; if (av != null) { if (mine) _vents.Add(av); continue; }
+                var of = b as IMyOxygenFarm; if (of != null) { _farms.Add(of); continue; }
+                IMySolarFoodGenerator fg;
+                if (b is IMyFunctionalBlock && b.Components != null && b.Components.TryGet<IMySolarFoodGenerator>(out fg) && fg != null) { _algae.Add(fg); _algaeB.Add(b); }
+            }
+            _toShut.RemoveAll(d => !_doors.Contains(d));   // renamed to Ignore, or gone
+            if (_pit == null) _missing += "brak kokpitu\n";
+            if (_panels.Count == 0) _missing += "brak paneli\n";
+            if (_gyros.Count == 0) _missing += "brak zyroskopu\n";
+        }
+
+        // =====================================================================
+        // Sun: all panels look the same way, so they only tell the ANGLE to the sun. Four test
+        // attitudes give the direction (least squares), then one turn puts the panels at it.
+        // Panels are two-sided: the sun may be on either side, the nearer one is used.
+        // =====================================================================
+
+        bool _on, _hold, _known;
+        Sm _st;
+        Vector3D _sun, _tgt, _stillN;
+        double _full = 1;          // panel output / rated when they look straight at the sun (server settings may change it)
+        double _quiet = -1e9, _stillT, _goT, _waitT, _waitSec = SunRetrySec, _lowT = -1;
+        double _max = 1, _bestR;   // most light a search ended with; best of the current search
+        Vector3D _bestN;
+        bool _back;   // returning to the brightest attitude of the search
+        int _step, _fails, _extra;
+        string _sunMsg = "";
+        readonly Vector3D[] _pn = new Vector3D[4];   // test attitudes, then measured normals
+        readonly double[] _pr = new double[4];
+
+        IMySolarPanel Panel()
+        {
+            for (int i = 0; i < _panels.Count; i++) if (!_panels[i].Closed && _panels[i].IsFunctional) return _panels[i];
+            return null;
+        }
+
+        // Output of the brightest panel looking along n, relative to its rated power.
+        double Light(Vector3D n)
+        {
+            double r = 0;
+            for (int i = 0; i < _panels.Count; i++)
+            {
+                var p = _panels[i];
+                if (p.Closed || !p.IsFunctional || Math.Abs(Vector3D.Dot(p.WorldMatrix.Forward, n)) < 0.99) continue;
+                r = Math.Max(r, p.MaxOutput / RatedMW(p));
+            }
+            return r;
+        }
+
+        static double RatedMW(IMySolarPanel p)
+        {
+            double mw = p.CubeGrid.GridSizeEnum == MyCubeSize.Large ? 0.16 : 0.04;
+            return p.BlockDefinition.SubtypeId.Contains("Corner") ? mw / 2 : mw;
+        }
+
+        // Why the ship must not be turned now; "" = it may.
+        string Blocked()
+        {
+            if (_pit == null || _pit.Closed) return "brak kokpitu";
+            if (Panel() == null) return "brak paneli";
+            bool gyro = false;
+            for (int i = 0; i < _gyros.Count; i++) if (!_gyros[i].Closed && _gyros[i].IsWorking) gyro = true;
+            if (!gyro) return "brak zyroskopu";
+            if (_pit.GetNaturalGravity().Length() > GravityLimit) return "grawitacja";
+            for (int i = 0; i < _gears.Count; i++) if (!_gears[i].Closed && _gears[i].IsLocked) return "podwozie trzyma";
+            for (int i = 0; i < _cons.Count; i++) if (!_cons[i].Closed && _cons[i].Status == MyShipConnectorStatus.Connected) return "zadokowany";
+            return "";
+        }
+
+        bool PilotInput()
+        {
+            for (int i = 0; i < _ctrl.Count; i++)
+            {
+                var c = _ctrl[i];
+                if (c.Closed || !c.IsUnderControl) continue;
+                if (c.RotationIndicator.LengthSquared() > 1e-4 || Math.Abs(c.RollIndicator) > 0.01 || c.MoveIndicator.LengthSquared() > 1e-4) return true;
+            }
+            return false;
+        }
+
+        // Forget the unfinished search (not the known sun direction).
+        void NewSearch()
+        {
+            _st = Sm.Resume; _fails = _extra = 0; _bestR = 0; _back = false; _waitSec = SunRetrySec; _stillT = _time;
+        }
+
+        void AimTick()
+        {
+            string why = Blocked();
+            bool input = why.Length == 0 && PilotInput();
+            if (why.Length > 0 || input) { _quiet = _time; NewSearch(); }
+            if (why.Length > 0 || input || _time - _quiet < SunDelay)
+            {
+                FreeGyros();
+                _sunMsg = why.Length > 0 ? why : "sterujesz Ty";
+                return;
+            }
+            Vector3D n = Panel().WorldMatrix.Forward;
+            if (_stillN == Vector3D.Zero || Angle(n, _stillN) > 0.01) { _stillN = n; _stillT = _time; }
+            // The game updates a panel every 1.7 s: measure only after the ship stood still longer than that.
+            bool still = _time - _stillT > 2.5;
+
+            switch (_st)
+            {
+                case Sm.Resume:
+                    if (_known) Go(_sun, n); else StartProbe(n);
+                    break;
+                case Sm.Probe:
+                    _sunMsg = "szukam " + (_step + 1) + "/4";
+                    if (TooLong()) break;
+                    if (Turn(n, _pn[_step]) > 0.03 || !still) break;
+                    _pn[_step] = n; _pr[_step] = Light(n);
+                    _goT = _time;
+                    if (++_step >= 4) Solve(n);
+                    break;
+                case Sm.Go:
+                    _sunMsg = "obracam";
+                    if (TooLong()) break;
+                    if (Turn(n, _tgt) > 0.03 || !still) break;
+                    Arrived(n);
+                    break;
+                case Sm.Hold:
+                    // Override off: the gyros brake any rotation by themselves and the pilot can steer at once.
+                    _sunMsg = "na sloncu";
+                    if (Angle(n, _tgt) > 0.05) { Go(_tgt, n); break; }
+                    if (Light(n) >= _full * 0.92) _lowT = -1;
+                    else if (_lowT < 0) _lowT = _time;
+                    else if (_time - _lowT > 5) StartProbe(n);   // the sun moved, or something throws a shadow
+                    break;
+                case Sm.Wait:
+                    _sunMsg = _waitWhy + ", proba za " + Math.Max(0, _waitT - _time).ToString("0") + " s";
+                    if (_time >= _waitT) { _fails = _extra = 0; _bestR = 0; _back = false; _st = Sm.Resume; }
+                    break;
+            }
+        }
+
+        // The panels look where the sun should be: does the output agree?
+        void Arrived(Vector3D n)
+        {
+            double r = Light(n);
+            if (_back) { Settle(n, r); return; }
+            bool exact = Math.Abs(r - _full) <= _full * 0.015;
+            if (!exact && (_fails < 2 || r < _full * 0.9)) { Retry(n); return; }   // measure again from here, closer to the sun
+            // Much less than these panels can give: the direction may be a trick of a shadow.
+            // Search from two other sides too, then keep the brightest one.
+            if (r > _bestR) { _bestR = r; _bestN = n; }
+            if (_bestR < _max * 0.8 && _extra < 2)
+            {
+                _extra++; _fails = 0;
+                Vector3D a = Vector3D.CalculatePerpendicularVector(n);
+                StartProbe(_extra == 1 ? a : Vector3D.Cross(n, a));
+                return;
+            }
+            if (r < _bestR * 0.95) { Back(n); return; }   // once, then take what there is
+            Settle(n, r);
+        }
+
+        void Back(Vector3D n) { _back = true; _sun = _bestN; _full = _bestR; _fails = 2; Go(_sun, n); }
+
+        // No sun found. When an earlier try of this search did find some, return there and measure again.
+        void Dark(Vector3D n) { if (_bestR > 0 && !_back) Back(n); else WaitFor("cien"); }
+
+        void Settle(Vector3D n, double r)
+        {
+            if (r < 0.02) { WaitFor("cien"); return; }
+            _max = Math.Max(_bestR, r); _full = r; _sun = n; _bestR = 0; _extra = 0; _back = false;
+            _st = Sm.Hold; _fails = 0; _waitSec = SunRetrySec; _lowT = -1; FreeGyros();
+        }
+
+        // Turn the panels along s or -s, whichever is nearer.
+        void Go(Vector3D s, Vector3D n)
+        {
+            _tgt = Vector3D.Dot(s, n) < 0 ? -s : s;
+            _goT = _time; _st = Sm.Go;
+        }
+
+        void StartProbe(Vector3D n)
+        {
+            Vector3D a = Vector3D.CalculatePerpendicularVector(n), b = Vector3D.Cross(n, a);
+            double c = Math.Cos(MathHelper.ToRadians(ProbeDeg)), s = Math.Sin(MathHelper.ToRadians(ProbeDeg));
+            _pn[0] = n;
+            for (int i = 0; i < 3; i++)   // three tilts, 120 deg apart
+            {
+                double w = Math.PI * 2 / 3 * i;
+                _pn[i + 1] = n * c + (a * Math.Cos(w) + b * Math.Sin(w)) * s;
+            }
+            _step = 0; _goT = _time; _st = Sm.Probe;
+        }
+
+        bool TooLong()
+        {
+            if (_time - _goT < 60) return false;
+            WaitFor("statek sie nie obraca");
+            return true;
+        }
+
+        void WaitFor(string why)
+        {
+            FreeGyros();
+            _waitWhy = why; _st = Sm.Wait; _waitT = _time + _waitSec;
+            _waitSec = Math.Min(600, _waitSec * 2);
+        }
+        string _waitWhy = "";
+
+        void Retry(Vector3D n)
+        {
+            if (++_fails >= 3) Dark(n); else StartProbe(n);
+        }
+
+        // Output = |normal . sun| x full. The sign is lost when a tilt crosses the panel's edge-on
+        // position, so every combination of signs is tried and the best fitting one wins.
+        void Solve(Vector3D n)
+        {
+            double top = 0, xx = 1e-9, xy = 0, xz = 0, yy = 1e-9, yz = 0, zz = 1e-9;
+            for (int i = 0; i < 4; i++)
+            {
+                var p = _pn[i]; top = Math.Max(top, _pr[i]);
+                xx += p.X * p.X; xy += p.X * p.Y; xz += p.X * p.Z; yy += p.Y * p.Y; yz += p.Y * p.Z; zz += p.Z * p.Z;
+            }
+            if (top < 0.02) { Dark(n); return; }
+            double c0 = yy * zz - yz * yz, c1 = xz * yz - xy * zz, c2 = xy * yz - xz * yy;
+            double e1 = xx * zz - xz * xz, e2 = xy * xz - xx * yz, g2 = xx * yy - xy * xy;
+            double det = xx * c0 + xy * c1 + xz * c2, best = double.MaxValue;
+            Vector3D sun = Vector3D.Zero;
+            for (int m = 0; m < 8 && det > 1e-6; m++)
+            {
+                Vector3D q = Vector3D.Zero;
+                for (int i = 0; i < 4; i++) q += _pn[i] * (i > 0 && (m >> (i - 1) & 1) == 1 ? -_pr[i] : _pr[i]);
+                Vector3D s = new Vector3D(c0 * q.X + c1 * q.Y + c2 * q.Z, c1 * q.X + e1 * q.Y + e2 * q.Z, c2 * q.X + e2 * q.Y + g2 * q.Z) / det;
+                double err = 0;
+                for (int i = 0; i < 4; i++) { double d = Math.Abs(Vector3D.Dot(_pn[i], s)) - _pr[i]; err += d * d; }
+                if (err < best) { best = err; sun = s; }
+            }
+            double len = sun.Length();
+            if (len < top * 0.97 || Math.Sqrt(best / 4) > 0.02 * len)
+            {
+                // Does not fit: a partial shadow. Start again from the brightest attitude.
+                int k = 0;
+                for (int i = 1; i < 4; i++) if (_pr[i] > _pr[k]) k = i;
+                Retry(_pn[k]);
+                return;
+            }
+            _sun = sun / len; _full = len; _known = true;
+            Go(_sun, n);
+        }
+
+        static double Angle(Vector3D a, Vector3D b) { return Math.Atan2(Vector3D.Cross(a, b).Length(), Vector3D.Dot(a, b)); }
+
+        // One step of the turn that brings n to t; returns the angle left (rad). Rotation around the
+        // panel normal does not matter for the light, so the nose turns as little as possible.
+        double Turn(Vector3D n, Vector3D t)
+        {
+            Vector3D ax = Vector3D.Cross(n, t);
+            double ang = Angle(n, t), l = ax.Length();
+            Vector3D w = l > 1e-6 ? ax / l * (Math.Min(TurnRate, ang) * AttitudeSign) : Vector3D.Zero;
+            _hold = true;   // before the first write, so an error half way still frees them
+            for (int i = 0; i < _gyros.Count; i++)
+            {
+                var g = _gyros[i];
+                if (g.Closed) continue;
+                Vector3D v = Vector3D.TransformNormal(w, MatrixD.Transpose(g.WorldMatrix));
+                g.Pitch = (float)v.X; g.Yaw = (float)v.Y; g.Roll = (float)v.Z;
+                if (!g.GyroOverride) g.GyroOverride = true;
+            }
+            return ang;
+        }
+
+        void FreeGyros()
+        {
+            if (!_hold) return;
+            _hold = false;
+            for (int i = 0; i < _gyros.Count; i++)
+                if (!_gyros[i].Closed) { _gyros[i].GyroOverride = false; _gyros[i].Pitch = _gyros[i].Yaw = _gyros[i].Roll = 0; }
+        }
+
+        // =====================================================================
+        // Power, supplies, stopping distance
+        // =====================================================================
+
+        double _batPct = -1, _batMWh, _batMax, _batNet, _solarMW, _useMW, _light;
+        double _o2 = -1, _h2 = -1, _h2L /* L the thrusters can draw: no stockpiling tanks */, _iceKg, _algaeN, _iceT = -1e9;
+        double _o2Cap, _o2Free;   // L, working O2 tanks only: where the cabin oxygen can go
+        double _mass, _speed, _stopM, _stopS, _stopH2, _trips = -1;
+        bool _noBrake, _damp;
+        readonly Queue<double> _eT = new Queue<double>(), _eE = new Queue<double>();
+        readonly double[] _force = new double[6], _flow = new double[6];   // N, L/s: thrust to the right, left, up, down, back, forward
+
+        // L/s at full thrust: power from the game files / energy of a liter of H2.
+        static double H2Flow(IMyThrust t)
+        {
+            string s = t.BlockDefinition.SubtypeId;
+            if (!s.Contains("Hydrogen")) return 0;
+            bool big = s.Contains("LargeHydrogen");
+            return (t.CubeGrid.GridSizeEnum == MyCubeSize.Large ? (big ? 7.5 : 1.25) : (big ? 0.6 : 0.125)) / 0.001556;
+        }
+
+        void Measure()
+        {
+            double stored = 0, bin = 0, bout = 0; _batMax = 0;
+            for (int i = 0; i < _bats.Count; i++)
+            {
+                var b = _bats[i];
+                if (b.Closed || !b.IsFunctional) continue;
+                stored += b.CurrentStoredPower; _batMax += b.MaxStoredPower; bin += b.CurrentInput; bout += b.CurrentOutput;
+            }
+            // Real balance = change of the stored energy over the last 30 s; until then input x 0.8 - output.
+            _batNet = bin * 0.8 - bout;
+            _eT.Enqueue(_time); _eE.Enqueue(stored);
+            while (_eT.Count > 31) { _eT.Dequeue(); _eE.Dequeue(); }
+            if (_eT.Count >= 6 && _time - _eT.Peek() > 4) _batNet = (stored - _eE.Peek()) * 3600 / (_time - _eT.Peek());
+            _batMWh = stored; _batPct = _batMax > 0 ? stored / _batMax : -1;
+            _useMW = bout - bin;
+            for (int i = 0; i < _prod.Count; i++) if (!_prod[i].Closed) _useMW += _prod[i].CurrentOutput;
+            _useMW = Math.Max(0, _useMW);
+            _solarMW = 0;
+            for (int i = 0; i < _panels.Count; i++) if (!_panels[i].Closed) _solarMW += _panels[i].MaxOutput;
+            var pn = Panel();
+            _light = pn != null ? Light(pn.WorldMatrix.Forward) : 0;
+
+            double co = 0, fo = 0, ch = 0, fh = 0; _h2L = _o2Cap = _o2Free = 0;
+            for (int i = 0; i < _tanks.Count; i++)
+            {
+                var t = _tanks[i];
+                if (t.Closed || !t.IsFunctional) continue;
+                if (t.BlockDefinition.SubtypeId.Contains("Hydrogen")) { ch += t.Capacity; fh += t.Capacity * t.FilledRatio; if (!t.Stockpile && t.IsWorking) _h2L += t.Capacity * t.FilledRatio; }
+                else { co += t.Capacity; fo += t.Capacity * t.FilledRatio; if (t.IsWorking) { _o2Cap += t.Capacity; _o2Free += t.Capacity * (1 - t.FilledRatio); } }
+            }
+            _o2 = co > 0 ? fo / co : -1; _h2 = ch > 0 ? fh / ch : -1;
+            if (_time - _iceT >= 10) { _iceT = _time; CountItems(); }
+            StopTick();
+        }
+
+        void CountItems()
+        {
+            _iceKg = _algaeN = 0;
+            for (int i = 0; i < _inv.Count; i++)
+            {
+                var b = _inv[i];
+                if (b.Closed) continue;
+                for (int k = 0; k < b.InventoryCount; k++)
+                {
+                    _items.Clear();
+                    b.GetInventory(k).GetItems(_items);
+                    for (int j = 0; j < _items.Count; j++)
+                    {
+                        string s = _items[j].Type.SubtypeId;
+                        if (s == "Ice") _iceKg += (double)_items[j].Amount;
+                        else if (s == "Algae") _algaeN += (double)_items[j].Amount;
+                    }
+                }
+            }
+        }
+
+        // The dampeners brake every axis of the ship on its own, with the thrusters of that side only.
+        void StopTick()
+        {
+            _stopM = _stopS = _stopH2 = 0; _noBrake = false; _speed = 0; _trips = -1; _damp = true;
+            if (_pit == null || _pit.Closed) return;
+            _mass = _pit.CalculateShipMass().PhysicalMass;
+            _damp = _pit.DampenersOverride;
+            MatrixD inv = MatrixD.Transpose(_pit.WorldMatrix);
+            Vector3D vw = _pit.GetShipVelocities().LinearVelocity;
+            Vector3D v = Vector3D.TransformNormal(vw, inv), g = Vector3D.TransformNormal(_pit.GetNaturalGravity(), inv);
+            _speed = vw.Length();
+            for (int i = 0; i < 6; i++) _force[i] = _flow[i] = 0;
+            for (int i = 0; i < _thr.Count; i++)
+            {
+                var t = _thr[i];
+                if (t.Closed || !t.IsWorking) continue;   // a hydrogen thruster without fuel is not working either
+                double fl = H2Flow(t);
+                Vector3D d = Vector3D.TransformNormal(t.WorldMatrix.Backward, inv);
+                for (int k = 0; k < 3; k++)
+                {
+                    double c = d.GetDim(k);
+                    if (Math.Abs(c) < 0.9) continue;
+                    int q = k * 2 + (c > 0 ? 0 : 1);
+                    _force[q] += t.MaxEffectiveThrust; _flow[q] += fl;
+                }
+            }
+            if (_mass <= 0) return;
+            double m2 = 0;
+            for (int k = 0; k < 3; k++)
+            {
+                double s = v.GetDim(k), a = Math.Abs(s);
+                if (a < 0.3) continue;
+                int q = k * 2 + (s > 0 ? 1 : 0);
+                double dec = _force[q] / _mass - g.GetDim(k) * Math.Sign(s);
+                if (_force[q] <= 0 || dec < 0.05) { _noBrake = true; continue; }
+                double sec = a / dec, m = a * sec / 2;
+                m2 += m * m; _stopS = Math.Max(_stopS, sec); _stopH2 += sec * _flow[q];
+            }
+            _stopM = Math.Sqrt(m2);
+            // How many times the H2 is enough for 0 -> 100 m/s forward and a full stop.
+            double need = 0;
+            for (int q = 4; q < 6; q++) if (_force[q] > 0) need += 100 * _mass / _force[q] * _flow[q];
+            if (_h2 >= 0 && _force[4] > 0 && _force[5] > 0 && need > 0) _trips = _h2L / need;
+        }
+
+        bool _genOn, _genKnown, _genSave;
+        string _genWhy = "";
+
+        void GenTick()
+        {
+            bool any = false, lit = false;
+            for (int i = 0; i < _gens.Count; i++)
+                if (!_gens[i].Closed && _gens[i].IsFunctional) { any = true; if (_gens[i].Enabled) lit = true; }
+            if (!any) { _genOn = false; _genWhy = "brak"; return; }
+            if (!GenControl) { _genOn = lit; _genWhy = lit ? "wl" : "wyl"; return; }
+            if (_o2 < 0 && _h2 < 0) { _genOn = lit; _genWhy = "brak zbiornikow"; return; }
+            if (!_genKnown) { _genKnown = true; _genOn = lit; }
+            bool low = _o2 >= 0 && _o2 < GenOnPct || _h2 >= 0 && _h2 < GenOnPct;
+            bool full = (_o2 < 0 || _o2 >= GenOffPct) && (_h2 < 0 || _h2 >= GenOffPct);
+            _genSave = _batPct >= 0 && _batPct < GenMinBat + (_genSave ? 0.05 : 0) && !(_o2 >= 0 && _o2 < O2Alarm);
+            if (_iceKg <= 0) { _genOn = false; _genWhy = "brak lodu"; }
+            else if (_genSave) { _genOn = false; _genWhy = "slaba bateria"; }
+            else if (full) { _genOn = false; _genWhy = "pelne"; }
+            else if (low) _genOn = true;
+            if (_genOn) _genWhy = "pracuje";
+            else if (_iceKg > 0 && !_genSave && !full) _genWhy = "czeka <" + (GenOnPct * 100).ToString("0") + "%";
+            for (int i = 0; i < _gens.Count; i++)   // also undoes a generator switched by hand
+                if (!_gens[i].Closed && _gens[i].Enabled != _genOn) _gens[i].Enabled = _genOn;
+        }
+
+        // =====================================================================
+        // Cabin: acts only when the pilot sits down or stands up, so the doors and vents
+        // can still be switched by hand in between.
+        // =====================================================================
+
+        bool _seated, _fill;   // _fill: the oxygen waits for the doors
+        readonly List<IMyDoor> _toShut = new List<IMyDoor>();   // open when the pilot sat down, not shut yet
+        double _emptyT = -1;   // when to pump the oxygen out, -1 = not planned
+
+        void CabinTick()
+        {
+            if (_pit == null || _pit.Closed) return;
+            bool sits = _pit.IsUnderControl;
+            if (sits && !_seated)
+            {
+                _emptyT = -1; _fill = true; _toShut.Clear();
+                for (int i = 0; i < _doors.Count; i++) if (!_doors[i].Closed && _doors[i].Status != DoorStatus.Closed) _toShut.Add(_doors[i]);
+                if (_toShut.Count > 0) Vents(false, false);   // off: no oxygen into an open cabin, none pumped out of a tight one
+            }
+            else if (!sits && _seated) { _emptyT = _time + CabinDelay; _fill = false; _toShut.Clear(); }
+            _seated = sits;
+            for (int i = _toShut.Count - 1; i >= 0; i--)   // repeat until each of them has really shut
+            {
+                var d = _toShut[i];
+                if (d.Closed || d.Status == DoorStatus.Closed) _toShut.RemoveAt(i);
+                else if (d.Status != DoorStatus.Closing) d.CloseDoor();
+            }
+            if (_fill && DoorsShut()) { _fill = false; Vents(false); }
+            if (_emptyT >= 0 && _time >= _emptyT) { _emptyT = -1; Vents(true); }
+        }
+
+        void Vents(bool empty, bool on = true)
+        {
+            for (int i = 0; i < _vents.Count; i++)
+            {
+                var a = _vents[i];
+                if (a.Closed) continue;
+                if (on) a.Depressurize = empty;   // before switching it on
+                a.Enabled = on;
+            }
+        }
+
+        bool DoorsShut()
+        {
+            for (int i = 0; i < _doors.Count; i++) if (!_doors[i].Closed && _doors[i].Status != DoorStatus.Closed) return false;
+            return true;
+        }
+
+        // What the first working vent sees in its room.
+        string Cabin(out Color c)
+        {
+            c = CGray;
+            for (int i = 0; i < _vents.Count; i++)
+            {
+                var a = _vents[i];
+                if (a.Closed) continue;
+                if (!DoorsShut()) { c = CYellow; return _toShut.Count > 0 ? "zamyka drzwi" : "drzwi otwarte"; }
+                if (!a.IsWorking) continue;
+                double o = a.GetOxygenLevel();
+                if (!a.CanPressurize) { c = CRed; return "nieszczelna"; }
+                if (!a.Depressurize) { c = Level(o, 0.3); return "tlen " + Pct(o); }
+                if (o < 0.01) return "bez tlenu";
+                c = CYellow;
+                return _o2Cap <= 0 ? "brak zbiornika" : _o2Free < _o2Cap * 0.001 ? "zbiornik pelny" : "odsysa " + Pct(o);   // no room in the tanks: the oxygen stays
+            }
+            return "brak went.";
+        }
+
+        // Thrusters work, but no tank can feed them (a generator may, too slowly for full thrust): no promise.
+        bool StopUnsure { get { return _h2L <= 0 && _stopH2 > 0; } }
+        bool StopShort { get { return _h2L > 0 && _speed > 2 && _stopH2 * StopReserve > _h2L; } }
+
+        void Alarms()
+        {
+            _alarms.Clear();
+            if (_noBrake && _speed > 2) _alarms.Add("NIE WYHAMUJE");
+            if (StopUnsure && _speed > 2) _alarms.Add("HAMOWANIE NIEPEWNE");
+            if (StopShort) _alarms.Add("MALO H2 NA STOP");
+            if (_o2 >= 0 && _o2 < O2Alarm) _alarms.Add("MALO O2");
+            if (_batPct >= 0 && _batPct < BatAlarm) _alarms.Add("SLABA BATERIA");
+            if (_h2 >= 0 && _h2 < H2Alarm) _alarms.Add("MALO H2");
+        }
+
+        void BuildText()
+        {
+            _sb.Clear();
+            _sb.Append("StartShip\n").Append(_missing);
+            for (int i = 0; i < _alarms.Count; i++) _sb.Append("! ").Append(_alarms[i]).Append('\n');
+            _sb.Append("Slonce: ").Append(_on ? _sunMsg : "wyl (argument slonce)").Append(", moc ").Append(Pct(_light)).Append('\n');
+            _sb.Append("Bateria ").Append(Pct(_batPct)).Append("  ").Append(Pw(_batNet, true)).Append("  ").Append(BatTime()).Append('\n');
+            _sb.Append("Panele ").Append(Pw(_solarMW)).Append(", pobor ").Append(Pw(_useMW)).Append('\n');
+            _sb.Append("O2 ").Append(Pct(_o2)).Append(", H2 ").Append(Pct(_h2)).Append(", lod ").Append(Kg(_iceKg)).Append('\n');
+            _sb.Append("Generator: ").Append(_genOn ? "wl, " : "wyl, ").Append(_genWhy).Append('\n');
+            Color cc;
+            _sb.Append("Kabina: ").Append(Cabin(out cc)).Append('\n');
+            _sb.Append("Stop: ").Append(_noBrake ? "nie wyhamuje" : (StopUnsure ? "niepewne, " : "") + Dist(_stopM) + ", " + _stopS.ToString("0.0") + " s").Append(", masa ").Append(Kg(_mass)).Append('\n');
+            _text = _sb.ToString();
+        }
+
+        string BatTime()
+        {
+            if (_batMax <= 0 || Math.Abs(_batNet) < 0.0005) return "";
+            return _batNet > 0 ? "pelna " + Dur((_batMax - _batMWh) / _batNet * 60) : "pusta " + Dur(_batMWh / -_batNet * 60);
+        }
+
+        // =====================================================================
+        // Cockpit screens (sprites)
+        // =====================================================================
+
+        static readonly Color CGreen = new Color(60, 220, 90), CYellow = new Color(255, 200, 40), CRed = new Color(255, 60, 45),
+            CCyan = new Color(70, 190, 255), CWhite = new Color(220, 230, 235), CGray = new Color(110, 120, 125),
+            CBarBg = new Color(35, 40, 45), CSun = new Color(255, 180, 30);
+
+        IMyTextSurface Screen(int i)
+        {
+            var p = _pit as IMyTextSurfaceProvider;
+            if (p == null || _pit.Closed || i < 0 || i >= p.SurfaceCount) return null;
+            var s = p.GetSurface(i);
+            if (s.ContentType != ContentType.SCRIPT) s.ContentType = ContentType.SCRIPT;
+            if (!string.IsNullOrEmpty(s.Script)) s.Script = "";
+            if (s.ScriptBackgroundColor != Color.Black) s.ScriptBackgroundColor = Color.Black;
+            return s;
+        }
+
+        void Draw()
+        {
+            var s = Screen(ScrFlight); if (s != null) HudFlight(s);
+            s = Screen(ScrEnergy); if (s != null) HudEnergy(s);
+            s = Screen(ScrSun); if (s != null) HudSun(s);
+            s = Screen(ScrGas); if (s != null) HudGas(s);
+            s = Screen(ScrFarm); if (s != null) HudFarm(s);
+        }
+
+        void HudFlight(IMyTextSurface s)
+        {
+            RectangleF v; float h;
+            bool al = _alarms.Count > 0;
+            var f = Frame(s, al ? _alarms[(int)(_time / 2) % _alarms.Count] : "LOT", al ? CRed : CCyan, 4, out v, out h);
+            Line(f, s, v, h, 0, "", "predkosc", -1, CWhite, _speed.ToString("0.0") + " m/s");
+            Color c = _noBrake || StopShort ? CRed : StopUnsure ? CYellow : CGreen;
+            Line(f, s, v, h, 1, "", "hamowanie", -1, c, _noBrake ? "BRAK CIAGU" : (StopUnsure ? "? " : "") + Dist(_stopM) + "  " + _stopS.ToString("0.0") + " s");
+            double use = _h2L > 0 ? _stopH2 / _h2L : 0;
+            Line(f, s, v, h, 2, "IconHydrogen", "na stop", _noBrake || StopUnsure ? -1 : use, c, _noBrake || StopUnsure ? "?" : (use * 100).ToString("0.0") + "%");
+            Line(f, s, v, h, 3, "", "tlumiki", -1, _damp ? CGreen : CYellow, _damp ? "wl" : "WYL - dryf");
+            f.Dispose();
+        }
+
+        void HudEnergy(IMyTextSurface s)
+        {
+            RectangleF v; float h;
+            var f = Frame(s, "ENERGIA", CGreen, 4, out v, out h);
+            Line(f, s, v, h, 0, "IconEnergy", "", _batPct, Level(_batPct, BatAlarm), Pct(_batPct));
+            double sc = Math.Max(Math.Max(_solarMW, _useMW), 0.001);
+            Line(f, s, v, h, 1, "SUN", "", _solarMW / sc, CSun, Pw(_solarMW));
+            Line(f, s, v, h, 2, "", "pobor", _useMW / sc, _useMW > _solarMW ? CYellow : CGreen, Pw(_useMW));
+            Line(f, s, v, h, 3, "", _batNet >= 0 ? "laduje" : "spada", -1, _batNet >= 0 ? CGreen : CYellow, BatTime());
+            f.Dispose();
+        }
+
+        // Circle = the view along the panel normal: sun in the middle = panels straight at it, up = nose.
+        void HudSun(IMyTextSurface s)
+        {
+            RectangleF v; float h;
+            var f = Frame(s, "SLONCE", _on ? CSun : CGray, 4, out v, out h);
+            float d = Math.Min(v.Height * 0.68f, v.Width * 0.44f), cx = v.X + v.Width * 0.25f, cy = v.Y + h * 1.5f;
+            Box(f, "CircleHollow", cx, cy, d, d, CGray);
+            Box(f, "SquareSimple", cx, cy, d * 0.1f, 2, CGray);
+            Box(f, "SquareSimple", cx, cy, 2, d * 0.1f, CGray);
+            var p = Panel();
+            double ang = -1;
+            if (_known && p != null && _pit != null && !_pit.Closed)
+            {
+                Vector3D n = p.WorldMatrix.Forward, q = Vector3D.Dot(n, _sun) < 0 ? -_sun : _sun;
+                ang = MathHelper.ToDegrees(Angle(n, q));
+                Vector3D fw = _pit.WorldMatrix.Forward, rt = _pit.WorldMatrix.Right;
+                SunIcon(f, cx + (float)Vector3D.Dot(q, rt) * d / 2, cy - (float)Vector3D.Dot(q, fw) * d / 2, d * 0.26f, CSun);
+            }
+            float x = v.X + v.Width * 0.52f, w = v.Width * 0.46f;
+            double r = _light;
+            Txt(f, s, Pct(r), x, v.Y + h * 0.8f, w, h * 1.3f, r > 0.9 ? CGreen : r > 0.5 ? CYellow : CRed, TextAlignment.LEFT);
+            Txt(f, s, ang < 0 ? "kat ?" : "kat " + ang.ToString("0") + "\u00b0", x, v.Y + h * 2.1f, w, h * 0.8f, CWhite, TextAlignment.LEFT);
+            Txt(f, s, _on ? _sunMsg : "wylaczone", v.Center.X, v.Y + h * 3.5f, v.Width * 0.94f, h * 0.75f, _on ? CWhite : CGray, TextAlignment.CENTER);
+            f.Dispose();
+        }
+
+        void HudGas(IMyTextSurface s)
+        {
+            RectangleF v; float h;
+            var f = Frame(s, "ZAPASY", CCyan, 6, out v, out h);
+            Line(f, s, v, h, 0, "IconHydrogen", "", _h2, Level(_h2, H2Alarm), Pct(_h2));
+            Line(f, s, v, h, 1, "IconOxygen", "", _o2, Level(_o2, O2Alarm), Pct(_o2));
+            Line(f, s, v, h, 2, "MyObjectBuilder_Ore/Ice", "", -1, _iceKg > 0 ? CWhite : CRed, _iceKg > 0 ? Kg(_iceKg) : "brak");
+            Line(f, s, v, h, 3, "", "gener.", -1, _genOn ? CGreen : CGray, _genWhy);
+            Line(f, s, v, h, 4, "", "rozpedy", -1, CWhite, _trips < 0 ? "-" : "x" + Math.Floor(_trips).ToString("0"));
+            Color c;
+            string cab = Cabin(out c);
+            Line(f, s, v, h, 5, "", "kabina", -1, c, cab);
+            f.Dispose();
+        }
+
+        void HudFarm(IMyTextSurface s)
+        {
+            RectangleF v; float h;
+            var f = Frame(s, "FARMY", CGreen, 4, out v, out h);
+            double o = -1;
+            for (int i = 0; i < _farms.Count; i++) if (!_farms[i].Closed) o = Math.Max(o, _farms[i].IsWorking ? _farms[i].GetOutput() : 0);
+            Line(f, s, v, h, 0, "IconOxygen", "", o, Level(o, 0.3), o < 0 ? "brak" : Pct(o));
+            double rate = 0, next = -1; int n = 0;
+            for (int i = 0; i < _algae.Count; i++)
+            {
+                if (_algaeB[i].Closed || !_algaeB[i].IsWorking) continue;
+                n++; rate += _algae[i].ItemsPerMinute;
+                double t = _algae[i].TimeRemainingUntilNextBatch;
+                if (_algae[i].ItemsPerMinute > 0 && (next < 0 || t < next)) next = t;
+            }
+            Line(f, s, v, h, 1, "", "algi", -1, n == 0 ? CGray : rate > 0 ? CGreen : CRed, n == 0 ? "brak" : rate > 0 ? (rate * 60).ToString("0.0") + "/h" : "stoi");
+            Line(f, s, v, h, 2, "", "nastepne", -1, CWhite, next < 0 ? "-" : next < 120 ? next.ToString("0") + " s" : Dur(next / 60));
+            Line(f, s, v, h, 3, "", "zapas alg", -1, CWhite, _algaeN.ToString("0"));
+            f.Dispose();
+        }
+
+        static Color Level(double r, double alarm) { return r < alarm ? CRed : r < alarm * 2 ? CYellow : CGreen; }
+
+        // Colored title strip + n equal rows below it.
+        MySpriteDrawFrame Frame(IMyTextSurface s, string title, Color bg, int rows, out RectangleF view, out float rowH)
+        {
+            view = new RectangleF((s.TextureSize - s.SurfaceSize) / 2f, s.SurfaceSize);
+            var f = s.DrawFrame();
+            // SE bug: in multiplayer the client loses sprites that do not change. An empty sprite
+            // every other 5 s shifts the list and makes the game send the whole screen again.
+            if (_run / 30 % 2 == 1) f.Add(new MySprite());
+            float hh = view.Height * 0.18f;
+            Box(f, "SquareSimple", view.Center.X, view.Y + hh / 2, view.Width * 0.98f, hh * 0.9f, bg);
+            Txt(f, s, title, view.X + view.Width * 0.04f, view.Y + hh / 2, view.Width * 0.92f, hh * 0.8f, Color.Black, TextAlignment.LEFT);
+            view = new RectangleF(view.X, view.Y + hh, view.Width, view.Height - hh);
+            rowH = view.Height / rows;
+            return f;
+        }
+
+        // Icon and / or label | bar | value. ratio < 0 = no bar.
+        void Line(MySpriteDrawFrame f, IMyTextSurface s, RectangleF v, float h, int row, string icon, string label, double ratio, Color c, string text)
+        {
+            float cy = v.Y + h * (row + 0.5f), pad = v.Width * 0.03f, x = v.X + pad, ic = Math.Min(h * 0.75f, v.Width * 0.16f), end = v.Right - pad;
+            if (icon == "SUN") SunIcon(f, x + ic / 2, cy, ic, CSun);
+            else if (icon.Length > 0) Box(f, icon, x + ic / 2, cy, ic, ic, CWhite);
+            if (icon.Length > 0) x += ic + pad;
+            if (label.Length > 0) x += Txt(f, s, label, x, cy, v.Width * 0.33f, h * 0.5f, CGray, TextAlignment.LEFT) + pad;
+            float vw = ratio >= 0 ? v.Width * 0.32f : end - x;
+            Txt(f, s, text, end, cy, vw, h * 0.68f, c, TextAlignment.RIGHT);
+            float bw = end - vw - pad - x;
+            if (ratio < 0 || bw < 8) return;
+            Box(f, "SquareSimple", x + bw / 2, cy, bw, h * 0.42f, CBarBg);
+            float fill = (float)MathHelper.Clamp(ratio, 0, 1) * bw;
+            if (fill > 0.5f) Box(f, "SquareSimple", x + fill / 2, cy, fill, h * 0.42f, c);
+        }
+
+        // Text fitted into maxW x maxH, vertically centered on cy; returns its width.
+        float Txt(MySpriteDrawFrame f, IMyTextSurface s, string t, float x, float cy, float maxW, float maxH, Color c, TextAlignment a)
+        {
+            _hb.Clear(); _hb.Append(t);
+            Vector2 one = s.MeasureStringInPixels(_hb, "White", 1f);
+            if (one.X <= 0 || one.Y <= 0 || maxW <= 0) return 0;
+            float sc = Math.Min(maxW / one.X, maxH / one.Y);
+            f.Add(new MySprite(SpriteType.TEXT, t, new Vector2(x, cy - one.Y * sc / 2), null, c, "White", a, sc));
+            return one.X * sc;
+        }
+
+        void Box(MySpriteDrawFrame f, string sprite, float cx, float cy, float w, float h, Color c, double rot = 0)
+        {
+            f.Add(new MySprite(SpriteType.TEXTURE, sprite, new Vector2(cx, cy), new Vector2(w, h), c, null, TextAlignment.CENTER, (float)rot));
+        }
+
+        void SunIcon(MySpriteDrawFrame f, float cx, float cy, float size, Color c)
+        {
+            for (int i = 0; i < 4; i++) Box(f, "SquareSimple", cx, cy, size * 0.1f, size, c, Math.PI / 4 * i);
+            Box(f, "Circle", cx, cy, size * 0.72f, size * 0.72f, Color.Black);
+            Box(f, "Circle", cx, cy, size * 0.56f, size * 0.56f, c);
+        }
+
+        static string Pct(double r) { return r < 0 ? "-" : (r * 100).ToString("0") + "%"; }
+        static string Kg(double kg) { return kg >= 1000 ? (kg / 1000).ToString("0.0") + " t" : kg.ToString("0") + " kg"; }
+        static string Dist(double m) { return m >= 1000 ? (m / 1000).ToString("0.0") + " km" : m.ToString("0") + " m"; }
+        static string Dur(double min) { return min >= 6000 ? ">99 h" : min >= 120 ? (min / 60).ToString("0.0") + " h" : Math.Max(0, min).ToString("0") + " min"; }
+        static string Pw(double mw, bool sign = false)
+        {
+            return Math.Abs(mw) >= 0.9995 ? mw.ToString(sign ? "+0.0;-0.0" : "0.0") + " MW" : (mw * 1000).ToString(sign ? "+0;-0;0" : "0") + " kW";
+        }
+
+        //Copy to here
+    }
+}

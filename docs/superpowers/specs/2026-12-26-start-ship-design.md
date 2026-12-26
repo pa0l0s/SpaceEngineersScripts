@@ -1,0 +1,20 @@
+# StartShip - projekt (2026-12-26)
+
+Zatwierdzony przez Pawła: wariant "z przeżyciem", generator na automacie.
+
+- **Cel:** skrypt podobny do SunChasera dla statku kosmicznego `PaoloStartShip` na nowym serwerze publicznym.
+- **Statek:** duży grid, ok. 80 t z ładunkiem, 8 małych silników H2 (2 przód, 2 tył, po 1 w pozostałe strony), 1 żyroskop, 1 bateria 3 MWh, 2 panele (0,32 MW) i farma tlenu w tej samej osi góra/dół, kokpit z 5 ekranami. Bez Remote Control, kamery, anteny i konektora.
+- **Zakres:** ustawianie do słońca, droga hamowania, alarmy H2/O2/baterii, generator, HUD.
+- **Kabina (dodane po pierwszym teście w grze):** pilot siada - drzwi się zamykają, a po ich domknięciu wentylator napełnia; wstaje - po 2 s odsysa, drzwi zostają zamknięte. Działa tylko na zmianę, nie walczy z ręcznym przełączaniem.
+- **Poza zakresem:** sterowanie silnikami, autopilot, tryb postoju i lista uszkodzeń (ewentualnie po teście w grze). SunChaser bez zmian.
+- **Ograniczenia:** C# 6, małe obciążenie serwera (pomiary i ekrany 1x/s), ruch pilota natychmiast zwalnia żyroskop.
+
+## Rozważane warianty
+
+- A: samo słońce + HUD. Najprostszy, bez ostrzeżeń.
+- **B: A + hamowanie, alarmy, generator. Wybrany.**
+- C: B + postój i uszkodzenia. Najwięcej kodu, odłożony.
+
+## Kierunek słońca
+
+SunChaser liczy go z grawitacji i paneli na ścianach, czego tu nie ma. StartShip mierzy moc w 4 położeniach i liczy kierunek najmniejszymi kwadratami, sprawdzając wszystkie znaki (panele są dwustronne). Pomiar dopiero po 2,5 s bezruchu, bo gra odświeża panel co 1,7 s. Wynik potwierdza pomiarem u celu, a przy podejrzanie małej mocy szuka jeszcze z dwóch innych stron.

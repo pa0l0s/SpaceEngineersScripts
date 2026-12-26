@@ -1,0 +1,62 @@
+# StartShip
+
+Skrypt PB dla statku kosmicznego `PaoloStartShip`: ustawia panele do słońca żyroskopem, pokazuje drogę hamowania i zapasy na 5 ekranach kokpitu, steruje generatorem O2/H2 i tlenem w kabinie. Silników nigdy nie rusza. Projekt: `docs/superpowers/specs/2026-12-26-start-ship-design.md`.
+
+## Wgranie do gry
+
+1. `python tools/pbmin.py src/StartShip/Program.cs` - wersja do wklejenia trafia do schowka.
+2. PB -> Edit -> Ctrl+V -> Check Code -> OK.
+3. Zatrzymaj statek z dala od asteroid i uruchom PB z argumentem `slonce`.
+
+## Argumenty
+
+- `slonce` - włącza ustawianie do słońca, drugi raz wyłącza.
+- `stop` - wyłącza i od razu oddaje żyroskop.
+- `refresh` - szuka bloków od nowa (po dobudowaniu czegoś; Recompile robi to samo).
+
+## Ustawianie do słońca
+
+- Wszystkie panele patrzą w jedną stronę, więc znają tylko kąt do słońca. Skrypt przechyla statek 3 razy o 25°, liczy kierunek i obraca się na niego. Trwa to ok. 30 s. Kierunek pamięta także po Recompile.
+- Mysz, Q/E albo WASD od razu oddają Ci stery. Po 5 s bez ruchu (`SunDelay`) statek wraca do słońca. W długim locie na wprost użyj `stop`, jeśli dziób ma zostać na celu.
+- Na słońcu żyroskop jest wolny. Gdy moc spadnie, skrypt szuka od nowa. W cieniu czeka 2 minuty i próbuje znowu, potem coraz rzadziej (do 10 min).
+- Nie obraca: w grawitacji, z zablokowaną płytą/podwoziem i po zadokowaniu.
+- **Pierwszy test:** jeśli statek ucieka od celu i po minucie pokazuje "statek sie nie obraca", daj `stop` i zmień `AttitudeSign` na `1`.
+- Zanim wyłączysz PB, daj `stop`. PB wyłączony w trakcie obrotu zostawia żyroskop zablokowany (ratunek: w panelu żyroskopu odznacz Override).
+
+## Ekrany
+
+| Ekran | Co pokazuje |
+|---|---|
+| środek: LOT | prędkość, droga i czas hamowania, ile H2 zje zatrzymanie, tłumiki. Tytuł zmienia się w czerwony alarm |
+| lewy górny: ENERGIA | bateria, moc paneli, pobór, czas do pełnej / pustej |
+| prawy górny: SLONCE | moc paneli w %, kąt; słońce w środku koła = panele prosto na słońce, w górę = dziób |
+| lewy dolny: ZAPASY | H2, O2, lód, generator, na ile rozpędów do 100 m/s i zatrzymań starczy H2, tlen w kabinie |
+| prawy dolny: FARMY | farma tlenu, algi na godzinę, czas do następnej porcji, zapas alg |
+
+Skrypt zastępuje wbudowane aplikacje na tych ekranach (horyzont, zegar itd.). Ekran zwolnisz, ustawiając jego `Scr...` na `-1` w CONFIG.
+
+Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie tylko 1 silnik, a w przód i w tył 2.
+
+## Alarmy
+
+`NIE WYHAMUJE` (brak ciągu w potrzebnym kierunku), `HAMOWANIE NIEPEWNE` (silniki działają, ale żaden zbiornik nie może im dać H2, np. wszystkie są w Stockpile), `MALO H2 NA STOP`, `MALO O2` (<15%), `SLABA BATERIA` (<20%), `MALO H2` (<15%).
+
+## Generator O2/H2
+
+- Włącza się, gdy H2 albo O2 spadnie poniżej 30% i jest lód. Wyłącza przy pełnych zbiornikach.
+- Bateria poniżej 15%: generator stoi, chyba że O2 jest poniżej 15%.
+- Ręczne przełączenie skrypt cofa. Generator z `Ignore` w nazwie zostawia w spokoju, a `GenControl = false` wyłącza sterowanie.
+
+## Kabina
+
+- Siadasz w fotelu: drzwi się zamykają, za każdym razem. Do tego czasu wentylator jest wyłączony, tlen rusza dopiero, gdy wszystkie drzwi są naprawdę zamknięte. Zablokowane drzwi = brak tlenu, a skrypt dalej próbuje je zamknąć.
+- Wstajesz: po 2 s (`CabinDelay`) wentylator odsysa tlen do zbiornika. Drzwi zostają zamknięte, otwierasz je sam. **Zamknij hełm, zanim wstaniesz.**
+- Skrypt działa tylko w chwili siadania i wstawania, pomiędzy możesz przełączać drzwi i wentylator ręcznie. Recompile przy pustym fotelu niczego nie rusza.
+- Wiersz `kabina` na ekranie ZAPASY: `zamyka drzwi`, `drzwi otwarte`, `nieszczelna` (dziura w kadłubie), `tlen 100%`, `odsysa 40%`, `bez tlenu`, `zbiornik pelny` (pełny zbiornik O2 nie przyjmie tlenu, kabina się nie opróżni), `brak zbiornika` (żaden zbiornik O2 nie działa).
+- Dotyczy wszystkich drzwi i wentylatorów statku. Te z `Ignore` w nazwie zostają w spokoju, a `CabinControl = false` wyłącza całość.
+
+## Sprawdzone
+
+W symulatorze (prawdziwy skrypt, atrapa statku): szukanie słońca, cień, oddawanie sterów, hamowanie, generator, kabina, brak bloków.
+
+W grze: skrypt się kompiluje i działa, kabina (drzwi, tlen) też. Do sprawdzenia w grze: kierunek obrotu do słońca, odczyt farmy alg, wygląd ekranów.
