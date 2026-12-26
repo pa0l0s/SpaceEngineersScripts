@@ -1,6 +1,6 @@
 # MoonRover
 
-Skrypt PB dla łazików `Moon Rover 1` i `Moon Rover V2`: rysuje 4 ekrany kokpitu i sam włącza / wyłącza generator O2/H2 oraz silnik wodorowy. Zasady jak w [SunChaser](../SunChaser/README.md), dopasowane do łazika.
+Skrypt PB dla łazików `Moon Rover 1` i `Moon Rover V2`: rysuje 4 ekrany kokpitu, steruje generatorem O2/H2 i silnikiem wodorowym, ustawia bloki na starcie, dopasowuje zawieszenie do ładunku i wyłącza zbędne bloki, gdy nikt nie siedzi w środku. Zasady jak w [SunChaser](../SunChaser/README.md), dopasowane do łazika.
 
 ## Wgranie do gry
 
@@ -49,12 +49,38 @@ Słońce tuż nad horyzontem, po stronie bez panelu, nie oświetla żadnego pane
 ## Silnik wodorowy
 
 - Włącza się, gdy bateria spadnie poniżej 30% i słońce nie pokrywa poboru.
-- Wyłącza się przy 60% albo gdy panele dają ponad 110% poboru przez 60 s, np. ponad 110 kW przy poborze 100 kW (krótki postój go nie gasi).
-- Argument `h2` włącza go ręcznie do 60%; drugie `h2` wraca do trybu auto.
-- Silnik włączony w chwili startu skryptu (restart PB, Recompile) pracuje dalej do 60%. Jeśli tego nie chcesz, wyłącz go przed wgraniem.
+- Wyłącza się przy 40% (`H2OffPct`) albo gdy panele dają ponad 110% poboru przez 60 s, np. ponad 110 kW przy poborze 100 kW (krótki postój go nie gasi).
+- Argument `h2` włącza go ręcznie do 40%; drugie `h2` wraca do trybu auto.
+- Silnik włączony w chwili startu skryptu (restart PB, Recompile) pracuje dalej do 40%. Jeśli tego nie chcesz, wyłącz go przed wgraniem.
 - To rezerwa, nie główne źródło: na pełnej mocy pali ok. 50 L H2/s, czyli 2,5 kg lodu/s. Pełny zbiornik to 5 minut.
 
 Generator lub silnik z `Ignore` w nazwie jest pomijany: skrypt go nie przełącza i nie liczy do minut zapasu, ale ikona pokazuje, czy coś naprawdę pracuje. Ręczne przełączenie w panelu skrypt cofa w ciągu sekundy.
+
+## Ustawienia na starcie
+
+Przy starcie skryptu (Recompile, wczytanie świata) i po argumencie `setup`. Wartości są w CONFIG, `Setup = false` wyłącza całość, także argument `setup`.
+
+- **Włącza:** baterie (tryb Auto), zbiorniki (bez Stockpile), panele, zawieszenia, antenę, żyroskop, detektor rud, nawiew, konektor, survival kit.
+- **Antena:** 2500 m (`AntennaRange`), nadawanie włączone.
+- **Podwozie:** wysokość -0,28 m, moc 100%, tarcie 40% (ostatnia oś 50%), skręca tylko przednia oś (16°) i tylko ona nie hamuje. To wartości z blueprintu `Moon Rover V2_1`.
+
+Zmiany zrobione w panelu wracają do CONFIG przy następnym starcie. Żeby zostały, zmień CONFIG albo dodaj `Ignore` do nazwy bloku.
+
+## Zawieszenie a ładunek
+
+Gra nie podaje, ile siły daje 1% `Strength`, więc skrypt mierzy, jak głęboko ładunek wciska koła, i zmienia `Strength` każdej osi osobno, aż ugięcie wyniesie ok. 4 cm (`SagTarget`; więcej = miększe). Po załadunku lub rozładunku najpierw przelicza je według masy, potem poprawia pomiarem. Zakres: 15-100%.
+
+- Mierzy przy prędkości do 10 m/s, na pochyłości do ok. 20° i bez dokowania. Poza tym trzyma ostatnie ustawienie.
+- `za ciezki!` na ekranie JAZDA: 100% siły, a oś wciśnięta ponad 16 cm.
+- Obecne wartości osi (przód / środek / tył) są w panelu PB (Echo). `AutoStrength = false` wyłącza regulację.
+
+## Postój
+
+Gdy ostatnia osoba wysiada, skrypt od razu zaciąga hamulec ręczny (`ParkBrake`). Nie zwalnia go sam: po wejściu zrób to klawiszem `P`. Restart skryptu przy pustym łaziku nie rusza hamulca. Dopóki jest zaciągnięty, ekran JAZDA pokazuje `HAMULEC`.
+
+Po 5 s skrypt wyłącza żyroskop, światła, detektor rud, nawiew i projektor. Po wejściu włącza dokładnie te same bloki. W trakcie postoju niczego nie rusza, więc światło włączone ręcznie zostaje. Działają dalej: antena, baterie, zawieszenia, survival kit oraz generator i silnik H2 według swoich progów.
+
+`Ignore` w nazwie wyklucza blok z każdej z tych trzech rzeczy.
 
 ## Inne automaty na łaziku
 

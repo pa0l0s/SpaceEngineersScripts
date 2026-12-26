@@ -50,6 +50,10 @@ namespace ScriptingClass
         const double EcoSafeClimb = 8;         // obstacle needs a faster climb than this: brakes on, nose up, full climb
         const double GyroGain = 1.0, GyroMaxRate = 0.3;  // rad/s per rad of error, max rad/s
         const double AssistRate = 0.12, AssistDelay = 0.6;  // asyst: max rad/s back to level; s after the pilot lets go
+        static readonly bool AssistAvoid = true;   // asyst: obstacle ahead along the flight path = lift thrusters climb over it
+        const double AssistClearance = 60;     // m above obstacles ahead
+        const double AssistLookSec = 15;       // obstacles closer than this many seconds of flight count
+        const double AssistMaxClimb = 20;      // m/s, fastest climb it commands
         const double EcoTurnRate = 3;          // deg/s the ECO heading may turn (gentle, no swinging)
         const double AttitudeSign = -1;        // SE gyro override polarity; flip if the ship turns away     // m, far enough that the RC never brakes for it
         const double HeadingDeadbandDeg = 2;   // move the waypoint only when the sun bearing changes more
@@ -93,6 +97,10 @@ namespace ScriptingClass
         IMyShipController _pit;
         readonly List<IMySolarPanel> _panels = new List<IMySolarPanel>();
         readonly List<IMyThrust> _thr = new List<IMyThrust>();
+        readonly List<double> _thrMW = new List<double>(), _pRated = new List<double>();   // per block, from Refresh
+        readonly List<int> _pAxis = new List<int>();   // panel normal along RC axis 0 up, 2 forward, 4 right; -1 none
+        bool _gone;   // a key block was destroyed / removed: Recompile
+        double _msSum, _msAvg, _msFull; int _msN; bool _fullPrev; string _load = "";
         readonly List<IMyThrust> _lift = new List<IMyThrust>();
         readonly List<IMyThrust> _horiz = new List<IMyThrust>();
         readonly List<IMyBatteryBlock> _bats = new List<IMyBatteryBlock>();
@@ -198,32 +206,53 @@ namespace ScriptingClass
             if (arg.Length > 0) Command(arg);
             _run++;
             _time += Runtime.TimeSinceLastRun.TotalSeconds;
-            // Blocks again every 15 s; every 2 s while a rebuilt key block is missing.
-            if (_run % 90 == 0 || (_run % 12 == 0 && KeyBlockGone())) Refresh();
+            // Blocks are looked up only at compile (or "refresh"): a rebuilt ship needs Recompile.
+            if (!_gone && _run % 12 == 0 && KeyBlockGone()) { _gone = true; _missing = "zmiana statku - Recompile\n" + _missing; }
+            // Load meter: LastRunTimeMs is the previous run. Average over 60 runs (10 s) =
+            // what the server pays; a full tick = what every run cost before the parked mode.
+            double ms = Runtime.LastRunTimeMs;
+            _msSum += ms; if (++_msN >= 60) { _msAvg = _msSum / _msN; _msSum = 0; _msN = 0; }
+            if (_fullPrev) _msFull = _msFull <= 0 ? ms : _msFull * 0.8 + ms * 0.2;
+            _fullPrev = false;
+            bool sec = _run % 6 == 0;
+            // Parked (stop / landed / docked, no assist, standing still): the whole tick once a
+            // second - less load on the server; commands still act at once.
+            // Not with an enemy / pending sound, nor docked with a pilot in the seat (batteries must leave Recharge at once).
+            if (!sec && arg.Length == 0 && _undockRun < 0 && (_st == St.Off || _st == St.Landed) && !_assist && (_docked || _speed < 2)
+                && !_enemy && _tgtN == 0 && !_soundPending && !(_docked && Pilot()))
+            {
+                Echo(_text); Echo(_load);
+                return;
+            }
+            _fullPrev = true;
 
-            DockTick();
+            if (sec || _undockRun >= 0 || _docked) DockTick();
+            if (_run % (_enemy ? 2 : 6) == 0) EnemyTick();   // before ChaseTick: flee starts in the same tick; no enemy = once a second
             if (_rc != null && !_rc.Closed)
             {
-                Measure();
+                Measure(sec);
                 if (_run % 6 == 0) { SolveSun(); if (_st == St.Chase) ChaseTick(); }
                 if (_st == St.Descend || _st == St.Flare) LandTick();
                 if ((_st == St.Chase && TerrainFollow) || _st == St.Descend || _st == St.Flare) ScanTerrain();   // down camera = real ground while landing   // every run, limited by the camera's charge
                 if (_st == St.Chase && _eco) EcoFly();
                 if (_assist) AssistTick();
+                if (_avoid && !_assist) AvoidFree();
                 Chutes();
             }
-            else if (_st != St.Off)
+            else if (_st != St.Off || _assist)
             {
                 // RC destroyed or removed: hand control back at once.
-                ReleaseAll(); _st = St.Off; _status = "brak RC - stop";
+                AssistOff(); ReleaseAll(); _st = St.Off; _status = "brak RC - stop";
             }
-            if (_run % 2 == 0) EnemyTick();
             Alarm(_enemy ? AEnemy : _st == St.Chase && _alarm ? ALowBat : _noAmmo ? AAmmo : _st == St.Descend || _st == St.Flare ? ALand : 0);
             if (_run % 6 == 0) { GenTick(); EngineTick(); Show(); }
-            if (_keys != null && _run % 2 == 0) KeyLegendDraw(_keys);   // 3x a second: the active word pulses
-            if (_extra.Count > 0 && _run % 2 == 0) HudTarget(_extra[0]);
+            // Every sprite change is sent to each player nearby: 3x a second only with an enemy.
+            int hz = _enemy || _tgtN > 0 ? 2 : 6;
+            if (_keys != null && _run % hz == 0) KeyLegendDraw(_keys);   // the active word pulses
+            if (_extra.Count > 0 && _run % hz == 0) HudTarget(_extra[0]);
             Echo(_text);   // the PB clears Echo every run
-            Echo("Runtime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
+            if (sec) _load = "Runtime sr. " + _msAvg.ToString("0.000") + " ms, pelny cykl " + _msFull.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount;
+            Echo(_load);
         }
 
         void Command(string arg)
@@ -251,6 +280,7 @@ namespace ScriptingClass
 
         void SetState(St s)
         {
+            if (s != St.Off && s != St.Landed) AssistOff();   // its overrides must not reset the autopilot's
             if (s == St.Descend && _st != St.Flare)
             {
                 EcoOff();   // brakes back on: dampeners must stop the forward speed
@@ -384,6 +414,7 @@ namespace ScriptingClass
 
         void Refresh()
         {
+            _gone = false; _litN = -1;
             _rc = null; _pit = null; _sound = null; _cons.Clear(); _ctrl.Clear();
             _panels.Clear(); _thr.Clear(); _bats.Clear(); _lights.Clear(); _chutes.Clear(); _turrets.Clear();
             _sensors.Clear(); _gears.Clear(); _screens.Clear(); _cams.Clear(); _gyros.Clear(); _prod.Clear(); _gens.Clear(); _tanks.Clear(); _inv.Clear(); _genKnown = false; _h2e.Clear(); _engKnown = false;
@@ -471,6 +502,24 @@ namespace ScriptingClass
                 if (_camF == null && Vector3D.Dot(d, _rc.WorldMatrix.Forward) > 0.9) { _camF = c; c.EnableRaycast = true; }
                 else if (_camD == null && Vector3D.Dot(d, _rc.WorldMatrix.Down) > 0.9) { _camD = c; c.EnableRaycast = true; }
             }
+            _thrMW.Clear();
+            for (int i = 0; i < _thr.Count; i++) _thrMW.Add(ThrMW(_thr[i]));
+            _pRated.Clear(); _pAxis.Clear();
+            for (int i = 0; i < _panels.Count; i++)
+            {
+                var p = _panels[i];
+                _pRated.Add(PanelRatedMW(p));
+                int ax = -1;
+                if (_rc != null && p.CubeGrid != _rc.CubeGrid) ax = -2;   // on a rotor / hinge: axis each time
+                else if (_rc != null)
+                {
+                    var m = _rc.WorldMatrix; Vector3D n = p.WorldMatrix.Forward;
+                    if (Math.Abs(Vector3D.Dot(n, m.Up)) > 0.9) ax = 0;
+                    else if (Math.Abs(Vector3D.Dot(n, m.Forward)) > 0.9) ax = 2;
+                    else if (Math.Abs(Vector3D.Dot(n, m.Right)) > 0.9) ax = 4;
+                }
+                _pAxis.Add(ax);
+            }
             _missing = "";
             if (_rc == null) _missing += "brak Remote Control\n";
             else if (TerrainFollow && _camF == null) _missing += "brak kamery do przodu\n";
@@ -483,7 +532,8 @@ namespace ScriptingClass
         // Measurements: gravity, altitude, mass, power
         // =====================================================================
 
-        void Measure()
+        // full = also mass, batteries, consumption (once a second is enough for those).
+        void Measure(bool full = true)
         {
             var g = _rc.GetNaturalGravity();
             _hasGrav = g.LengthSquared() > 0.01;
@@ -495,11 +545,14 @@ namespace ScriptingClass
             _rc.TryGetPlanetElevation(MyPlanetElevation.Surface, out _altSurface);
             _rc.TryGetPlanetElevation(MyPlanetElevation.Sealevel, out _altSea);
             _rc.TryGetPlanetPosition(out _center);
-            var sm = _rc.CalculateShipMass();
-            _mass = sm.PhysicalMass;
-            double felt = sm.PhysicalMass - sm.BaseMass;
-            if (felt > 5) _invMult = MathHelper.Clamp((sm.TotalMass - sm.BaseMass) / felt, 1, 100);   // empty ship: keep the last one
-            _cargo = Math.Max(0, sm.TotalMass - sm.BaseMass);   // kg of items, as the inventory shows
+            if (full || _mass <= 0)
+            {
+                var sm = _rc.CalculateShipMass();
+                _mass = sm.PhysicalMass;
+                double felt = sm.PhysicalMass - sm.BaseMass;
+                if (felt > 5) _invMult = MathHelper.Clamp((sm.TotalMass - sm.BaseMass) / felt, 1, 100);   // empty ship: keep the last one
+                _cargo = Math.Max(0, sm.TotalMass - sm.BaseMass);   // kg of items, as the inventory shows
+            }
             _tiltDeg = MathHelper.ToDegrees(Math.Acos(MathHelper.Clamp(Vector3D.Dot(_rc.WorldMatrix.Up, _up), -1, 1)));
 
             // Lift = thrusters pushing up against gravity; horizontal = pushing sideways.
@@ -511,7 +564,7 @@ namespace ScriptingClass
                 var t = _thr[i];
                 if (t.Closed || !t.IsFunctional) continue;
                 double d = Vector3D.Dot(t.WorldMatrix.Backward, _up);
-                double mw = ThrMW(t);
+                double mw = _thrMW[i];
                 // Measured in game: an atmospheric thruster's power follows the thrust it
                 // actually gives (kN), not its % of the thinned-air maximum - so thin air
                 // cuts the reserve, not the efficiency.
@@ -528,6 +581,7 @@ namespace ScriptingClass
             double weight = _mass * g.Length();
             _weight = weight; _liftRated = liftRated;
             _hoverMW = liftMax > 0 && liftRated > 0 ? liftMWMax * weight / liftRated : 0;
+            if (!full) return;
 
             double stored = 0, bin = 0, bout = 0; _batMax = 0;
             for (int i = 0; i < _bats.Count; i++)
@@ -540,11 +594,8 @@ namespace ScriptingClass
             // Real balance = change of stored energy over the last 30 s (covers every
             // consumer and the charging loss). Until enough samples: input x 0.8 - output.
             _batNet = bin * 0.8 - bout;
-            if (_run % 6 == 0)
-            {
-                _eT.Enqueue(_time); _eE.Enqueue(stored);
-                while (_eT.Count > 31) { _eT.Dequeue(); _eE.Dequeue(); }
-            }
+            _eT.Enqueue(_time); _eE.Enqueue(stored);
+            while (_eT.Count > 31) { _eT.Dequeue(); _eE.Dequeue(); }
             if (_eT.Count >= 6 && _time - _eT.Peek() > 4)
                 _batNet = (stored - _eE.Peek()) * 3600 / (_time - _eT.Peek());
             _batPct = _batMax > 0 ? stored / _batMax : 0;
@@ -601,24 +652,26 @@ namespace ScriptingClass
             double[] sum = new double[6];
             int[] cnt = new int[6];
             double top = 0;   // best roof panel = the one nothing shades
+            Vector3D com = _rc.CenterOfMass;
             for (int i = 0; i < _panels.Count; i++)
             {
                 var p = _panels[i];
                 if (p.Closed || !p.IsFunctional) continue;
-                double rated = PanelRatedMW(p);
+                double rated = _pRated[i];
                 _solarRatedMW += rated;
                 if (!p.IsWorking) continue;
-                _solarMW += p.MaxOutput;
-                Vector3D n = p.WorldMatrix.Forward;
-                Vector3D off = p.GetPosition() - _rc.CenterOfMass;
-                for (int k = 0; k < 6; k += 2)
+                double outMW = p.MaxOutput;
+                _solarMW += outMW;
+                int k = _pAxis[i];
+                if (k == -2)
                 {
-                    if (Math.Abs(Vector3D.Dot(n, axis[k])) < 0.9) continue;
-                    int side = Vector3D.Dot(off, axis[k]) >= 0 ? k : k + 1;
-                    sum[side] += p.MaxOutput / rated; cnt[side]++;
-                    if (side == 0) top = Math.Max(top, p.MaxOutput / rated);
-                    break;
+                    Vector3D n = p.WorldMatrix.Forward;
+                    for (int a = 0; a < 6 && k < 0; a += 2) if (Math.Abs(Vector3D.Dot(n, axis[a])) > 0.9) k = a;
                 }
+                if (k < 0) continue;
+                int side = Vector3D.Dot(p.GetPosition() - com, axis[k]) >= 0 ? k : k + 1;
+                sum[side] += outMW / rated; cnt[side]++;
+                if (side == 0) top = Math.Max(top, outMW / rated);
             }
             double[] r = new double[6];
             for (int k = 0; k < 6; k++) r[k] = cnt[k] > 0 ? sum[k] / cnt[k] : 0;
@@ -1025,12 +1078,19 @@ namespace ScriptingClass
             bool locked = _docked;
             for (int i = 0; i < _gears.Count; i++) if (!_gears[i].Closed && _gears[i].IsLocked) locked = true;
             bool input = c != null && (c.RotationIndicator.LengthSquared() > 1e-4 || Math.Abs(c.RollIndicator) > 0.01);
+            if (AssistAvoid && !locked && _hasGrav) Avoid(); else if (_avoid) AvoidFree();
             if (input || locked || !_hasGrav) _assistQuiet = _time;
             if (_time - _assistQuiet < AssistDelay) { AssistFree(); return; }
             Vector3D f = _rc.WorldMatrix.Forward - _up * Vector3D.Dot(_rc.WorldMatrix.Forward, _up);
             if (f.LengthSquared() < 0.01) f = _rc.WorldMatrix.Up - _up * Vector3D.Dot(_rc.WorldMatrix.Up, _up);   // nose straight up/down
             Attitude(Vector3D.Normalize(f), 0, AssistRate);
             _assistHold = true;
+        }
+
+        bool Pilot()
+        {
+            for (int i = 0; i < _ctrl.Count; i++) if (!_ctrl[i].Closed && _ctrl[i].IsUnderControl) return true;
+            return false;
         }
 
         void AssistFree()
@@ -1041,9 +1101,55 @@ namespace ScriptingClass
                 if (!_gyros[i].Closed) { _gyros[i].GyroOverride = false; _gyros[i].Pitch = _gyros[i].Yaw = _gyros[i].Roll = 0; }
         }
 
+        // Obstacle ahead along the flight path (forward camera, same rays as the autopilot):
+        // the lift thrusters climb fast enough to pass AssistClearance over it, then hold
+        // the height 2 s and hand the thrusters back. The pilot keeps steering.
+        bool _avoid; double _avoidT;
+
+        void Avoid()
+        {
+            var v = _rc.GetShipVelocities().LinearVelocity;
+            Vector3D h = v - _up * Vector3D.Dot(v, _up);
+            double hs = h.Length(), need = 0;
+            if (hs > 10)
+            {
+                _wpDir = h / hs;
+                ScanTerrain();
+                Vector3D pos = _rc.GetPosition();
+                double rShip = Vector3D.Distance(pos, _center);
+                for (int i = 0; i < _hits.Count; i++)
+                {
+                    Vector3D o = _hits[i] - pos;
+                    double d = Vector3D.Dot(o, _wpDir);
+                    if (d <= 0 || d > hs * AssistLookSec) continue;
+                    o -= _wpDir * d + _up * Vector3D.Dot(o, _up);
+                    if (o.LengthSquared() > 150 * 150) continue;   // seen before a turn: off the flight path now
+                    double up = Vector3D.Distance(_hits[i], _center) + AssistClearance - rShip;
+                    if (up > 0) need = Math.Max(need, up * hs / Math.Max(d, hs));   // m/s to be over it in time
+                }
+            }
+            if (need > 0)
+            {
+                if (!_avoid) _status = "asyst: teren z przodu - wznosi";
+                _avoid = true; _avoidT = _time;
+                LiftHold(Math.Min(need * 1.3 + 1, AssistMaxClimb));
+            }
+            else if (_avoid && _time - _avoidT > 2) { AvoidFree(); _status = "asyst: teren czysty"; }
+            else if (_avoid) LiftHold(0);   // hold the height
+        }
+
+        void AvoidFree()
+        {
+            if (!_avoid) return;
+            _avoid = false;
+            // All of them: a thruster may have left _lift (tilt, damage) still holding the override.
+            for (int i = 0; i < _thr.Count; i++) if (!_thr[i].Closed) _thr[i].ThrustOverridePercentage = 0;
+        }
+
         void AssistOff()
         {
             if (!_assist) return;
+            AvoidFree();
             AssistFree();
             _assist = false;
             _status = "asyst wylaczony";
@@ -1256,7 +1362,7 @@ namespace ScriptingClass
             else if (_st == St.Chase) c = _eco ? (_high ? ColEcoHigh : ColEcoLow) : (_high ? ColAutoHigh : ColAutoLow);
             else c = _assist ? ColAssist : ColStop;
             uint key = c.PackedValue ^ (uint)(iv * 10) << 24 ^ (uint)len;
-            if (key == _litKey && _lights.Count == _litN && _run % 90 != 1) return;
+            if (key == _litKey && _lights.Count == _litN) return;
             _litKey = key; _litN = _lights.Count;
             for (int i = 0; i < _lights.Count; i++)
             {

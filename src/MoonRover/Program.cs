@@ -16,16 +16,17 @@ namespace ScriptingClass
         /// Copy code from here
 
         // MoonRover - by Paolo
-        // Cockpit HUD (sprites) for "Moon Rover 1" + O2/H2 generator and hydrogen
-        // engine control, same rules as SunChaser. See src/MoonRover/README.md.
+        // Cockpit HUD (sprites) for "Moon Rover 1 / V2" + O2/H2 generator and hydrogen
+        // engine control, block setup at start, suspension strength that follows the
+        // load, needless blocks off while nobody sits inside. See src/MoonRover/README.md.
         // Paste-ready copy: tools/pbmin.py.
-        // Arguments: h2 (engine by hand), gen (generator by hand), refresh.
+        // Arguments: h2 (engine by hand), gen (generator by hand), setup (block settings again), refresh.
 
         // ------- CONFIG -------
         static readonly bool GenControl = true; // O2/H2 generator: on when a tank type drops below GenOnPct, off when all are full
         const double GenOnPct = 0.30, GenOffPct = 0.98;
         static readonly bool H2Engine = true;   // hydrogen engine = backup: on below H2OnPct when the sun does not cover use,
-        const double H2OnPct = 0.30, H2OffPct = 0.60;   // off at H2OffPct or when the sun does; argument "h2" = on by hand
+        const double H2OnPct = 0.30, H2OffPct = 0.40;   // off at H2OffPct or when the sun does; argument "h2" = on by hand
         const double EngSunSec = 60;            // ... the sun has to cover the use this long (a short stop does not switch the engine off)
         const double IceReserveKg = 300;        // less ice than this is kept for oxygen: no more H2 is made from it ...
         const double EmergencyPct = 0.10;       // ... unless the battery is below this
@@ -35,6 +36,19 @@ namespace ScriptingClass
         // Cockpit screen numbers (-1 = leave that screen alone). Fighter cockpit: 0 top center, 1 top left, 2 top right, 3 keyboard.
         const int ScrDrive = 0, ScrEnergy = 1, ScrGas = 2, ScrSun = 3;
         const string IgnoreTag = "Ignore";      // a generator / engine with this in its name is not switched
+        static readonly bool Setup = true;      // at start and on "setup": switch the basic blocks on and write the settings below
+        const float AntennaRange = 2500;        // m
+        const float WheelHeight = -0.28f;       // m, height offset of every suspension (lower = the rover stands higher)
+        const float WheelPower = 100;           // %
+        const float FrictionFront = 40, FrictionRear = 50;  // %, rear = the last axle only
+        const float SteerDeg = 16;              // front axle steers this far, the others do not steer
+        static readonly bool FrontBrake = false;            // false = the front axle does not brake (the nose does not dive)
+        static readonly bool AutoStrength = true;           // suspension strength follows the load of each axle
+        const double SagTarget = 0.04;          // m, how far the load should press the wheels in: more = softer
+        const float StrengthMin = 15, StrengthMax = 100;    // %
+        static readonly bool ParkOff = true;    // nobody in a seat: gyros, lights, ore detector, air vents and projectors off
+        const double ParkSec = 5;               // ... after this time; back on when someone sits down
+        static readonly bool ParkBrake = true;  // nobody in a seat: hand brake on at once; the driver releases it (P)
         // Game values for the "engine minutes" estimate (change if the server changes them).
         const double IceToH2 = 20;              // L of H2 from 1 kg of ice
         const double EngLitersPerMJ = 100;      // L of H2 per MW and second (small engine: 0.5 MW = 50 L/s)
@@ -76,11 +90,25 @@ namespace ScriptingClass
         readonly List<Vector3D> _dark = new List<Vector3D>();   // normals of the wall panels without light
         double _sunT = -1e9, _sunUsedT = -1e9, _sunLit, _sunEl;   // _sunEl: height (rad) from the roof panel alone
         double _msAvg;
+        // chassis and parking
+        readonly List<List<IMyMotorSuspension>> _axles = new List<List<IMyMotorSuspension>>();   // front to rear
+        readonly List<double> _sag = new List<double>();   // m, per axle: sum of the samples
+        readonly List<IMyShipController> _seats = new List<IMyShipController>();
+        readonly List<IMyShipConnector> _conns = new List<IMyShipConnector>();
+        readonly List<IMyFunctionalBlock> _idle = new List<IMyFunctionalBlock>();   // can be off while nobody drives
+        readonly List<long> _offIds = new List<long>();   // switched off by ParkTick, kept in Storage
+        bool _frontIgn;   // the steering axle in front has the Ignore tag: none of the others is the front one
+        bool _used;       // someone sat inside at the last look
+        bool _parked, _over;   // _over: full strength and still pressed in deep
+        int _sagN; double _rideMass, _leftT = -1; string _ride = "";
 
         public Program()
         {
             Runtime.UpdateFrequency = UpdateFrequency.Update10;
             Refresh();
+            LoadParked();
+            _used = Used();   // the brake reacts to someone leaving, not to a restart of an empty rover
+            Configure();
         }
 
         // One small step per run; the whole cycle takes 6 runs = 1 second.
@@ -88,6 +116,7 @@ namespace ScriptingClass
         {
             arg = (arg ?? "").Trim().ToLowerInvariant();
             if (arg == "refresh") Refresh();
+            else if (arg == "setup") { Refresh(); Configure(); }
             else if (arg == "h2") { _engForce = !_engForce; _engKnown = true; if (!_engForce) _engOn = false; }   // off: auto decides again
             else if (arg == "gen") { _genOn = !_genOn; _genKnown = true; }
             _time += Runtime.TimeSinceLastRun.TotalSeconds;
@@ -95,6 +124,7 @@ namespace ScriptingClass
             if ((u & UpdateType.Update10) != 0)
             {
                 _run++;
+                ParkTick();   // every run: getting in and out again within a second must not be missed
                 switch (_run % 6)
                 {
                     case 0:
@@ -106,7 +136,7 @@ namespace ScriptingClass
                         GenTick();
                         break;
                     case 2: EngineTick(); BuildText(); break;
-                    case 3: if (_sEnergy != null) HudEnergy(_sEnergy); break;
+                    case 3: RideTick(); if (_sEnergy != null) HudEnergy(_sEnergy); break;
                     case 4: if (_sGas != null) HudGas(_sGas); break;
                     case 5: SunTick(); if (_sSun != null) HudSun(_sSun); break;
                 }
@@ -126,12 +156,14 @@ namespace ScriptingClass
         {
             _pit = null; _sDrive = _sEnergy = _sGas = _sSun = null;
             _bats.Clear(); _prod.Clear(); _panels.Clear(); _h2e.Clear(); _gens.Clear(); _tanks.Clear(); _inv.Clear(); _wheels.Clear();
+            _seats.Clear(); _conns.Clear(); _idle.Clear();
             _tmp.Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
             for (int i = 0; i < _tmp.Count; i++)
             {
                 var b = _tmp[i];
                 if (b.HasInventory) _inv.Add(b);
+                var seat = b as IMyShipController; if (seat != null) _seats.Add(seat);
                 var c = b as IMyCockpit;
                 if (c != null) { if (c.SurfaceCount > 0 && (_pit == null || c.IsMainCockpit)) _pit = c; continue; }
                 var bat = b as IMyBatteryBlock; if (bat != null) { _bats.Add(bat); continue; }
@@ -145,7 +177,9 @@ namespace ScriptingClass
                 }
                 var gen = b as IMyGasGenerator; if (gen != null) { _gens.Add(gen); continue; }
                 var tank = b as IMyGasTank; if (tank != null) { _tanks.Add(tank); continue; }
-                var w = b as IMyMotorSuspension; if (w != null) _wheels.Add(w);
+                var w = b as IMyMotorSuspension; if (w != null) { _wheels.Add(w); continue; }
+                var con = b as IMyShipConnector; if (con != null) { _conns.Add(con); continue; }
+                if (b is IMyGyro || b is IMyLightingBlock || b is IMyOreDetector || b is IMyAirVent || b is IMyProjector) _idle.Add((IMyFunctionalBlock)b);
             }
             _missing = "";
             if (_pit == null) _missing += "brak kokpitu z ekranami\n";
@@ -153,6 +187,7 @@ namespace ScriptingClass
             var sp = _pit as IMyTextSurfaceProvider;
             _sDrive = Screen(sp, ScrDrive); _sEnergy = Screen(sp, ScrEnergy);
             _sGas = Screen(sp, ScrGas); _sSun = Screen(sp, ScrSun);
+            BuildAxles();
             CountItems();
         }
 
@@ -325,6 +360,162 @@ namespace ScriptingClass
         double EngineMin { get { return _engMaxMW > 0 ? (_h2Liters + (_genAny ? Math.Max(0, _iceKg - (_o2Fill >= 0 ? IceReserveKg : 0)) * IceToH2 : 0)) / (_engMaxMW * EngLitersPerMJ) / 60 : 0; } }
 
         // =====================================================================
+        // Block setup, chassis, parking
+        // =====================================================================
+
+        // Wheels at the same place along the rover = one axle. Suspensions with the Ignore tag are left out.
+        void BuildAxles()
+        {
+            _axles.Clear(); _sag.Clear(); _sagN = 0; _frontIgn = false;
+            if (_pit == null) return;
+            var at = new List<double>(); double ign = double.MinValue;
+            for (int i = 0; i < _wheels.Count; i++)
+            {
+                double x = Vector3D.Dot(_wheels[i].GetPosition() - _pit.GetPosition(), _pit.WorldMatrix.Forward);
+                if (!Managed(_wheels[i])) { if (_wheels[i].Steering) ign = Math.Max(ign, x); continue; }
+                int k = 0;
+                while (k < at.Count && at[k] > x + 0.3) k++;
+                if (k == at.Count || at[k] < x - 0.3) { at.Insert(k, x); _axles.Insert(k, new List<IMyMotorSuspension>()); _sag.Add(0); }
+                _axles[k].Add(_wheels[i]);
+            }
+            _frontIgn = at.Count > 0 && ign > at[0] + 0.3;
+        }
+
+        // Every value is written only when it differs: each write goes to all players.
+        void Configure()
+        {
+            if (!Setup) return;
+            for (int i = 0; i < _tmp.Count; i++)
+            {
+                if (!Managed(_tmp[i])) continue;
+                var ant = _tmp[i] as IMyRadioAntenna;
+                if (ant != null)
+                {
+                    On(ant);
+                    if (Math.Abs(ant.Radius - AntennaRange) > 1) ant.Radius = AntennaRange;
+                    if (!ant.EnableBroadcasting) ant.EnableBroadcasting = true;
+                }
+                var bat = _tmp[i] as IMyBatteryBlock;
+                if (bat != null) { On(bat); if (bat.ChargeMode != ChargeMode.Auto) bat.ChargeMode = ChargeMode.Auto; }
+                var tank = _tmp[i] as IMyGasTank;
+                if (tank != null) { On(tank); if (tank.Stockpile) tank.Stockpile = false; }
+                if (_tmp[i] is IMySolarPanel || _tmp[i] is IMyShipConnector || _tmp[i] is IMyMotorSuspension || _tmp[i].BlockDefinition.TypeIdString.Contains("SurvivalKit")) On(_tmp[i] as IMyFunctionalBlock);
+                if (!_parked && (_tmp[i] is IMyGyro || _tmp[i] is IMyOreDetector || _tmp[i] is IMyAirVent)) On(_tmp[i] as IMyFunctionalBlock);
+            }
+            for (int a = 0; a < _axles.Count; a++)
+            {
+                bool front = a == 0 && !_frontIgn; float fric = !front && a == _axles.Count - 1 ? FrictionRear : FrictionFront;
+                for (int i = 0; i < _axles[a].Count; i++)
+                {
+                    var w = _axles[a][i];
+                    if (!Managed(w)) continue;
+                    if (Math.Abs(w.Height - WheelHeight) > 0.002) w.Height = WheelHeight;
+                    if (Math.Abs(w.Power - WheelPower) > 0.5) w.Power = WheelPower;
+                    if (Math.Abs(w.Friction - fric) > 0.5) w.Friction = fric;
+                    if (front && Math.Abs(w.MaxSteerAngle - MathHelper.ToRadians(SteerDeg)) > 0.005) w.MaxSteerAngle = MathHelper.ToRadians(SteerDeg);
+                    if (w.Steering != front) w.Steering = front;
+                    if (w.Brake != (!front || FrontBrake)) w.Brake = !front || FrontBrake;
+                    if (!w.Propulsion) w.Propulsion = true;
+                    if (!w.AirShockEnabled) w.AirShockEnabled = true;
+                    if (!w.IsParkingEnabled) w.IsParkingEnabled = true;
+                }
+            }
+        }
+
+        static void On(IMyFunctionalBlock b) { if (b != null && !b.Enabled) b.Enabled = true; }
+
+        // The game does not tell how much force a % of strength gives, so the script measures how far
+        // the wheels are pressed in and moves the strength until that is SagTarget, for every axle.
+        void RideTick()
+        {
+            if (!AutoStrength) { _ride = "bez regulacji"; return; }
+            if (_pit == null || _pit.Closed || _axles.Count == 0) { _ride = "brak kol"; return; }
+            Vector3D g = _pit.GetNaturalGravity();
+            bool docked = false;
+            for (int i = 0; i < _conns.Count; i++) if (!_conns[i].Closed && _conns[i].Status == MyShipConnectorStatus.Connected) docked = true;
+            // Fast: air shock moves the wheels. Steep: the load is on one side. Docked: the connector carries it.
+            _ride = docked ? "zadokowany" : g.LengthSquared() < 0.01 ? "brak grawitacji" : _pit.GetShipSpeed() > 10 ? "za szybko" :
+                Vector3D.Dot(_pit.WorldMatrix.Up, -Vector3D.Normalize(g)) < 0.94 ? "za stromo" : "";
+            if (_ride.Length > 0) { _ride = "czeka: " + _ride; ClearSag(); return; }
+            for (int a = 0; a < _axles.Count; a++) { _sag[a] += Sag(_axles[a]); }
+            if (++_sagN < 4) return;
+
+            double mass = _pit.CalculateShipMass().PhysicalMass, load = _rideMass > 0 && mass > 0 ? mass / _rideMass : 1;
+            bool jump = Math.Abs(load - 1) > 0.05;   // cargo loaded / unloaded: first straight by mass, then by measuring
+            if (jump || _rideMass <= 0) _rideMass = mass;
+            _over = false;
+            for (int a = 0; a < _axles.Count; a++)
+            {
+                double x = _sag[a] / _sagN, s = 0; int n = 0;
+                for (int i = 0; i < _axles[a].Count; i++) if (Rolls(_axles[a][i])) { s += _axles[a][i].Strength; n++; }
+                if (n == 0 || double.IsNaN(x)) continue;   // no wheel to measure
+                s /= n;
+                if (s >= StrengthMax - 0.5 && x > SagTarget * 4) _over = true;
+                double k = jump ? load : Math.Abs(x - SagTarget) < SagTarget * 0.35 ? 1 : MathHelper.Clamp(Math.Sqrt(Math.Max(0, x / SagTarget)), 0.85, 1.2);
+                float to = (float)MathHelper.Clamp(s * k, StrengthMin, StrengthMax);
+                for (int i = 0; i < _axles[a].Count; i++)
+                    if (Rolls(_axles[a][i]) && Math.Abs(_axles[a][i].Strength - to) >= 0.5) _axles[a][i].Strength = to;
+            }
+            ClearSag();
+        }
+
+        void ClearSag() { for (int a = 0; a < _sag.Count; a++) _sag[a] = 0; _sagN = 0; }
+
+        // A working suspension with a wheel on it.
+        static bool Rolls(IMyMotorSuspension w) { return Managed(w) && w.IsFunctional && w.IsAttached && w.Top != null; }
+
+        // Mean way (m) the wheels of an axle are pressed in from their free position. NaN: no wheel to measure.
+        static double Sag(List<IMyMotorSuspension> axle)
+        {
+            double sum = 0; int n = 0;
+            for (int i = 0; i < axle.Count; i++)
+            {
+                var w = axle[i];
+                if (!Rolls(w)) continue;
+                sum += Vector3D.Dot(w.Top.GetPosition() - w.GetPosition(), w.WorldMatrix.Forward) - w.Height; n++;
+            }
+            return n > 0 ? sum / n : double.NaN;
+        }
+
+        // Once when the last person leaves: what is on goes off. Once when someone sits down: the same blocks back on.
+        // In between nothing is touched, so a light switched on by hand outside stays on.
+        void ParkTick()
+        {
+            bool used = Used();
+            if (_used && !used && ParkBrake && _pit != null && Managed(_pit) && _wheels.Count > 0 && !_pit.HandBrake) _pit.HandBrake = true;
+            _used = used;
+            if (used) _leftT = -1; else if (_leftT < 0) _leftT = _time;
+            if (used || !ParkOff)
+            {
+                if (!_parked) return;
+                for (int i = 0; i < _idle.Count; i++) if (_offIds.Contains(_idle[i].EntityId) && Managed(_idle[i])) On(_idle[i]);
+                _offIds.Clear(); _parked = false; Storage = "";
+                return;
+            }
+            if (_parked) return;
+            if (_time - _leftT < ParkSec) return;
+            _offIds.Clear();
+            for (int i = 0; i < _idle.Count; i++)
+                if (Managed(_idle[i]) && _idle[i].Enabled) { _offIds.Add(_idle[i].EntityId); _idle[i].Enabled = false; }
+            _parked = true; Storage = "P" + string.Join(",", _offIds);
+        }
+
+        bool Used()
+        {
+            for (int i = 0; i < _seats.Count; i++) if (!_seats[i].Closed && _seats[i].IsUnderControl) return true;
+            return false;
+        }
+
+        void LoadParked()   // Recompile or a loaded world while the rover stands empty
+        {
+            string t = Storage ?? "";
+            if (!t.StartsWith("P")) return;
+            _parked = true;
+            var ids = t.Substring(1).Split(',');
+            for (int i = 0; i < ids.Length; i++) { long id; if (long.TryParse(ids[i], out id)) _offIds.Add(id); }
+        }
+
+        // =====================================================================
         // Sun direction
         // =====================================================================
 
@@ -470,6 +661,15 @@ namespace ScriptingClass
             _sb.Append("Generator: ").Append(_genIgn ? "wl (tylko Ignore), automat: " : _genLit ? "wl, " : "wyl, ").Append(_genWhy).Append('\n');
             _sb.Append("O2 ").Append(Pct(_o2Fill)).Append(", H2 ").Append(Pct(_h2Fill)).Append(", lod ").Append(Kg(_iceKg)).Append('\n');
             _sb.Append("Silnik H2: ").Append(_engLit ? "wl " + Pw(_engMW) : "wyl").Append(_engIgn ? " (tylko Ignore), automat: " : ", ").Append(_engWhy).Append(", zapas ").Append(Dur(EngineMin)).Append('\n');
+            _sb.Append("Zawieszenie:");
+            for (int a = 0; a < _axles.Count; a++)
+            {
+                IMyMotorSuspension w = null;
+                for (int i = 0; i < _axles[a].Count && w == null; i++) if (Rolls(_axles[a][i])) w = _axles[a][i];
+                _sb.Append(a > 0 ? " / " : " ").Append(w != null ? w.Strength.ToString("0") + "%" : "brak kol");
+            }
+            _sb.Append(_over ? "  PRZECIAZONE" : "").Append(_ride.Length > 0 ? "  " + _ride : "").Append('\n');
+            if (_parked) _sb.Append("Postoj: wylaczone bloki: ").Append(_offIds.Count).Append('\n');
             _text = _sb.ToString();
         }
 
@@ -518,8 +718,8 @@ namespace ScriptingClass
             }
             else Txt(f, s, "brak grawitacji", w.Center.X, w.Y + h * 0.6f, w.Width * 0.8f, h * 0.14f, CGray, TextAlignment.CENTER);
             Txt(f, s, "kola " + on + "/" + _wheels.Count, w.X + w.Width * 0.03f, w.Y + h * 0.92f, cw * 0.9f, h * 0.13f, on < _wheels.Count ? CRed : CWhite, TextAlignment.LEFT);
-            if (_cargoPct >= 0)
-                Txt(f, s, "lad. " + Pct(_cargoPct), w.Right - w.Width * 0.03f, w.Y + h * 0.92f, cw * 0.9f, h * 0.13f, _cargoPct > 0.95 ? CYellow : CWhite, TextAlignment.RIGHT);
+            if (_over || _cargoPct >= 0)
+                Txt(f, s, _over ? "za ciezki!" : "lad. " + Pct(_cargoPct), w.Right - w.Width * 0.03f, w.Y + h * 0.92f, cw * 0.9f, h * 0.13f, _over ? CRed : _cargoPct > 0.95 ? CYellow : CWhite, TextAlignment.RIGHT);
             f.Dispose();
         }
 

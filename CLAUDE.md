@@ -29,7 +29,7 @@ cd src/<Project> && dotnet build <Project>.csproj -v minimal -nologo -p:LangVers
 python tools/pbmin.py src/<Project>/Program.cs
 ```
 
-- It takes the code between the copy markers and removes comments, indentation and blank lines. Comments inside the `// ------- CONFIG -------` block stay, so the settings are still explained in the game.
+- It takes the code between the copy markers and removes comments, indentation and blank lines. It also renames every `_field` identifier to a short name (`_a`, `_b`, most used first); `--no-rename` turns that off. Anything named `_x` must therefore be a script identifier, never an API member or something reached as `obj._x`. Comments inside the `// ------- CONFIG -------` block stay, so the settings are still explained in the game.
 - It writes `<script>.min.cs` next to the source and copies the result to the Windows clipboard. The README of each newer script tells the user to paste from the clipboard.
 - The PB accepts at most 100,000 characters, so large scripts (SunChaser is about 80 KB of source) depend on this step.
 - To check the minified version compiles: copy the project to a scratch folder, replace the code between the markers with the `.min.cs` content, and build it the same way.

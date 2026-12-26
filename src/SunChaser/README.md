@@ -66,7 +66,7 @@ Z `TerrainFollow = true` skrypt nie trzyma wysokości startu, tylko `Clearance` 
 
 Skrypt rysuje na 3 pierwszych ekranach głównego kokpitu (w Industrial Cockpit to 3 górne). Wyłączysz to przez `CockpitHud = false` w CONFIG, a `HudFirstSurface` przesuwa HUD na dalsze ekrany.
 
-Fotel z 1-2 ekranami (np. Suspended Control Seat) dostaje jeden wspólny widok z ikonkami: bateria i strzałka bilansu, słońce, pobór, wysokość, prędkość, kompas słońca. Pokazuje "chmura", gdy burza przygasi panele - statek leci wtedy wg zapamiętanego kierunku słońca (najwyżej `CloudMemorySec` = 10 min; tylko statki bez tylnej ściany). Po przebudowie kokpitu lub kamery skrypt sam znajduje nowy blok w kilka sekund.
+Fotel z 1-2 ekranami (np. Suspended Control Seat) dostaje jeden wspólny widok z ikonkami: bateria i strzałka bilansu, słońce, pobór, wysokość, prędkość, kompas słońca. Pokazuje "chmura", gdy burza przygasi panele - statek leci wtedy wg zapamiętanego kierunku słońca (najwyżej `CloudMemorySec` = 10 min; tylko statki bez tylnej ściany). Oszczędzanie serwera: bloki skrypt szuka tylko przy kompilacji; na postoju (STOP / wylądowany / zadokowany, bez asysty, statek stoi) cała praca 1x na sekundę zamiast 10x; baterie i masa liczone 1x/s; ekrany CEL i klawiatury oraz wieżyczki 1x/s, przy wrogu 3x/s. Po każdej przebudowie statku kliknij Recompile w PB (albo argument `refresh`). Gdy zniknie kluczowy blok (RC, kokpit, kamera, ekran, konektor), HUD pokaże na czerwono "zmiana statku - Recompile".
 
 - **Lewy - ENERGIA (ikonki):** bateria (ikona wypełnia się, %, strzałka bilansu w górę/w dół zmienia kolor, moc, czas do pełna / do progu lądowania), słońce, pobór (thrustery na tle całego statku), ładunek (masa towaru jak w inwentarzu i zapas w tonach towaru), gaz (ikona generatora świeci gdy włączony, czerwona bez lodu; O2 %, H2 %, lód).
 - **Środek - stan:** nazwa stanu (miga na czerwono przy alarmie), komunikat lub brak bloku, prędkość / zadana, wysokość.
@@ -94,6 +94,8 @@ W locie (auto lub ECO), gdy wieżyczka ma cel: statek przechodzi na wysoko i lec
 ## Asysta (argument `asyst`)
 
 Sterujesz sam (stan STOP). Gdy puścisz mysz i klawisze obrotu (Q/E), po `AssistDelay` (0,6 s) żyroskopy powoli (`AssistRate` 0,12 rad/s) prostują statek do pionu, kurs zostaje. Każdy ruch myszą lub Q/E od razu oddaje Ci żyroskopy. Nie działa z zablokowanym podwoziem i zadokowanym. `asyst` ponownie, `stop`, `start` lub `eco` wyłącza. HUD: tytuł ASYSTA, światła limonkowe (`ColAssist`).
+
+**Omijanie gór** (`AssistAvoid`): gdy lecisz szybciej niż 10 m/s, przednia kamera skanuje teren wzdłuż kierunku lotu (te same promienie co autopilot). Przeszkoda bliżej niż `AssistLookSec` (15 s lotu) = silniki nośne same wznoszą statek tak, żeby minąć ją `AssistClearance` (60 m) nad szczytem, najszybciej `AssistMaxClimb` (20 m/s). Kurs i prędkość dalej są Twoje. Po minięciu trzyma wysokość 2 s i oddaje silniki. Status: "asyst: teren z przodu - wznosi" / "asyst: teren czysty". Kamera widzi tylko w stożku przed nosem - lecąc bokiem lub tyłem nie ostrzega.
 
 ## Dokowanie (konektor)
 

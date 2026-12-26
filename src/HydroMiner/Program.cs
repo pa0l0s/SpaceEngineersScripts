@@ -22,9 +22,11 @@ namespace ScriptingClass
         // Arguments: asyst, kop, kamien, port, rozladuj, odlacz, stop, refresh.
 
         // ------- CONFIG -------
-        const double DigSpeed = 0.3;           // m/s down while drilling, fastest
-        const double DigYaw = 0.6;             // rad/s, the ship turns while drilling: cuts the rock left between the drills
+        const double DigSpeed = 0.2;           // m/s down while drilling, fastest
+        const double DigYaw = 0.4;             // rad/s, the ship turns while drilling: cuts the rock left between the drills
         const double DigPerRad = 0.5;          // m down per radian turned, at most (no turning = no sinking)
+        const double HurtMin = 0.05;           // a block that lost this share of its integrity since "kop" = damage: unload and land
+        static readonly bool HurtHud = true;   // damaged blocks: "Show on HUD" on, off again once repaired
         const double MaxDepth = 100;           // m below the ground, drill tips
         const double MinLiftRatio = 1.25;      // stop digging when lift / weight falls to this
         const double MaxFill = 0.95;           // ... or the cargo containers are this full
@@ -32,14 +34,27 @@ namespace ScriptingClass
         const double ReserveFactor = 1.3, ReserveMin = 0.25;
         const double H2Land = 0.15;            // hovering on its own with less H2 than this: lands
         static readonly bool DumpStone = false; // throw the stone out above ground and dig on; argument "kamien" switches it
-        const double DumpShare = 0.2;          // only when stone is at least this share of the cargo
+        const double DumpShare = 0.05;         // only when stone is at least this share of the cargo
+        const double DigOnShare = 0.2;         // back into the same shaft only when at least this share went out
         const double ApproachSpeed = 2;        // m/s down until the drills are 5 m above the ground
         const double UpSpeed = 2;              // m/s out of the shaft
         const double TopHeight = 15;           // m above the start point after digging
+        const double IceToH2 = 20;             // L of H2 from 1 kg of ice
+        const double IceSure = 0.8;            // this part of what the generators can make on the way counts as H2 for the return
+        const double TipMax = 10;              // degrees of tilt after the thrusters went off: uneven ground, up and land elsewhere
+        const double TipSec = 10;              // s of watching the tilt after landing
+        const int TipTries = 4;                // other places tried, then it stands with the thrusters running
         const double SideDist = 15;            // m aside from the shaft to land / throw stone
         const double WaitSec = 60;             // hover this long after digging, then land beside the shaft
-        // Port = connector of another ship, learned with "port" while connected to it by hand.
+        // Port = connector of another ship, learned while connected to it by hand: the first one by itself, another with "port".
+        static readonly bool AutoPort = true;
         static readonly bool AutoUnload = true;   // after digging fly to the port by itself, if one is saved
+        // After unloading back to the site and down the next shaft beside the last, until something ends the cycle.
+        static readonly bool AutoCycle = true;
+        const double ShaftStep = 12;           // m between shaft axes (a shaft is about 10.8 m wide)
+        const int MaxShafts = 20;
+        const double H2Next = 0.7;             // tank level needed to go back for the next shaft
+        const double MinOre = 100;             // kg of ore or ice (not stone) a shaft must give, or the cycle ends
         const double PortHeight = 100;         // m, flight height above the start and the port, whichever is higher
         const double PortBack = 40;            // m behind the port: down here, then straight in
         const double CrossSpeed = 30, PortRange = 5000;   // m/s; m, farther ports are refused
@@ -49,6 +64,8 @@ namespace ScriptingClass
         const double ScanRange = 2000;         // m, camera ray length
         static readonly bool Setup = true;     // set blocks up at start / refresh (skips blocks with "Ignore" in the name)
         const float RadioRange = 5000;         // m, antenna and beacon
+        static readonly bool GyroByMass = true;   // gyro power follows the mass: 100% at the heaviest load, less when empty
+        const double GyroMin = 0.25;           // never weaker than this
         const double AttitudeSign = -1;        // SE gyro override polarity; flip if the ship tips over
         static readonly bool CockpitHud = true;
         // Cockpit screens: state, cargo, flight, keyboard, fuel, shaft (-1 = off).
@@ -102,6 +119,13 @@ namespace ScriptingClass
         Vector3D _axP, _axU, _goal;
         double _s, _off;                           // height of _p along the axis from the start point; m off the axis
         double _gs, _minS, _progS, _progT, _backS, _stuckS, _arriveT;
+        // cycle
+        bool _cycle, _home, _okEnd;
+        string _cycEnd = "";
+        int _shafts, _place;
+        double _pureKg, _found;                    // kg of ore + ice aboard; dug in this shaft
+        Vector3D _siteP, _siteR, _next;            // first start point, direction of the row, next start point
+        readonly List<Vector3D> _holes = new List<Vector3D>();
         bool _drilling, _resume, _landNext, _lost, _wiggle, _dump = DumpStone, _parked;
         int _tries, _stalls;
         double _landT, _digT, _kopT = -1, _landY, _clrT, _rockS, _downT, _stillT = -1, _dumpKg, _dumpT;
@@ -110,7 +134,7 @@ namespace ScriptingClass
         {
             Runtime.UpdateFrequency = UpdateFrequency.Update10;
             for (int i = 0; i < 6; i++) _grp[i] = new List<IMyThrust>();
-            if (!string.IsNullOrEmpty(Storage)) { _dump = Storage.StartsWith("1"); LoadPort(Storage); }
+            if (!string.IsNullOrEmpty(Storage)) { _dump = Storage.StartsWith("1"); var a = Storage.Split('#'); LoadPort(a[0]); LoadMarks(a); }
             Refresh();
             Halt("");   // reloaded in the middle of digging: drills off, no overrides, dampeners on
         }
@@ -125,7 +149,9 @@ namespace ScriptingClass
                 Put(b, m.Translation); Put(b, m.Forward); Put(b, m.Up); Put(b, _portL); Put(b, _portF); Put(b, _portBox);
                 b.Append('|').Append((long)_ownKg).Append('|').Append((long)_ownCargo).Append('|').Append((long)(_cargoF * 1e6));
                 Put(b, _gridF); Put(b, _gridU);
+                if (!_oldLoad) b.Append("|2");
             }
+            foreach (long id in _marked) b.Append('#').Append(id);
             Storage = b.ToString();
         }
 
@@ -137,8 +163,9 @@ namespace ScriptingClass
             _msSum += Runtime.LastRunTimeMs;
             if (++_msN >= 60) { _msAvg = _msSum / _msN; _msSum = 0; _msN = 0; }
             bool sec = _run % 6 == 0;
+            if (sec && HurtHud) Marks();
             // Standing still with nothing to steer: work once a second only.
-            if (!sec && arg.Length == 0 && !_assist && _kopT < 0 && (_st == St.Off || (_st == St.Landed && !PilotKeys()))) { Echo(_text); return; }
+            if (!sec && arg.Length == 0 && !_assist && !_handDump && _kopT < 0 && (_st == St.Off || (_st == St.Landed && _watchT < 0 && !PilotKeys()))) { Echo(_text); return; }
 
             if (_pit == null || _pit.Closed)
             {
@@ -148,10 +175,15 @@ namespace ScriptingClass
             if (_pit != null && !_pit.Closed)
             {
                 Measure(sec || arg.Length > 0);
+                // Docked by hand and no port known yet: this is the port.
+                if (AutoPort && sec && !_hasPort && _st == St.Off && _con != null && !_con.Closed && _con.Status == MyShipConnectorStatus.Connected) SavePort();
                 if (arg.Length > 0) Command(arg);
                 if (_kopT >= 0 && PilotKeys()) Halt("start anulowany - sterujesz ty");
                 if (_kopT >= 0 && _time >= _kopT) { bool pt = _kopPort; _kopT = -1; _kopPort = false; Measure(true); if (pt) StartPort(); else StartDig(); if (_st == St.Off && _speed < 0.4) Park(); }
                 if (_st != St.Off) AutoTick(sec);
+                if (sec) IceTick();
+                if (_left && sec) LeftTick();
+                if (_handDump) { if (_docked || (_st != St.Off && _st != St.Landed)) HandEnd(""); else DumpTick(sec); }
                 if (_assist) AssistTick();
             }
             if (sec) Show();
@@ -178,6 +210,9 @@ namespace ScriptingClass
                     }
                     break;
                 case "kamien": _dump = !_dump; _status = _dump ? "kamien: wyrzucam nad ziemia" : "kamien: zabieram";
+                    if (_handDump) HandEnd("kamien: zabieram");
+                    // The pilot flies or the ship stands: out with it right here.
+                    else if (_dump && (_st == St.Off || _st == St.Landed) && _kopT < 0 && !_docked && _stoneKg >= 1) { _handDump = true; _dumpKg = _stoneKg; _dumpT = _time; _status = "wyrzucam kamien tutaj"; }
                     if (!_dump && (_st == St.Dump || (_st == St.Side && !_landNext))) { ThrowOut(false); Refineries(true); _st = St.Wait; _arriveT = _time; }
                     break;
                 case "asyst": case "assist":
@@ -192,7 +227,7 @@ namespace ScriptingClass
         // Everything back to the pilot: no override, drills off, thrusters and dampeners on.
         void Halt(string why)
         {
-            _st = St.Off; _kopT = -1; _toPort = _kopPort = false; Stock(false);
+            _handDump = _hop = _hold = false; _watchT = -1; _st = St.Off; _kopT = -1; _toPort = _kopPort = _cycle = _home = false; Stock(false);
             Drills(false); ThrowOut(false); Refineries(true); Unpark();
             for (int i = 0; i < _thr.Count; i++) if (!_thr[i].Closed) _thr[i].ThrustOverridePercentage = 0;
             GyroFree();
@@ -233,8 +268,8 @@ namespace ScriptingClass
         void Refresh()
         {
             _pit = null; _camF = _camD = null; _con = null;
-            _ctrl.Clear(); _thr.Clear(); _gyros.Clear(); _drills.Clear(); _boxes.Clear(); _cons.Clear(); _refs.Clear();
-            _bats.Clear(); _tanks.Clear(); _gens.Clear(); _inv.Clear(); _tmp.Clear();
+            _ctrl.Clear(); _thr.Clear(); _gyros.Clear(); _drills.Clear(); _boxes.Clear(); _cons.Clear(); _refs.Clear(); _guns.Clear();
+            _bats.Clear(); _tanks.Clear(); _gens.Clear(); _genLps.Clear(); _genIce.Clear(); _inv.Clear(); _tmp.Clear();
             for (int i = 0; i < 6; i++) _grp[i].Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
             for (int i = 0; i < _tmp.Count; i++)
@@ -246,12 +281,13 @@ namespace ScriptingClass
                 var gy = b as IMyGyro; if (gy != null) { if (!Ignored(b)) _gyros.Add(gy); continue; }
                 var bat = b as IMyBatteryBlock; if (bat != null) { _bats.Add(bat); continue; }
                 var tank = b as IMyGasTank; if (tank != null) { if (tank.BlockDefinition.SubtypeId.Contains("Hydrogen")) _tanks.Add(tank); continue; }
-                var gen = b as IMyGasGenerator; if (gen != null) { _gens.Add(gen); if (b.HasInventory) _inv.Add(b); continue; }
+                var gen = b as IMyGasGenerator; if (gen != null) { _gens.Add(gen); _genLps.Add(GenRate(gen)); if (b.HasInventory) _inv.Add(b); continue; }
                 if (Ignored(b)) continue;
                 var dr = b as IMyShipDrill; if (dr != null) { _drills.Add(dr); _inv.Add(b); continue; }
                 var box = b as IMyCargoContainer; if (box != null) { _boxes.Add(box); _inv.Add(b); continue; }
                 var con = b as IMyShipConnector; if (con != null) { _cons.Add(con); _inv.Add(b); continue; }
                 var rf = b as IMyRefinery; if (rf != null) { _refs.Add(rf); _inv.Add(b); continue; }
+                var gun = b as IMyUserControllableGun; if (gun != null && b.HasInventory) _guns.Add(gun);
             }
             _missing = "";
             if (_pit == null) _missing += "brak kokpitu\n";
@@ -368,10 +404,15 @@ namespace ScriptingClass
             _mass = sm.PhysicalMass;
             if (!_docked)
             {
-                _ownKg = _mass; _ownCargo = _oreKg;
+                _ownKg = _mass; _oldLoad = false; _ownCargo = Load();
                 _cargoF = sm.TotalMass - sm.BaseMass > 1 ? (sm.PhysicalMass - sm.BaseMass) / (sm.TotalMass - sm.BaseMass) : 1;
             }
-            else if (_ownKg > 0) _mass = Math.Max(1, _ownKg - _cargoF * (_ownCargo - _oreKg));   // connected, the game adds the other ship
+            else if (_ownKg > 0)
+            {
+                // Connected, the game adds the other ship.
+                _mass = Math.Max(1, _ownKg - _cargoF * (_ownCargo - (_oldLoad ? _oreKg : Load())));
+                if (_oldLoad) { _ownKg = _mass; _ownCargo = Load(); _oldLoad = false; }   // from here on counted the new way
+            }
             if (_docked && _hasPort && _con != null && !_con.Closed && _con.Status == MyShipConnectorStatus.Connected && _con.OtherConnector != null && _con.OtherConnector.EntityId == _portId)
             {
                 _port = _con.OtherConnector; LearnPort();
@@ -386,6 +427,7 @@ namespace ScriptingClass
             }
             _ratio = weight > 0 ? _liftMax / weight : 99;
             _h2Flow = _liftMax > 0 ? flow * weight / _liftMax : 0;
+            if (GyroByMass) FitGyros();
             double have = 0; _h2Cap = 0;
             for (int i = 0; i < _tanks.Count; i++)
                 if (!_tanks[i].Closed && _tanks[i].IsWorking && (_stock || !_tanks[i].Stockpile)) { _h2Cap += _tanks[i].Capacity; have += _tanks[i].Capacity * _tanks[i].FilledRatio; }
@@ -394,6 +436,29 @@ namespace ScriptingClass
             for (int i = 0; i < _bats.Count; i++)
                 if (!_bats[i].Closed && _bats[i].IsFunctional) { st += _bats[i].CurrentStoredPower; mx += _bats[i].MaxStoredPower; _batNet += _bats[i].CurrentInput - _bats[i].CurrentOutput; }
             _batPct = mx > 0 ? st / mx : -1;
+        }
+
+        bool _oldLoad;   // _ownCargo read from an older save: ore and ingots only, converted at the first measurement
+
+        // kg in all own inventories, ammo in the guns included: moving things around inside changes nothing.
+        double Load()
+        {
+            double kg = 0;
+            for (int i = 0; i < _inv.Count; i++)
+                if (!_inv[i].Closed) for (int k = 0; k < _inv[i].InventoryCount; k++) kg += (double)_inv[i].GetInventory(k).CurrentMass;
+            for (int i = 0; i < _guns.Count; i++) if (!_guns[i].Closed) kg += (double)_guns[i].GetInventory(0).CurrentMass;
+            return kg;
+        }
+
+        // The same turning feel empty and full. Ignored gyros keep their setting.
+        float _gyroPow = 1;
+        void FitGyros()
+        {
+            double g = _g.Length(), full = g > 0.1 ? _liftMax / g / MinLiftRatio : 0;   // heaviest mass digging allows
+            float p = full > 0 ? (float)MathHelper.Clamp(_mass / full, GyroMin, 1) : 1;
+            if (Math.Abs(p - _gyroPow) >= 0.03f || p >= 1) _gyroPow = p;   // written rarely: every write goes to all players
+            for (int i = 0; i < _gyros.Count; i++)
+                if (!_gyros[i].Closed && Math.Abs(_gyros[i].GyroPower - _gyroPow) > 0.005f) _gyros[i].GyroPower = _gyroPow;
         }
 
         // L/s at full thrust: power from the game files / energy of a liter of H2 (0.001556 MWh/L in the files).
@@ -409,7 +474,7 @@ namespace ScriptingClass
 
         void CountCargo()
         {
-            _kind.Clear(); _kindKg.Clear(); _oreKg = _stoneKg = _ice = 0;
+            _kind.Clear(); _kindKg.Clear(); _oreKg = _stoneKg = _ice = 0; double pure = 0;
             for (int i = 0; i < _inv.Count; i++)
             {
                 if (_inv[i].Closed) continue;
@@ -422,6 +487,7 @@ namespace ScriptingClass
                         var it = _items[j]; double kg = (double)it.Amount;   // ore and ingots: 1 unit = 1 kg
                         string ty = it.Type.TypeId;
                         if (!ty.EndsWith("_Ore") && !ty.EndsWith("_Ingot")) continue;
+                        if (ty.EndsWith("_Ore") && !IsStone(it)) pure += kg;
                         if (it.Type.SubtypeId == "Ice") { _ice += kg; if (gen) continue; }
                         if (IsStone(it)) _stoneKg += kg;
                         _oreKg += kg;
@@ -430,6 +496,9 @@ namespace ScriptingClass
                     }
                 }
             }
+            if (pure > _pureKg) _found += pure - _pureKg;   // what the refinery eats does not count back
+            _pureKg = pure;
+            CountIce();
             for (int i = 1; i < _kind.Count; i++)
                 for (int j = i; j > 0 && _kindKg[j] > _kindKg[j - 1]; j--)
                 {
@@ -455,7 +524,78 @@ namespace ScriptingClass
         {
             double sec = Math.Max(0, TopHeight - s) / UpSpeed + ReserveSec;
             if (AutoUnload && _hasPort && PortDist < PortRange) sec += TripSec();
-            return Math.Max(ReserveMin, _h2Flow * sec * ReserveFactor / _h2Cap + H2Land);
+            return Math.Max(ReserveMin, Math.Max(0, _h2Flow * sec * ReserveFactor - Made(sec)) / _h2Cap + H2Land);
+        }
+
+        // ------- H2 from ice -------
+
+        readonly List<double> _genLps = new List<double>(), _genIce = new List<double>();   // per generator: L/s of H2, kg of ice inside
+        double _iceGen;
+
+        // L/s of H2 at full work, from the game's block definitions.
+        static double GenRate(IMyGasGenerator g)
+        {
+            string id = g.BlockDefinition.SubtypeId;
+            if (id.Contains("Irrigation")) return 0;
+            return id.Contains("Prototech") ? 5000 : id.Contains("Small") ? 100 : 500;
+        }
+
+        void CountIce()
+        {
+            _genIce.Clear(); _iceGen = 0;
+            for (int i = 0; i < _gens.Count; i++)
+            {
+                double kg = 0;
+                if (!_gens[i].Closed && _gens[i].HasInventory && _genLps[i] > 0)
+                {
+                    _items.Clear(); _gens[i].GetInventory(0).GetItems(_items);
+                    for (int j = 0; j < _items.Count; j++) if (_items[j].Type.SubtypeId == "Ice") kg += (double)_items[j].Amount;
+                }
+                _genIce.Add(kg); _iceGen += kg;
+            }
+        }
+
+        // L of H2 the generators surely make in this many seconds from the ice they hold: they are slower than
+        // the thrusters burn, so a full load of ice does not count at once.
+        double Made(double sec)
+        {
+            double l = 0;
+            for (int i = 0; i < _gens.Count && i < _genIce.Count; i++)
+            {
+                var g = _gens[i];
+                // A switched off one is started together with the digging or the flight.
+                if (g.Closed || !(g.IsWorking || (!g.Enabled && g.IsFunctional && !Ignored(g)))) continue;
+                l += Math.Min(_genIce[i] * IceToH2, _genLps[i] * Math.Max(0, sec));
+            }
+            return l * IceSure;
+        }
+
+        // Once a second: generators on while the script works, ice from the cargo into them until they are full.
+        void IceTick()
+        {
+            if (_st != St.Off && _st != St.Landed)
+                for (int i = 0; i < _gens.Count && i < _genIce.Count; i++)
+                    if (!_gens[i].Closed && !_gens[i].Enabled && _genIce[i] > 0 && !Ignored(_gens[i])) _gens[i].Enabled = true;
+            if (_ice - _iceGen < 1) return;
+            for (int i = 0; i < _gens.Count; i++)
+            {
+                var g = _gens[i];
+                if (g.Closed || !g.IsFunctional || !g.HasInventory || _genLps[i] <= 0 || Ignored(g)) continue;
+                var to = g.GetInventory(0); double was = (double)to.CurrentVolume;
+                if (was > (double)to.MaxVolume * 0.98) continue;
+                for (int k = 0; k < _inv.Count; k++)
+                {
+                    if (_inv[k].Closed || _inv[k] is IMyGasGenerator || _inv[k] is IMyRefinery) continue;
+                    var from = _inv[k].GetInventory(0);
+                    _items.Clear(); from.GetItems(_items);
+                    for (int j = _items.Count - 1; j >= 0; j--)
+                    {
+                        if (_items[j].Type.SubtypeId != "Ice") continue;
+                        from.TransferItemTo(to, _items[j], null);
+                        if ((double)to.CurrentVolume > was) return;   // the rest next time
+                    }
+                }
+            }
         }
 
         double Depth { get { return Math.Max(0, _gs - _s); } }
@@ -529,9 +669,13 @@ namespace ScriptingClass
                 if (!_gyros[i].Closed) { _gyros[i].GyroOverride = false; _gyros[i].Pitch = _gyros[i].Yaw = _gyros[i].Roll = 0; }
         }
 
+        static bool Rock(MyDetectedEntityInfo h) { return h.Type == MyDetectedEntityType.Planet || h.Type == MyDetectedEntityType.Asteroid; }
+
         // m from the drill tips to the ground below; -1 = unknown.
+        bool _built;   // the last look down hit a ship, a base or somebody, not rock
         double Clearance()
         {
+            _built = false;
             if (_camD == null || _camD.Closed || !_camD.IsWorking) return -1;
             MyDetectedEntityInfo h;
             if (_resume && _st == St.Down)
@@ -548,6 +692,7 @@ namespace ScriptingClass
                 h = _camD.Raycast(r, 0, 0);
             }
             if (h.IsEmpty() || !h.HitPosition.HasValue || h.EntityId == Me.CubeGrid.EntityId) return -1;
+            _built = !Rock(h) && h.Type != MyDetectedEntityType.FloatingObject;
             return Vector3D.Dot(_p - h.HitPosition.Value, _up) - _reach;
         }
 
@@ -563,10 +708,19 @@ namespace ScriptingClass
             string no = !_hasGrav ? "brak grawitacji" : _drills.Count == 0 ? "brak wiertel" : _gyros.Count == 0 ? "brak zyroskopu" : Working(false) < _drills.Count ? "uszkodzone wiertlo" : _docked ? "najpierw odlacz konektor" : "";
             if (no.Length == 0) { _axP = _p; _axU = _up; _s = 0; no = StopReason(); }
             if (no.Length > 0) { _status = "nie kopie: " + no; return; }
+            if (_handDump) HandEnd("");
             AssistOff();
+            _found = 0; _cycEnd = "";
+            if (!_cycle)
+            {
+                Watch();
+                _cycle = AutoCycle && AutoUnload && _hasPort; _shafts = _place = 0;
+                _siteP = _p; _siteR = Flat(_pit.WorldMatrix.Right);
+            }
+            _shafts++; _home = false;
             _resume = _lost = _drilling = _landNext = _wiggle = false; _tries = 0; _gs = 0; _minS = 0; _reason = "";
-            _digT = _time; _stuckS = double.MaxValue;
-            GoDown(); _status = "schodze i wierce";
+            _digT = _time; _stuckS = double.MaxValue; _left = true; _calm = 0;
+            GoDown(); _status = _cycle ? "szyb " + _shafts + " - schodze i wierce" : "schodze i wierce";
         }
 
         void GoDown()
@@ -586,21 +740,24 @@ namespace ScriptingClass
         bool _heavy;
         string StopReason()
         {
-            _heavy = true;
+            _heavy = _okEnd = true;
             if (_ratio <= MinLiftRatio) return "ladunek na granicy udzwigu";
             if (_fill >= MaxFill) return "pelne ladownie";
-            _heavy = false;
+            _heavy = false;   // low H2 does not end the cycle either: the port fills it up
             if (_h2 >= 0 && _h2 <= ReserveFrac()) return "malo H2 (rezerwa " + (ReserveFrac() * 100).ToString("0") + "%)";
+            _okEnd = false;
             if (_st == St.Off || _st == St.Landed) return "";
             if (Working(false) < _drills.Count) return "uszkodzone wiertlo";
             if (_time - _digT > 3 && Working(true) < _drills.Count) return "wiertlo nie pracuje (prad?)";
-            if (Depth >= MaxDepth) return "glebokosc " + MaxDepth.ToString("0") + " m";
+            _okEnd = Depth >= MaxDepth;
+            if (_okEnd) return "glebokosc " + MaxDepth.ToString("0") + " m";
             if (_off > 1.5 && (_drilling || (_resume && _s < _gs))) return "zjechal z osi szybu";
             return "";
         }
 
         void Leave(string why)
         {
+            if (_cycle && !_okEnd) EndCycle(why);
             _reason = why; _status = why; _st = St.Exit; _wiggle = false;
             _progS = _s; _progT = _time; _stalls = 0;
             Drills(false);
@@ -609,7 +766,7 @@ namespace ScriptingClass
         void AutoTick(bool sec)
         {
             _coast = false;
-            if (_st == St.Landed) { if (PilotKeys()) Halt("silniki wlaczone - sterujesz ty"); return; }
+            if (_st == St.Landed) { if (PilotKeys()) Halt("silniki wlaczone - sterujesz ty"); else TipWatch(); return; }
             if (PilotKeys()) { Halt("przejales stery - stop"); return; }
             if (!_hasGrav || (_docked && _st < St.Approach)) { Halt(_docked ? "konektor podlaczony - stop" : "brak grawitacji - stop"); return; }
             if (GyrosDead()) { Halt("brak zyroskopu - stop"); return; }
@@ -618,6 +775,11 @@ namespace ScriptingClass
                 || sec && _st == St.Wait && Spare() < 30)
             {
                 ThrowOut(false); Refineries(true); _status = "malo H2 - laduje"; Aside(true);
+            }
+            if (sec && !_hurt && _st != St.Land)
+            {
+                string bad = Damage();
+                if (bad.Length > 0) { Hurt(bad); if (_st != St.Exit) return; }
             }
             if (sec && (_st == St.Down || _st == St.Back))
             {
@@ -643,7 +805,7 @@ namespace ScriptingClass
                         Spin(_up, by); Fly(Vector3D.Zero);
                         if (_pair >= 0) _goal = _p + SideDir(_sideTry - 1) * SideDist;
                         _progS = 1e9; _progT = _time;
-                        if (Spare() <= 0) LandHere();
+                        if (Spare() <= 0) LandHere(true);
                         break;
                     }
                     Spin(_up, 0); FlyTo(_goal, 5);
@@ -657,7 +819,7 @@ namespace ScriptingClass
                     {
                         // Cannot get aside. Away from the shaft: land here. Above it: try the other ways as long
                         // as the H2 for the way down allows, then down into the shaft, which beats falling into it.
-                        if (_off > 8 || spare <= 0) LandHere();
+                        if (_off > 8 || spare <= 0) LandHere(true);
                         else if (_noWay) _status = "NIE MOGE ODLECIEC ZNAD SZYBU - przejmij stery";
                         else { _landNext = true; SideGoal(); }
                         break;
@@ -672,6 +834,7 @@ namespace ScriptingClass
                     if (!PairOk(0) || !PairOk(1)) { ThrowOut(false); Refineries(true); _status = _reason = "silnik boczny nie dziala"; if (_off > 8) LandHere(); else Aside(true); break; }
                     Spin(_up, 0); FlyTo(_goal, 2); DumpTick(sec); break;
                 case St.Return:
+                    if (_cycEnd.Length > 0) { LandHere(); _status = _reason = "koniec cyklu: " + _cycEnd; break; }   // only stone here: not down again
                     if (!PairOk(0) || !PairOk(1)) { _status = _reason = "silnik boczny nie dziala"; if (_off > 8) LandHere(); else Aside(true); break; }
                     Spin(_up, 0); FlyTo(_axP + _axU * TopHeight, 5);
                     if (Stalled((_axP + _axU * TopHeight - _p).Length())) { _status = _reason = "nie wraca nad szyb"; Aside(true); break; }
@@ -688,11 +851,16 @@ namespace ScriptingClass
             }
         }
 
-        void LandHere()
+        // shaft = down into the shaft below: only when there is no way aside.
+        bool _landIn;
+        void LandHere(bool shaft = false)
         {
-            _goal = _off > 8 ? _p : _axP;
+            _landIn = shaft; _hop = _hold = false; _tips = 0;
+            _goal = Beside ? FreeSpot(_p) : _axP;
             _st = St.Land; _stillT = -1; _landY = double.NaN; _landT = _time;
         }
+
+        bool Beside { get { return _off > 8 || (!_landIn && PairOk(0) && PairOk(1)); } }
 
         // Seconds of hovering left over after going down to the bottom of the shaft (see LandTick for the speeds).
         double Spare()
@@ -749,6 +917,8 @@ namespace ScriptingClass
             {
                 // Above the ground, or in the shaft dug before: faster, until 5 m before the rock.
                 double left, c = _run % 3 == 0 ? Clearance() : -1;
+                // A place the script chose by itself: the first shaft is where the pilot wanted it.
+                if (_run % 3 == 0 && _built && _cycle && _shafts > 1) { Leave("konstrukcja pod wiertlami"); return; }
                 if (_resume)
                 {
                     // The shaft dug before; stone may have fallen back in, so the camera has the last word.
@@ -776,7 +946,7 @@ namespace ScriptingClass
                     Stuck();
                     return;
                 }
-                _drilling = true;
+                _drilling = true; AddHole();
                 if (_gs == 0) _gs = _s;   // no ground reading: depth counts from here
             }
             Spin(_axU, DigYaw);
@@ -812,14 +982,141 @@ namespace ScriptingClass
             Spin(_axU, _wiggle ? 0.3 : 0);
             FlyAxis(_time < _downT ? -0.5 : MathHelper.Clamp(left * 0.5, -1, UpSpeed));   // caught: a bit down first
             if (left > 0.7 || _speed > 0.5) return;
-            if (_dump && _heavy && PairOk(0) && PairOk(1) && _con != null && !_con.Closed && _con.IsFunctional && _oreKg > 0 && _stoneKg / _oreKg >= DumpShare && (_h2 < 0 || _h2 > ReserveFrac() + 0.05))
+            if (_cycle && _found < MinOre) EndCycle("w szybie sam kamien");
+            if (_dump && !_hurt && _stoneKg >= (NoPort ? 1 : 500))
             {
-                _status = "wyrzucam kamien"; Aside(false); return;
+                string keep = KeepStone();
+                if (keep.Length == 0)
+                {
+                    _digOn = _heavy && _stoneKg / _oreKg >= DigOnShare;
+                    _status = "wyrzucam kamien"; Aside(false); return;
+                }
+                _reason = "kamien zostaje: " + keep;
             }
             _st = St.Wait; _arriveT = _time;
-            if (!_toPort && !(AutoUnload && _hasPort && _oreKg > 1000)) return;
-            string no = PortNo(), was = _reason;
-            if (no.Length == 0) { BeginPort(); _reason = was; } else { _toPort = false; _status = "nie lece na port: " + no; }
+            ToPort();
+        }
+
+        // ------- damaged blocks on the HUD -------
+
+        readonly HashSet<long> _marked = new HashSet<long>();   // switched on by this script: only these are switched off
+
+        void LoadMarks(string[] a)
+        {
+            long id;
+            for (int i = 1; i < a.Length; i++) if (long.TryParse(a[i], out id)) _marked.Add(id);
+        }
+
+        int _broken;
+        void Marks()
+        {
+            bool change = false; _broken = 0;
+            for (int i = 0; i < _tmp.Count; i++)
+            {
+                var b = _tmp[i];
+                if (b.Closed || Ignored(b)) continue;
+                bool bad = !b.IsFunctional || Worn(b) > 0.01, mine = _marked.Contains(b.EntityId);
+                if (bad) _broken++;
+                if (bad && !b.ShowOnHUD) { b.ShowOnHUD = true; _marked.Add(b.EntityId); change = true; }
+                else if (!bad && mine) { b.ShowOnHUD = false; _marked.Remove(b.EntityId); change = true; }
+            }
+            if (change) Save();
+        }
+
+        // ------- damage since "kop": no more digging, unload, land -------
+
+        readonly List<IMyTerminalBlock> _watch = new List<IMyTerminalBlock>();
+        readonly List<double> _watchD = new List<double>();
+        int _cells;
+        bool _hurt = true;      // nothing to compare with before the first "kop"
+        string _hurtMsg = "";
+
+        void Watch()
+        {
+            _watch.Clear(); _watchD.Clear(); _hurt = false; _hurtMsg = "";
+            for (int i = 0; i < _tmp.Count; i++)
+                if (!_tmp[i].Closed && _tmp[i].IsFunctional) { _watch.Add(_tmp[i]); _watchD.Add(Worn(_tmp[i])); }
+            _cells = Cells();
+        }
+
+        // Share of the integrity lost to damage.
+        static double Worn(IMyTerminalBlock b)
+        {
+            var c = b.CubeGrid.GetCubeBlock(b.Position);
+            return c == null || c.MaxIntegrity <= 0 ? 0 : c.CurrentDamage / c.MaxIntegrity;
+        }
+
+        // Cells taken on the own grid: the only way to see armor and conveyors go. Too big a grid: not counted.
+        int Cells()
+        {
+            var g = Me.CubeGrid; Vector3I a = g.Min, b = g.Max, n = b - a + Vector3I.One;
+            if (n.X * n.Y * n.Z > 4000) return 0;
+            int c = 0;
+            for (int x = a.X; x <= b.X; x++)
+                for (int y = a.Y; y <= b.Y; y++)
+                    for (int z = a.Z; z <= b.Z; z++) if (g.CubeExists(new Vector3I(x, y, z))) c++;
+            return c;
+        }
+
+        string Damage()
+        {
+            for (int i = 0; i < _watch.Count; i++)
+            {
+                var b = _watch[i];
+                if (b.Closed || !b.IsSameConstructAs(Me)) return "stracony blok";
+                if (!b.IsFunctional || Worn(b) > _watchD[i] + HurtMin) return b.CustomName;
+            }
+            return Cells() < _cells ? "stracony blok" : "";
+        }
+
+        void Hurt(string what)
+        {
+            _hurt = true; _hurtMsg = "USZKODZENIE: " + what;
+            EndCycle(_hurtMsg);
+            bool go = AutoUnload && _hasPort;
+            if (_st == St.Down || _st == St.Back) { _toPort = go; Leave(_hurtMsg); return; }
+            _status = _reason = _hurtMsg;
+            if (_st == St.Exit) { _toPort = go; return; }
+            if (_home)
+            {
+                _home = false;
+                if (PortNo().Length == 0) { BeginPort(); _reason = _hurtMsg; }
+                else if (_off < 8 && _s > -1) Aside(true); else LandHere();
+                return;
+            }
+            if (_st >= St.Climb || (_st == St.Side && _landNext)) return;   // already on the way to unload or land
+            ThrowOut(false); Refineries(true);
+            _toPort = go;
+            if (!ToPort()) { if (_off > 8) LandHere(); else Aside(true); }
+        }
+
+        bool _digOn;   // back to the same shaft after throwing the stone out
+
+        // Why the stone stays aboard; "" = throw it out.
+        string KeepStone()
+        {
+            if (!PairOk(0) || !PairOk(1)) return "silnik boczny nie dziala";
+            if (_con == null || _con.Closed || !_con.IsFunctional) return "konektor uszkodzony";
+            if (_oreKg <= 0 || (!NoPort && _stoneKg / _oreKg < DumpShare)) return "jest go malo";
+            if (_h2 < 0) return "";
+            // Aside and throwing with the present mass, then the way to the port that much lighter.
+            double light = _mass > 0 ? 1 - _cargoF * _stoneKg / _mass : 1;
+            double sec = 60 + light * (AutoUnload && _hasPort ? TripSec() * (1 + ReserveFactor) / 2 + TrySec * ReserveFactor : 30);
+            double cap = Math.Max(_h2Cap, 1);
+            if (_h2 >= H2Land + Math.Max(0, _h2Flow * sec - Made(sec / ReserveFactor)) / cap) return "";
+            // The port is out of reach with all of it anyway: lighter it may still get there, or at least lands lighter.
+            if (AutoUnload && _hasPort && PortNo(true).Length > 0 && _h2 >= H2Land + _h2Flow * 90 / cap) return "";
+            return "za malo H2 na wyrzucanie";
+        }
+
+        // Done here: off to the port with the cargo, if there is one and the H2 is enough.
+        bool ToPort()
+        {
+            if (!_toPort && !(AutoUnload && _hasPort && _oreKg > (_cycle ? 1 : 1000))) { EndCycle("nic do wyladowania"); return false; }
+            string no = PortNo(true), was = _reason;
+            if (no.Length == 0) { BeginPort(); _reason = was; return true; }
+            _toPort = false; _status = "nie lece na port: " + no; EndCycle(no);
+            return false;
         }
 
         // SideDist away from the shaft along the nose, so the connector throws away from it.
@@ -842,8 +1139,14 @@ namespace ScriptingClass
             while (_sideTry < 4 && !PairOk(_sideTry / 2)) _sideTry++;
             if (_sideTry >= 4) { _noWay = true; return; }
             _pair = _sideTry / 2;
-            _goal = _axP + _axU * Math.Max(TopHeight, _s) + SideDir(_sideTry) * SideDist;
+            Vector3D top = _axP + _axU * Math.Max(TopHeight, _s), dir = SideDir(_sideTry);
+            _goal = top + dir * SideDist;
             _sideTry++;
+            // Not over another shaft. Turned away at most 90 degrees, so stone is not thrown back over this one.
+            if (PairOk(0) && PairOk(1))
+                for (int i = 1; i <= 12 && HoleNear(_goal); i++)
+                    _goal = top + Vector3D.TransformNormal(dir, MatrixD.CreateFromAxisAngle(_up, (i % 2 == 0 ? -1 : 1) * ((i + 1) / 2) * Math.PI / 12)) * SideDist;
+            else if (HoleNear(_goal)) SideGoal();
         }
 
         Vector3D SideDir(int n)
@@ -861,28 +1164,74 @@ namespace ScriptingClass
             return false;
         }
 
+        double _watchT = -1;   // tilt watched since; -1 = no more
+        double _hopY, _hopT;
+        int _tips;             // places the ship began to tip over on
+        bool _hop, _hold;      // getting up to land elsewhere; standing with the thrusters running
+
+        // Thrusters off after landing: on a bump or over a pit the ship slowly tips over. Caught early enough,
+        // thrusters and gyros put it upright again.
+        void TipWatch()
+        {
+            if (_handDump) _watchT = _time;   // the weight changes
+            if (_watchT < 0) return;
+            if (_tiltDeg <= TipMax)
+            {
+                if (_ang.Length() > 0.03) _watchT = Math.Max(_watchT, _time - TipSec + 3);   // still moving
+                if (_time - _watchT > TipSec) _watchT = -1;
+                return;
+            }
+            int tips = _tips + 1;
+            Halt(""); _landIn = false; _st = St.Land; _tips = tips; _stillT = -1;
+            if (_holes.Count >= 60) _holes.RemoveAt(0);
+            _holes.Add(_p);                  // not here again
+            _hopY = Vector3D.Dot(_p, _up); _hopT = _time;
+            bool fuel = _h2 < 0 || _h2Flow <= 0 || _h2 * _h2Cap / _h2Flow > 60;
+            // A lift thruster lost: no getting up with next to nothing to spare.
+            _hop = tips <= TipTries && fuel && _ratio > 1.1 && PairOk(0) && PairOk(1);
+            _hold = !_hop;
+            _status = _hop ? "nierowno - laduje obok (" + tips + "/" + TipTries + ")" : "NIEROWNO - silniki trzymaja, przejmij stery";
+        }
+
         void LandTick(bool sec)
         {
+            if (_hold)
+            {
+                // Upright, touching the ground, the weight on the thrusters until the pilot comes or the H2 is gone.
+                Spin(_up, 0); Fly(_up * -0.2);
+                if (_h2 >= 0 && _h2 < 0.02) { Park(); _status = "NIEROWNO, koniec H2 - silniki wylaczone"; }
+                return;
+            }
+            if (_hop)
+            {
+                double h = Vector3D.Dot(_p, _up) - _hopY;
+                Spin(_up, 0);
+                if (_time - _hopT > 30) { _hop = false; _hold = true; _status = "NIEROWNO - silniki trzymaja, przejmij stery"; return; }
+                if (h < 6 || _tiltDeg > 5) { Fly(_up * (h < 6 ? 1.5 : 0)); return; }
+                _hop = false; _goal = FreeSpot(_p); _landY = double.NaN; _landT = _time;
+            }
             Spin(_up, BrakeYaw());
             if (_run % 3 == 0) { double c = Clearance(); if (c >= 0) _landY = Vector3D.Dot(_p, _up) - c; }
             double left = double.IsNaN(_landY) ? 0 : Vector3D.Dot(_p, _up) - _landY;
-            bool shaft = _off < 1;
+            bool beside = Beside, shaft = _off < 1 && !beside;
             if (shaft) left = Math.Max(left, _s - _minS);   // flown through before, so free even without the camera
             double v = left > 3 ? Math.Min(shaft ? 2 : 3, 0.5 + 0.2 * left) : 0.5;
-            if (_off > 8 && Drift().Length() > (PairOk(0) && PairOk(1) ? 1 : 0.3))
+            if (beside && Drift().Length() > (PairOk(0) && PairOk(1) ? 1.3 : 0.3))
             {
                 _goal = _p;                              // stop first, land where it stops
                 if (_time - _landT < 20) v = 0;
             }
+            else if (beside && PairOk(0) && PairOk(1) && HoleNear(_goal)) _goal = FreeSpot(_p);
             Vector3D e = _goal - _p; e -= _up * Vector3D.Dot(e, _up);
             double n = e.Length();
+            if (n > 2 && beside && PairOk(0) && PairOk(1) && HoleNear(_p) && _time - _landT < 45 && (_h2 < 0 || _h2 > 0.05)) v = 0;   // aside of the old shaft first
             Fly((n > 1 ? e / n : e * 0.5) - _up * v);
             // Standing still counts as landed only while it is told to go down.
             if (v <= 0 || Math.Abs(_vVert) > 0.15 || _speed > 0.4) { _stillT = -1; return; }
             if (_stillT < 0) _stillT = _time;
             if (_time - _stillT < 2) return;
             // On the ground dampeners would keep burning H2 against gravity: thrusters off.
-            Park();
+            Park(); _watchT = _time;
             _status = "wyladowal - ruch klawiszem wlacza silniki";
         }
 
@@ -901,6 +1250,32 @@ namespace ScriptingClass
             if (_con != null && !_con.Closed && _con.ThrowOut != on) _con.ThrowOut = on;
         }
 
+        bool _handDump;   // argument "kamien" outside the digging: thrown out where the ship is
+
+        bool _left;   // stone from the last digging may still be aboard
+        int _calm;    // s of hovering in place
+
+        bool NoPort { get { return !AutoUnload || !_hasPort; } }
+
+        // Digging over, stone still aboard (the pilot took over, or landed on low H2): out with it once the ship
+        // stands or hovers still, away from the shaft and from the port.
+        void LeftTick()
+        {
+            if (_st != St.Off && _st != St.Landed) { _calm = 0; return; }
+            if (_docked || _hurt) { _left = false; return; }
+            bool near = _con != null && !_con.Closed && _con.Status != MyShipConnectorStatus.Unconnected || _hasPort && PortDist < 50;
+            _calm = !_dump || _watchT >= 0 || _handDump || near || _kopT >= 0 || _speed > 0.4 || PilotKeys() || _off < SideDist * 0.8 ? 0 : _calm + 1;
+            if (_calm < 3) return;
+            if (_stoneKg < 1) { _left = false; return; }
+            _handDump = true; _dumpKg = _stoneKg; _dumpT = _time; _status = "wyrzucam kamien tutaj";
+        }
+
+        void HandEnd(string why)
+        {
+            _handDump = _left = false; ThrowOut(false); Refineries(true);
+            if (why.Length > 0) _status = why;
+        }
+
         // The connector throws out whatever is inside: it opens only with nothing but stone in it,
         // and the refineries stand still so that none of them pushes ingots there.
         void DumpTick(bool sec)
@@ -908,16 +1283,20 @@ namespace ScriptingClass
             if (_con == null || _con.Closed || !_con.IsFunctional) { DumpEnd("konektor uszkodzony"); return; }
             Refineries(false);
             if (_con.CollectAll) { ThrowOut(false); _con.CollectAll = false; return; }   // it could pull ore in while open
-            var ci = _con.GetInventory(0); bool pure = true;
+            var ci = _con.GetInventory(0); bool pure = true, stuck = false;
             _items.Clear(); ci.GetItems(_items);
             for (int i = _items.Count - 1; i >= 0; i--)
             {
                 if (IsStone(_items[i])) continue;
                 pure = false;
-                for (int k = 0; k < _boxes.Count; k++) if (!_boxes[k].Closed && ci.TransferItemTo(_boxes[k].GetInventory(0), _items[i], null)) break;
+                double was = (double)ci.CurrentVolume;
+                for (int k = 0; k < _boxes.Count && (double)ci.CurrentVolume >= was; k++) if (!_boxes[k].Closed) ci.TransferItemTo(_boxes[k].GetInventory(0), _items[i], null);
+                for (int k = 0; k < _drills.Count && (double)ci.CurrentVolume >= was; k++) if (!_drills[k].Closed) ci.TransferItemTo(_drills[k].GetInventory(0), _items[i], null);
+                if ((double)ci.CurrentVolume >= was) stuck = true;
             }
             ThrowOut(pure);
-            if (pure && (double)ci.CurrentVolume < (double)ci.MaxVolume * 0.8)
+            // No room for the ore from the connector: stone taken out of the containers makes some.
+            if ((pure || stuck) && (double)ci.CurrentVolume < (double)ci.MaxVolume * (pure ? 0.8 : 0.99))
             {
                 bool moved = false;
                 for (int i = 0; i < _inv.Count && !moved; i++)
@@ -936,11 +1315,14 @@ namespace ScriptingClass
 
         void DumpEnd(string bad)
         {
+            if (_handDump) { HandEnd(bad.Length > 0 ? bad : "kamien wyrzucony"); return; }
             ThrowOut(false); Refineries(true);
-            if (bad.Length > 0) { _status = _reason = bad; Aside(true); }
+            if (bad.Length > 0) { _status = _reason = bad; if (!ToPort()) Aside(true); }
+            else if (_cycEnd.Length > 0) { _status = _reason = "koniec cyklu: " + _cycEnd; if (!ToPort()) Aside(true); }
+            else if (!_digOn) { _status = "kamien wyrzucony"; if (!ToPort()) Aside(true); }
             else if (_h2 >= 0 && _h2 < ReserveFrom(_minS) + _h2Flow * (30 + (TopHeight - _minS) / ApproachSpeed) / _h2Cap + 0.05)
             {
-                _status = _reason = "kamien wyrzucony, za malo H2 na dalsze kopanie"; Aside(true);   // not worth going down again
+                _status = _reason = "kamien wyrzucony, za malo H2 na dalsze kopanie"; if (!ToPort()) Aside(true);   // not worth going down again
             }
             else { _st = St.Return; _progS = 1e9; _progT = _time; _status = "kamien wyrzucony - wracam kopac"; }
         }
@@ -976,6 +1358,11 @@ namespace ScriptingClass
         int _portTry;
         Vector3D _portWas; double _portWasT;
         readonly List<IMyCargoContainer> _dst = new List<IMyCargoContainer>();
+        readonly List<IMyUserControllableGun> _guns = new List<IMyUserControllableGun>();
+        int _gunNo;            // next gun to fill; past the last = done
+        bool _noPipe;          // there is ammo, but it does not get to this gun
+        int _cut;              // guns like that
+        string _ammo = "";
 
         bool PortLive { get { return _port != null && !_port.Closed; } }
         MatrixD PortM { get { if (PortLive) ReadPort(); return _portM; } }
@@ -1016,7 +1403,8 @@ namespace ScriptingClass
         void LoadPort(string s)
         {
             var a = s.Split('|');
-            if (a.Length != 30) return;
+            if (a.Length != 30 && a.Length != 31) return;
+            _oldLoad = a.Length == 30;
             try
             {
                 _portGrid = long.Parse(a[1]); _portId = long.Parse(a[2]);
@@ -1047,6 +1435,7 @@ namespace ScriptingClass
             return Math.Abs(MathHelper.ToDegrees(a));
         }
 
+        const double TrySec = 55;   // s for one approach and the way back out of it
         double PortDist { get { return (PortM.Translation - _p).Length(); } }
 
         // s of flight to the port, without the final approach (ReserveSec covers that).
@@ -1057,7 +1446,8 @@ namespace ScriptingClass
             return (top - a) / 6 + (e - _up * Vector3D.Dot(e, _up)).Length() / (CrossSpeed * 0.7) + 15 + (top - b) / 4 + 10;
         }
 
-        string PortNo()
+        // dug = straight from the shaft: the reserve kept while digging has already paid for the way out.
+        string PortNo(bool dug = false)
         {
             if (!_hasPort) return "podlacz raz recznie i daj port";
             if (_con == null || _con.Closed || !_con.IsFunctional) return "konektor uszkodzony";
@@ -1067,7 +1457,7 @@ namespace ScriptingClass
             if (PortDist > PortRange) return "port dalej niz " + (PortRange / 1000).ToString("0") + " km";
             if (Math.Abs(Vector3D.Dot(PortM.Forward, _up)) > 0.18) return "port przechylony";
             if (PortLive && _port.Status == MyShipConnectorStatus.Connected) return "port zajety";
-            if (_h2 >= 0 && _h2 < H2Land + _h2Flow * (TripSec() + ReserveSec) * ReserveFactor / Math.Max(_h2Cap, 1)) return "za malo H2 na dolot";
+            if (_h2 >= 0 && _h2 < H2Land + Math.Max(0, _h2Flow * (dug ? TripSec() * (1 + ReserveFactor) / 2 + TrySec * ReserveFactor : (TripSec() + ReserveSec) * ReserveFactor) - Made(TripSec())) / Math.Max(_h2Cap, 1)) return "za malo H2 na dolot";
             return "";
         }
 
@@ -1082,15 +1472,16 @@ namespace ScriptingClass
                 }
                 string bad = DockNo();
                 if (bad.Length > 0) { _status = bad; return; }
-                AssistOff(); BeginUnload(true); return;
+                _cycle = false; _hurtMsg = ""; AssistOff(); BeginUnload(true); return;
             }
             if (!_hasPort) { _status = "nie lece: podlacz raz recznie i daj port"; return; }
             if (_st == St.Landed) { Halt("wlaczam silniki"); _kopT = _time + 1; _kopPort = true; return; }   // checked once they run
             string no = PortNo();
             if (no.Length > 0) { _status = "nie lece: " + no; return; }
+            if (_st >= St.Climb && !_home) { _status = "juz pracuje: " + StName[(int)_st]; return; }
+            _cycle = false; _hurtMsg = "";   // asked for by hand: unload once and stay
             if (_st == St.Down || _st == St.Back) { _toPort = true; Leave("rozladunek"); return; }
             if (_st == St.Exit) { _toPort = true; _status = "po wyjezdzie lece rozladowac"; return; }
-            if (_st >= St.Climb) { _status = "juz pracuje: " + StName[(int)_st]; return; }
             if (_st == St.Dump || _st == St.Side) { ThrowOut(false); Refineries(true); }
             AssistOff();
             BeginPort();
@@ -1108,7 +1499,7 @@ namespace ScriptingClass
 
         void BeginPort()
         {
-            _toPort = false; _portTry = 0; _reason = "";
+            _toPort = _home = false; _portTry = 0; _reason = "";
             _cruise = Math.Max((_p - _center).Length(), (PortM.Translation - _center).Length()) + PortHeight;
             _goal = _p; _st = St.Climb; _portT = _time; _portWas = PortM.Translation; _portWasT = _time;
             _status = PortLive ? "lece na port" : "lece na zapisane miejsce portu";
@@ -1117,7 +1508,7 @@ namespace ScriptingClass
         // Give up on the port: away from it, then down.
         void DropPort(string why)
         {
-            _status = _reason = why;
+            _status = _reason = why; EndCycle(why);
             if (_st == St.Approach) { _dockLand = true; StartBack(); }
             else if (_off < 8 && _s > -1) Aside(true);   // still above the shaft
             else LandHere();
@@ -1148,6 +1539,7 @@ namespace ScriptingClass
                 if (sec) _status = _reason = "zly konektor, nie odlaczam: " + no;
                 return;
             }
+            if (_home) { HomeTick(); return; }
             if (_st != St.BackOff)
             {
                 if (!PairOk(0) || !PairOk(1)) { DropPort("silnik boczny nie dziala"); return; }
@@ -1194,7 +1586,7 @@ namespace ScriptingClass
                     Fly((d > 0.01 ? eh / d * Math.Min(2, d * 0.5) : Vector3D.Zero) + _up * (dz < 0 ? -down : down));
                     if (e.Length() > 0.5 || _speed > 0.3 || turn > 1) { _seenT = _time; break; }
                     if (!_seen && !PortLive) { LookForPort(); break; }
-                    if (_h2 >= 0 && _h2 < H2Land + _h2Flow * 55 * ReserveFactor / Math.Max(_h2Cap, 1)) { DropPort("za malo H2 na podejscie"); return; }
+                    if (_h2 >= 0 && _h2 < H2Land + _h2Flow * TrySec * ReserveFactor / Math.Max(_h2Cap, 1)) { DropPort("za malo H2 na podejscie"); return; }
                     _st = St.Approach; _portT = _seenT = _time; _portBest = 1e9; _status = "podchodze do portu";
                     break;
                 }
@@ -1244,7 +1636,173 @@ namespace ScriptingClass
                 return;
             }
             if (_again) _dockLand = true;
-            if (_dockLand) LandHere(); else Halt("odlaczony - sterujesz ty");
+            if (!_dockLand) { Halt("odlaczony - sterujesz ty"); return; }
+            if (_cycle)
+            {
+                string no = HomeNo();
+                if (no.Length == 0) { StartHome(); return; }
+                EndCycle(no);
+            }
+            LandHere();
+            if (_hurtMsg.Length > 0) _status = _reason = _hurtMsg;
+            else if (_cycEnd.Length > 0) _status = _reason = "koniec cyklu: " + _cycEnd;
+        }
+
+        // ------- cycle: back to the site, next shaft -------
+
+        void EndCycle(string why)
+        {
+            if (!_cycle) return;
+            _cycle = false; _cycEnd = why;
+        }
+
+        void AddHole()
+        {
+            if (HoleNear(_axP, 1)) return;
+            if (_holes.Count >= 60) _holes.RemoveAt(0);
+            _holes.Add(_axP);
+        }
+
+        // Closer than half a shaft + half the ship to the axis of a dug shaft.
+        bool HoleNear(Vector3D p, double r = 11)
+        {
+            for (int i = 0; i < _holes.Count; i++)
+            {
+                Vector3D d = p - _holes[i]; d -= _up * Vector3D.Dot(d, _up);
+                if (d.LengthSquared() < r * r) return true;
+            }
+            return false;
+        }
+
+        // The nearest place to land beside the shafts.
+        Vector3D FreeSpot(Vector3D p)
+        {
+            if (!HoleNear(p) || !PairOk(0) || !PairOk(1)) return p;   // a side thruster lost: where it stops
+            Vector3D f = Flat(_pit.WorldMatrix.Backward);   // the nose may point at the port
+            for (int k = 1; k <= 8; k++)
+                for (int a = 0; a < 12; a++)
+                {
+                    Vector3D q = p + Vector3D.TransformNormal(f, MatrixD.CreateFromAxisAngle(_up, a * Math.PI / 6)) * (k * 3);
+                    if (!HoleNear(q, 11.5)) return q;
+                }
+            return p;
+        }
+
+        // Places in the row: 1 right, 1 left, 2 right, 2 left...
+        Vector3D Place(int n) { return _siteP + _siteR * ((n % 2 == 1 ? 1 : -1) * ((n + 1) / 2) * ShaftStep); }
+
+        string HomeNo()
+        {
+            if (_oreKg >= 1) return "nie wszystko wyladowane";
+            if (_shafts >= MaxShafts) return "wykopane " + MaxShafts + " szybow";
+            if (_batPct >= 0 && _batPct < 0.3) return "slaba bateria";
+            if (Working(false) < _drills.Count) return "uszkodzone wiertlo";
+            if (_camD == null || _camD.Closed || !_camD.IsWorking) return "brak kamery w dol";
+            // There, dig a little, and back again with the usual reserve.
+            double d = (_siteP - _p).Length(), sec = 2 * (PortHeight / 6 + d / (CrossSpeed * 0.7) + 25 + (PortHeight + Math.Abs((_siteP - _center).Length() - (_p - _center).Length())) / 4) + ReserveSec;
+            if (_h2 >= 0 && _h2 < H2Next || _h2 >= 0 && _h2 < H2Land + 0.1 + Math.Max(0, _h2Flow * sec * ReserveFactor - Made(sec)) / Math.Max(_h2Cap, 1)) return "za malo H2 na nastepny szyb";
+            return "";
+        }
+
+        void StartHome()
+        {
+            _home = true; _giveUp = false; _skips = 0; _reason = "";
+            _cruise = Math.Max((_p - _center).Length(), (_siteP - _center).Length()) + PortHeight;
+            NextPlace();
+            _status = "wracam kopac szyb " + (_shafts + 1);
+        }
+
+        void NextPlace()
+        {
+            do _place++; while (HoleNear(Place(_place)) && _place < 60);
+            _next = Place(_place); _goal = _p; _st = St.Climb; _seenT = _time;
+        }
+
+        // The drills must never start above a ship or a base: rays check what lies under them.
+        int _spot, _spotBad, _skips;
+        bool _giveUp;       // no place left: only landing beside the first shaft
+
+        // Points to look at, fixed in the world: middle, under every drill, two rings the drills and the hull sweep.
+        readonly List<Vector3D> _spots = new List<Vector3D>();
+        void Spots()
+        {
+            _spots.Clear(); _spots.Add(Vector3D.Zero); _spot = _spotBad = 0;
+            for (int i = 0; i < _drills.Count; i++)
+            {
+                if (_drills[i].Closed) continue;
+                Vector3D d = _drills[i].GetPosition() - _p; _spots.Add(d - _up * Vector3D.Dot(d, _up));
+            }
+            Vector3D f = Flat(_pit.WorldMatrix.Forward);
+            for (int i = 0; i < 16; i++) _spots.Add(Vector3D.TransformNormal(f, MatrixD.CreateFromAxisAngle(_up, i * Math.PI / 4)) * (i < 8 ? 3.5 : 7));
+        }
+
+        // 1 = rock there, -1 = something built, 0 = not seen: nothing, the own hull or a loose item in the way.
+        int Ground(int i, double clear)
+        {
+            Vector3D cam = _camD.GetPosition(), to = _p - _up * (clear + _reach) + _spots[i];
+            to = cam + (to - cam) * 1.5;
+            if (!_camD.CanScan(to)) return 0;
+            var h = _camD.Raycast(to);
+            if (h.IsEmpty() || h.EntityId == Me.CubeGrid.EntityId || h.Type == MyDetectedEntityType.FloatingObject) return 0;
+            return Rock(h) ? 1 : -1;
+        }
+
+        void SkipPlace(string why)
+        {
+            NextPlace();
+            if (++_skips <= 4) { _status = why + " - nastepne miejsce"; return; }
+            EndCycle(why); _giveUp = true; _next = FreeSpot(_siteP);
+            _status = _reason = "koniec cyklu: " + why;
+        }
+
+        void HomeTick()
+        {
+            if (!PairOk(0) || !PairOk(1)) { DropPort("silnik boczny nie dziala"); return; }
+            if (_h2 >= 0 && _h2 < H2Land) { DropPort("malo H2 - laduje"); return; }
+            Spin(_up, 0);
+            double alt = (_p - _center).Length();
+            if (_st == St.Climb)
+            {
+                Vector3D c = _goal - _p; c -= _up * Vector3D.Dot(c, _up);
+                Fly(c * 0.5 + _up * MathHelper.Clamp((_cruise - alt) * 0.4, 0, 8));
+                if (_cruise - alt < 5) _st = St.Cross;
+                return;
+            }
+            Vector3D e = _next - _p; e -= _up * Vector3D.Dot(e, _up);
+            double d = e.Length();
+            if (_st == St.Cross)
+            {
+                double v = Math.Min(CrossSpeed, Math.Min(Math.Sqrt(0.8 * SideAcc() * d), d * 0.4));
+                Fly((d > 0.01 ? e / d * v : Vector3D.Zero) + _up * MathHelper.Clamp((_cruise - alt) * 0.4, -3, 5));
+                if (d < 0.5 && Drift().Length() < 0.3) { _st = St.Sink; _seenT = _time; _landY = double.NaN; Spots(); }
+                return;
+            }
+            if (_giveUp) { string was = _reason; _home = false; LandHere(); _status = _reason = was; return; }
+            // Down to the height the first shaft was started from, but never closer than 8 m to the ground.
+            if (_run % 3 == 0) { double c = Clearance(); if (c >= 0) { _landY = alt - c; _seenT = _time; } if (_built) { SkipPlace("konstrukcja w miejscu szybu"); return; } }
+            double down = alt - (_next - _center).Length();
+            if (!double.IsNaN(_landY)) down = Math.Min(down, alt - _landY - 8);
+            bool blind = _time - _seenT > 3;
+            if (_spot < _spots.Count)
+            {
+                if (_spotBad > 0) Spin(_up, 0.3);   // something in the way: look from another side
+                double clear = alt - _landY;   // NaN until the ground is seen
+                if (_time - _seenT > 5) { _home = false; EndCycle("kamera nie widzi gruntu"); LandHere(); _status = _reason = "koniec cyklu: kamera nie widzi gruntu"; return; }
+                if (_run % 3 != 0 && (clear <= 35 || down <= 1) && !double.IsNaN(clear))
+                {
+                    int r = Ground(_spot, clear);
+                    if (r > 0) { _spot++; _spotBad = 0; }
+                    else if (r < 0) { SkipPlace("konstrukcja w miejscu szybu"); return; }
+                    else if (++_spotBad > 40) { SkipPlace("nie widac gruntu pod wiertlami"); return; }
+                }
+                if (!double.IsNaN(clear)) down = Math.Min(down, clear - 30);   // wait up here
+            }
+            if (blind) down = Math.Min(down, 0);   // no camera: from here at drilling speed
+            Fly((d > 0.01 ? e / d * Math.Min(1, d * 0.5) : Vector3D.Zero) - _up * MathHelper.Clamp(down * 0.4, 0, Math.Min(5, 1 + (_ratio - 1) * 4)));
+            if (_spot < _spots.Count || down > 1 || _speed > 0.3) return;
+            _st = St.Off;
+            StartDig();
+            if (_st == St.Off) { string no = _status; EndCycle(no); LandHere(); _status = _reason = "koniec cyklu: " + no; }
         }
 
         // m/s2 the weakest side thruster gives.
@@ -1304,9 +1862,10 @@ namespace ScriptingClass
             _dst.Clear();
             GridTerminalSystem.GetBlocksOfType(_dst, b => b.IsSameConstructAs(o) && !Ignored(b));
             _port = o;
-            Halt("");
+            bool cyc = _cycle;
+            Halt(""); _cycle = cyc && land;
             _st = St.Unload; _dockLand = land; _undock = _empty = _noGas = _full = _wantGas = false; _undockT = -1; _holdT = 0;
-            _moveT = _gasT = _time; _gasLast = _h2; _reason = "";
+            _moveT = _gasT = _time; _gasLast = _h2; _reason = _ammo = ""; _gunNo = _cut = 0;
             Refineries(false);   // they would pull the ore back
             Stock(_h2 >= 0 && _h2 < 0.99);
             _status = "rozladowuje i tankuje";
@@ -1328,7 +1887,8 @@ namespace ScriptingClass
                 StartBack(); _status = "odlatuje";
                 return;
             }
-            if (!_empty && _undockT < 0 && MoveOne()) { _moveT = _time; Measure(true); }
+            if (_gunNo <= _guns.Count) Rearm();   // ammo first: a few runs, no waiting for it
+            else if (!_empty && _undockT < 0 && MoveOne()) { _moveT = _time; Measure(true); }
             Carry();
             if (_undockT >= 0)
             {
@@ -1360,6 +1920,7 @@ namespace ScriptingClass
             }
             bool low = _noGas && _h2 >= 0 && _h2 < 0.25, dark = _batPct >= 0 && _batPct < 0.25;
             if (_wantGas && !OwnGas()) return;
+            if (_gunNo <= _guns.Count) return;
             if (_time < _holdT || (!_undock && !low && !dark && !(_empty && (_full || _noGas)))) return;
             if (low) _status = _reason = "malo H2 - odlatuje"; else if (dark) _status = _reason = "slaba bateria - odlatuje";
             // Tank back to the thrusters first, a second for it to work, then let go.
@@ -1391,6 +1952,50 @@ namespace ScriptingClass
             float o = _ownKg > 0 && _liftMax > 0 ? (float)MathHelper.Clamp(_mass * _g.Length() / _liftMax, 0.002, 1) : 0;
             for (int i = 0; i < _grp[0].Count; i++)
                 if (!_grp[0][i].Closed && Math.Abs(_grp[0][i].ThrustOverridePercentage - o) > 0.003) _grp[0][i].ThrustOverridePercentage = o;
+        }
+
+        // Guns filled up from the containers of the other ship, then from the own ones: one transfer per run.
+        void Rearm()
+        {
+            if (_gunNo == _guns.Count)
+            {
+                _gunNo++;
+                double n = 0; int none = 0;
+                for (int i = 0; i < _guns.Count; i++)
+                {
+                    if (_guns[i].Closed) continue;
+                    _items.Clear(); _guns[i].GetInventory(0).GetItems(_items);
+                    if (_items.Count == 0) none++;
+                    for (int j = 0; j < _items.Count; j++) n += (double)_items[j].Amount;
+                }
+                _ammo = _guns.Count == 0 ? "" : n < 1 && _cut == 0 ? "BRAK AMUNICJI W PORCIE" : "amunicja " + n.ToString("0") + " mag." + (_cut > 0 ? ", bez przenosnika: " + _cut : none > 0 ? ", puste dzialka: " + none : "");
+                return;
+            }
+            var g = _guns[_gunNo];
+            _noPipe = false;
+            if (!g.Closed && (Feed(_dst, g.GetInventory(0)) || Feed(_boxes, g.GetInventory(0)))) return;
+            if (_noPipe) _cut++;
+            _gunNo++;
+        }
+
+        bool Feed(List<IMyCargoContainer> from, IMyInventory to)
+        {
+            double was = (double)to.CurrentVolume;
+            for (int i = 0; i < from.Count; i++)
+            {
+                if (from[i].Closed) continue;
+                var inv = from[i].GetInventory(0);
+                _items.Clear(); inv.GetItems(_items);
+                for (int j = 0; j < _items.Count; j++)
+                {
+                    // CanItemsBeAdded also tells whether this gun takes this ammo.
+                    if (!_items[j].Type.TypeId.EndsWith("_AmmoMagazine") || !to.CanItemsBeAdded(1, _items[j].Type)) continue;
+                    inv.TransferItemTo(to, _items[j], null);
+                    if ((double)to.CurrentVolume > was + 1e-6) return true;
+                    _noPipe = true;
+                }
+            }
+            return false;
         }
 
         // One stack of ore or ingots per run.
@@ -1533,7 +2138,7 @@ namespace ScriptingClass
             }
         }
 
-        string Title { get { return _docked && _st != St.Unload ? "PODLACZONY" : _assist && _st == St.Off ? "ASYSTA" : StName[(int)_st]; } }
+        string Title { get { return _docked && _st != St.Unload ? "PODLACZONY" : _assist && _st == St.Off ? "ASYSTA" : _home && _st == St.Cross ? "WRACA KOPAC" : _home && _st == St.Sink ? "SCHODZI NA SZYB" : StName[(int)_st]; } }
 
         // kg the ship may still take before digging stops
         double SpareKg { get { double g = _g.Length(); return g > 0.1 ? _liftMax / MinLiftRatio / g - _mass : 0; } }
@@ -1548,7 +2153,11 @@ namespace ScriptingClass
             _sb.Append("Masa ").Append((_mass / 1000).ToString("0")).Append(" t, udzwig x").Append(_ratio.ToString("0.00")).Append(" (stop x").Append(MinLiftRatio.ToString("0.00")).Append(")\n");
             _sb.Append("Ladownie ").Append((_fill * 100).ToString("0")).Append("%, kamien ").Append((_stoneKg / 1000).ToString("0.0")).Append(" t: ").Append(_dump ? "wyrzucam\n" : "zabieram\n");
             if (_h2 >= 0) _sb.Append("H2 ").Append((_h2 * 100).ToString("0")).Append("%, zawis ").Append(HoverMin.ToString("0.0")).Append(" min, rezerwa ").Append((ReserveFrac() * 100).ToString("0")).Append("%\n");
+            if (_iceGen >= 1) _sb.Append("Lod w generatorach ").Append((_iceGen / 1000).ToString("0.0")).Append(" t = ").Append(_h2Cap > 0 ? (_iceGen * IceToH2 / _h2Cap * 100).ToString("0") : "-").Append("% zbiornika\n");
+            if (_broken > 0) _sb.Append("Uszkodzone bloki: ").Append(_broken).Append(" (widac na HUD)\n");
+            if (GyroByMass) _sb.Append("Zyroskopy ").Append((_gyroPow * 100).ToString("0")).Append("%, dzialka: ").Append(_guns.Count).Append('\n');
             if (_st != St.Off) _sb.Append("Szyb ").Append(Depth.ToString("0.0")).Append(" m, od osi ").Append(_off.ToString("0.00")).Append(" m\n");
+            if (_docked && _ammo.Length > 0) _sb.Append(_ammo).Append('\n');
             _sb.Append("Runtime sr. ").Append(_msAvg.ToString("0.000")).Append(" ms, instr ").Append(Runtime.CurrentInstructionCount);
             _text = _sb.ToString();
             if (_scr[0] != null) HudState(_scr[0]);
@@ -1682,7 +2291,7 @@ namespace ScriptingClass
         // Side view of the shaft: ground, hole, the ship in it; numbers on the right.
         void HudShaft(IMyTextSurface s)
         {
-            if (_st >= St.Climb || _docked) { HudPort(s); return; }
+            if ((_st >= St.Climb && !_home) || _docked) { HudPort(s); return; }
             RectangleF v; float h;
             var f = Frame(s, "SZYB", _st == St.Down ? CGreen : CSteel, 4, out v, out h);
             float cx = v.X + v.Width * 0.27f, hw = v.Width * 0.09f, gy = v.Y + v.Height * 0.3f, bot = v.Bottom - v.Height * 0.05f;
@@ -1697,7 +2306,7 @@ namespace ScriptingClass
             DrillIcon(f, cx, ty - sh * 0.16f, sh * 0.34f, _st == St.Down ? CGreen : CGray);
             float x = v.X + v.Width * 0.56f, w = v.Right - v.Width * 0.03f - x, y = v.Y + h / 2;
             Txt(f, s, on ? Depth.ToString("0.0") + " m" : "-", x, y, w, h * 0.8f, CCyan, TextAlignment.LEFT); y += h;
-            Txt(f, s, "max " + MaxDepth.ToString("0") + " m", x, y, w, h * 0.55f, CGray, TextAlignment.LEFT); y += h;
+            Txt(f, s, _cycle ? "szyb " + _shafts : "max " + MaxDepth.ToString("0") + " m", x, y, w, h * 0.55f, CGray, TextAlignment.LEFT); y += h;
             Txt(f, s, "os " + (on ? _off.ToString("0.0") + " m" : "-"), x, y, w, h * 0.6f, !on ? CGray : _off > 1 ? CRed : _off > 0.4 ? CYellow : CGreen, TextAlignment.LEFT); y += h;
             Txt(f, s, _reason.Length > 0 ? _reason : on ? "obrot " + (Math.Abs(_yawRate) * 9.55).ToString("0") + "/min" : "kop = start", x, y, w, h * 0.6f, _reason.Length > 0 ? CYellow : CWhite, TextAlignment.LEFT);
             f.Dispose();
@@ -1722,7 +2331,7 @@ namespace ScriptingClass
                 if (_st == St.Unload && _oreKg >= 1) Arrow(f, v.Right - pad - ic / 2, y, ic * 0.8f, COrange, -Math.PI / 2);
             }
             else Txt(f, s, d < 1000 ? d.ToString(d < 100 ? "0.0" : "0") + " m" : (d / 1000).ToString("0.0") + " km", v.X + pad, y, v.Width * 0.9f, h * 0.8f, CCyan, TextAlignment.LEFT);
-            Txt(f, s, _reason.Length > 0 ? _reason : _docked && !_hasPort ? "port = zapamietaj" : PortLive || !_hasPort ? "" : "pozycja zapisana", v.X + pad, y + h, v.Width * 0.92f, h * 0.55f, CYellow, TextAlignment.LEFT);
+            Txt(f, s, _reason.Length > 0 ? _reason : _docked && !_hasPort ? "port = zapamietaj" : _docked && _ammo.Length > 0 ? _ammo : PortLive || !_hasPort ? "" : "pozycja zapisana", v.X + pad, y + h, v.Width * 0.92f, h * 0.55f, CYellow, TextAlignment.LEFT);
             f.Dispose();
         }
 
