@@ -302,7 +302,7 @@ namespace ScriptingClass
             double r = Light(n);
             if (_back) { Settle(n, r); return; }
             bool exact = Math.Abs(r - _full) <= _full * 0.015;
-            if (!exact && (_fails < 2 || r < _full * 0.9)) { Retry(n); return; }   // measure again from here, closer to the sun
+            if (!exact && (_fails < 2 || r < _full * 0.9)) { Retry(n, n); return; }   // measure again from here, closer to the sun
             // Much less than these panels can give: the direction may be a trick of a shadow.
             // Search from two other sides too, then keep the brightest one.
             if (r > _bestR) { _bestR = r; _bestN = n; }
@@ -364,9 +364,10 @@ namespace ScriptingClass
         }
         string _waitWhy = "";
 
-        void Retry(Vector3D n)
+        // n = where the panels look now, from = where the next search starts.
+        void Retry(Vector3D n, Vector3D from)
         {
-            if (++_fails >= 3) Dark(n); else StartProbe(n);
+            if (++_fails >= 3) Dark(n); else StartProbe(from);
         }
 
         // Output = |normal . sun| x full. The sign is lost when a tilt crosses the panel's edge-on
@@ -399,7 +400,7 @@ namespace ScriptingClass
                 // Does not fit: a partial shadow. Start again from the brightest attitude.
                 int k = 0;
                 for (int i = 1; i < 4; i++) if (_pr[i] > _pr[k]) k = i;
-                Retry(_pn[k]);
+                Retry(n, _pn[k]);
                 return;
             }
             _sun = sun / len; _full = len; _known = true;
