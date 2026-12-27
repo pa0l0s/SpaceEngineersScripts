@@ -36,6 +36,10 @@ Skrypt sam włącza obrazki na głównym ekranie PB. Dokładny powód (np. dlacz
 | słupki: zielone / żółte / przekreślone | słyszy port / port zajęty albo bez prądu / nie słyszy portu |
 | bateria z piorunem | ładuje się |
 
+## Dron z blueprintu, nowa baza
+
+Dron pamięta swoją bazę i porty. Postawiony z blueprintu sam zapomina to, co należało do poprzedniego drona, i zgłasza się do pierwszej bazy, która odpowie. Gdy zmieni się baza albo jej blok programowalny (np. inny świat), uruchom go raz z argumentem `dock`: po ok. 10 s przyjmie nową.
+
 ## Światła
 
 Dron pokazuje stan wszystkimi swoimi Interior Light. Skrypt sam je znajduje i ustawia kolor. Reflektorów nie rusza. Lampkę z `Ignore` w nazwie pomija.

@@ -103,7 +103,11 @@ namespace ScriptingClass
             _inPort = IGC.RegisterBroadcastListener(Channel + ".port");
             Scan();
             int s;
-            var a = (Storage ?? "").Split('|');
+            // Built from a blueprint, it brings the memory of another drone: that base and those ports are not here.
+            string old = Storage ?? "";
+            int own = old.LastIndexOf('@');
+            bool alien = own >= 0 && old.Substring(own + 1) != Me.EntityId.ToString();
+            var a = (alien ? "" : own >= 0 ? old.Substring(0, own) : old).Split('|');
             int.TryParse(a[0], out s);
             _inJob = IGC.RegisterBroadcastListener(Channel + ".job");
             _serial = (int)(DateTime.Now.Ticks % 1000000007);      // not the number of a report from before the reload
@@ -135,7 +139,8 @@ namespace ScriptingClass
             else Enter(St.Idle);
             _was = Attached;
             OpenLog();
-            Log("--- start skryptu, zapisany stan " + (Storage ?? "").Split('|')[0]);
+            Log("--- start skryptu, zapisany stan " + a[0] + (alien ? "pominiety, jest z innego drona (blueprint)" : ""));
+            if (alien) Save();
             Runtime.UpdateFrequency = UpdateFrequency.Update10;
         }
 
@@ -143,6 +148,7 @@ namespace ScriptingClass
         {
             Storage = ((int)(_lane ? St.Dock : _st) + (_auto ? 100 : 0) + (_st == St.Build && _ph == Ph.Go ? 200 : 0)) + "|" + _pair + "|" + Math.Round(_solo) + "|" + Seat(_been) + "|" + _portId;
             foreach (var k in _seats.Keys) if (k != _been) Storage += "|" + Seat(k);
+            Storage += "@" + Me.EntityId;
         }
 
         long SeatNo(int n)
@@ -1420,7 +1426,7 @@ namespace ScriptingClass
             if (_why.Length > 0) sb.Append(" (").Append(_why).Append(')');
             sb.Append("\nBateria ").Append((_charge * 100).ToString("0")).Append("%  masa ").Append((_mass / 1000).ToString("0.0")).Append(" t");
             if (_hasPort) sb.Append("\nDo portu ").Append(Vector3D.Distance(_p, _port.Translation).ToString("0")).Append(" m");
-            sb.Append(!Fresh ? "\nBRAK SYGNALU PORTU: " + (_t - _hintT < 15 ? _hint : "nic nie odbieram na " + Channel + ". Sprawdz linie Port drona na panelu PB bazy, " + (Attached ? "" : "antene bazy, ") + "wlasciciela obu PB") : !Open ? "\nPORT ZAJETY ALBO BEZ PRADU" : Barred ? "\nWYLOT Z PORTU ZASLONIETY" : "");
+            sb.Append(!Fresh ? "\nBRAK SYGNALU PORTU: " + (_t - _hintT < 15 ? _hint : (_st == St.Idle && _pair != 0 && !Attached ? "moja baza milczy. Jesli to inna baza niz ostatnio albo ma nowy PB, daj mi dock. " : "") + "Nic nie odbieram na " + Channel + ". Sprawdz linie Port drona na panelu PB bazy, " + (Attached ? "" : "antene bazy, ") + "wlasciciela obu PB") : !Open ? "\nPORT ZAJETY ALBO BEZ PRADU" : Barred ? "\nWYLOT Z PORTU ZASLONIETY" : "");
             if (_st == St.Build && _halt) sb.Append("\nczeka na blok od stacji");
             if (_missing.Length > 0) sb.Append("\nBRAKUJE: ").Append(_missing);
             if (_auto || _st == St.Build)
