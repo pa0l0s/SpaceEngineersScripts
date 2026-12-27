@@ -6,6 +6,7 @@ using Sandbox.ModAPI.Interfaces;
 using SpaceEngineers.Game.ModAPI.Ingame;
 using VRage.Game;
 using VRage.Game.GUI.TextPanel;
+using VRage;
 using VRage.Game.ModAPI.Ingame;
 using VRageMath;
 
@@ -48,6 +49,9 @@ namespace ScriptingClass
         static readonly bool NearControl = true; // no turning to the sun while a small ship flies near (a miner that wants to dock)
         const double NearMargin = 20;          // m around the ship; Recompile and refresh set the range of the sensor to this
         const double NearSec = 120;            // s without a move: that ship is parked, turn again
+        static readonly bool DronePort = true; // welder drone: gives it a free connector by itself and does not turn the ship while it docks; Ignore in the name keeps a connector out
+        const string DroneChannel = "PaoloWelder";   // the same text as Channel in the script of the drone
+        const float DroneRange = 2000;         // m, the antenna gets at least this range when there is a port for the drone
         static readonly bool StockControl = true; // assemblers with an empty queue make the components that are missing most, as far as the ingots go
         // One set of components. The ship keeps as many sets as fit into StockShare of its cargo containers, StockSets at most (one set = 2.4 m3, 4.5 t, so 22 t at most). 0 or removed = not made.
         const string StockList = "SteelPlate=100, InteriorPlate=40, Construction=60, SmallTube=20, LargeTube=10, MetalGrid=20, Motor=15, Computer=30, Display=5, BulletproofGlass=10, Girder=10, PowerCell=10, SolarCell=8, Detector=2, RadioCommunication=2, Thrust=0, Medical=0, Superconductor=0, Reactor=20, GravityGenerator=0, Explosives=0";
@@ -150,12 +154,14 @@ namespace ScriptingClass
 
             bool slow = _run % 6 == 0 || _text.Length == 0;
             if (slow) { AwayTick(); FleeTick(); }   // before AimTick: it may change the sun mode
+            DroneTick();
             if (_on) AimTick();
             if (CabinControl) CabinTick();
 
             if (slow) { AlgaeTick(); Measure(); ReactorTick(); EcoTick(); GyroTick(); GenTick(); Alarms(); Draw(); BuildText(); }
             else if (arg.Length > 0) BuildText();   // answer at once: a second "gora" would switch it off again
             Echo(_text);
+            if (DronePort) Echo("Port drona: " + DroneText());
             Echo("Runtime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
         }
 
@@ -186,7 +192,7 @@ namespace ScriptingClass
         {
             _lookT = _time; _dockT = -1e9; _missing = ""; _pit = null; _iceT = -1e9;
             _ctrl.Clear(); _panels.Clear(); _gyros.Clear(); _thr.Clear(); _bats.Clear(); _prod.Clear(); _reacs.Clear(); _tanks.Clear(); _gens.Clear();
-            _gears.Clear(); _cons.Clear(); _doors.Clear(); _vents.Clear(); _farms.Clear(); _algae.Clear(); _algaeB.Clear(); _algLeft.Clear(); _algFrom.Clear(); _sens.Clear(); _idle.Clear(); _kits.Clear(); _kitchens.Clear(); _redraw = true; _moves.Clear(); _defs.Clear(); _asms.Clear(); _refs.Clear(); _grids.Clear(); _grids.Add(Me.CubeGrid); _inv.Clear(); _tmp.Clear();
+            _gears.Clear(); _cons.Clear(); _doors.Clear(); _vents.Clear(); _farms.Clear(); _algae.Clear(); _algaeB.Clear(); _algLeft.Clear(); _algFrom.Clear(); _sens.Clear(); _idle.Clear(); _kits.Clear(); _kitchens.Clear(); _redraw = true; _moves.Clear(); _defs.Clear(); _asms.Clear(); _refs.Clear(); _grids.Clear(); _mech.Clear(); _grids.Add(Me.CubeGrid); _inv.Clear(); _tmp.Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
             int best = -1;
             for (int i = 0; i < _tmp.Count; i++)
@@ -194,7 +200,7 @@ namespace ScriptingClass
                 var b = _tmp[i];
                 bool mine = !b.CustomName.Contains(IgnoreTag);
                 if (b.CubeGrid != null) _grids.Add(b.CubeGrid);
-                var mb = b as IMyMechanicalConnectionBlock; if (mb != null && mb.TopGrid != null) _grids.Add(mb.TopGrid);   // may have no block with a terminal
+                var mb = b as IMyMechanicalConnectionBlock; if (mb != null) _mech.Add(mb); if (mb != null && mb.TopGrid != null) _grids.Add(mb.TopGrid);   // may have no block with a terminal
                 if (b.HasInventory) _inv.Add(b);
                 var se = b as IMySensorBlock; if (se != null) { if (mine) _sens.Add(se); continue; }
                 if ((b.BlockDefinition.TypeIdString + b.BlockDefinition.SubtypeId).Contains("SurvivalKit")) { if (mine) _kits.Add(b); continue; }   // an assembler too, but never switched off
@@ -1208,7 +1214,7 @@ namespace ScriptingClass
                     else if (e.Type == MyDetectedEntityType.SmallGrid) Guests(e);
                 }
             }
-            _near = Flying() && NearControl;
+            _near = Flying() && NearControl || DroneAsks();
             _nSens = _ids.Count;
             // No sensor to trust = nobody knows: never switch off. A sensor without power leaves things as they are:
             // waking everything then would only drain the battery again. A sensor shot off must not stop the escape.
@@ -1279,6 +1285,271 @@ namespace ScriptingClass
                 }
             }
             if (!want) _moveIds.Clear();
+        }
+
+        // =====================================================================
+        // Port for the welder drone (src/WelderDrone): tells it where the connector is and
+        // stops turning the ship while the drone asks for it.
+        // =====================================================================
+
+        IMyBroadcastListener _drIn;
+        IMyShipConnector _drPort;              // given to the drone
+        readonly List<IMyMechanicalConnectionBlock> _mech = new List<IMyMechanicalConnectionBlock>();   // from Refresh, like _cons
+        readonly HashSet<IMyCubeGrid> _drGrids = new HashSet<IMyCubeGrid>();
+        long _drBeen;                          // connector where the drone has stood: the hull right beside it is no obstacle
+        long _drSig;                           // who is docked where, to notice a change
+        long _drCon;                           // connector of the drone, 0 = no drone heard yet
+        double _drHeard = -1e9, _drAsk = -1e9, _drWay = -1e9, _drSent = -1e9, _drCheck = -1e9, _drScanT = -1e9;
+        int _drScan = -1;
+        bool _drShut;                          // something stands in front of the port
+        double _drB0, _drB1;                   // where: from, to, m from the connector
+        readonly HashSet<IMyCubeGrid> _drGuests = new HashSet<IMyCubeGrid>();   // grids of the other ships docked here
+        string _drNo = "";                     // why the drone may not dock now
+
+        bool DroneAsks() { return DronePort && _drPort != null && _time - _drAsk < 5; }
+
+        void DroneTick()
+        {
+            if (!DronePort) return;
+            if (_drIn == null) _drIn = IGC.RegisterBroadcastListener(DroneChannel + ".dron");
+            while (_drIn.HasPendingMessage)
+            {
+                // Connector of the drone, the base it belongs to, the port it knows, 1 = wants to dock or leave + 2 = is in front of the port + 4 = has stood there.
+                var q = _drIn.AcceptMessage();
+                if (!(q.Data is MyTuple<long, long, long, int>)) continue;
+                var d = (MyTuple<long, long, long, int>)q.Data;
+                bool mine = d.Item2 == Me.EntityId;
+                if (!mine && DroneHost(d.Item1) == null) continue;                              // somebody else's
+                if (d.Item1 != _drCon && _drCon != 0 && _time - _drHeard < 30) continue;        // one drone at a time
+                if (_drCon == 0) DroneRadio();
+                _drCon = d.Item1; _drHeard = _time;
+                if (_drPort == null)                                                            // after a recompile: the port it had
+                    for (int i = 0; i < _cons.Count; i++) if (_cons[i].EntityId == d.Item3 && DroneFits(_cons[i])) DroneGive(_cons[i]);
+                if ((d.Item4 & 4) != 0) _drBeen = d.Item3;
+                if (mine && (d.Item4 & 1) != 0 && _drPort != null && _drPort.EntityId == d.Item3) _drAsk = _time;
+                _drWay = (d.Item4 & 2) != 0 ? _time : -1e9;
+            }
+            if (_drCon == 0 || _time - _drHeard > 60) return;
+            DronePick();
+            if (_drPort == null || _drPort.Closed || !_drPort.IsFunctional) return;
+            if (!DroneAsks() && _time - _drSent < 1) return;
+            _drSent = _time;
+            MatrixD m = DroneFace(_drPort);
+            var g = _drPort.CubeGrid;
+            Vector3D w = Vector3D.Zero, v = g.LinearVelocity;
+            // Without a cockpit on the same grid nobody knows how the ship turns: then no consent.
+            bool pit = _pit != null && !_pit.Closed && _pit.IsFunctional, sure = pit && g == _pit.CubeGrid;
+            if (sure)
+            {
+                var sv = _pit.GetShipVelocities();
+                w = sv.AngularVelocity;
+                v = sv.LinearVelocity + w.Cross(m.Translation - _pit.CenterOfMass);
+            }
+            _drNo = !pit ? "brak sprawnego kokpitu" : !sure ? "connector i kokpit musza byc na tym samym gridzie" : PilotInput() ? "sterujesz statkiem"
+                : Fleeing() ? "leci blok AI" : !_near ? "czekam na prosbe drona" : "";
+            DroneGuests();
+            var hull = DroneHull(g);
+            var oc = _drPort.Status == MyShipConnectorStatus.Connected ? _drPort.OtherConnector : null;
+            IGC.SendBroadcastMessage(DroneChannel + ".port",
+                new MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>(m, v, w, hull.Center, hull.Radius,
+                    new MyTuple<bool, bool, long, long, long, Vector3D>(DroneAsks() && _drNo.Length == 0, _drPort.IsWorking && (DroneFits(_drPort) || DroneHost(_drCon) != null), _drPort.EntityId,
+                        oc != null ? oc.EntityId : 0, Me.EntityId, _drShut ? new Vector3D(_drB0, _drB1, 0) : new Vector3D(1e9, -1e9, 0))));
+        }
+
+        // The connector where the drone stands; otherwise the one it had, as long as no other ship took it; otherwise another free one.
+        void DronePick()
+        {
+            var host = DroneHost(_drCon);
+            if (host != null) { DroneGive(host); _drBeen = host.EntityId; }
+            bool bad = _drPort == null || host == null && (!DroneFits(_drPort) || DroneTaken(_drPort));
+            // While the drone wants to leave or dock, also when it is already in front of the port: another ship may have docked beside.
+            if (DroneAsks() && !_drPort.Closed)
+            {
+                if (DroneGuests() || _time - _drCheck > 3) { _drCheck = _time; _drShut = !DroneClear(_drPort); }
+            }
+            // In front of the port the drone needs that port, also to back out.
+            if (host != null || _drPort != null && _time - _drWay < 20 || !bad && !(_drShut && DroneAsks())) { _drScan = -1; return; }
+            // One connector a run.
+            if (_drScan < 0) { if (_time - _drScanT < 5) return; _drScan = 0; }
+            if (_drScan >= _cons.Count) { _drScan = -1; _drScanT = _time; return; }
+            var c = _cons[_drScan++];
+            if (DroneFits(c) && !DroneTaken(c) && DroneClear(c)) { DroneGive(c); _drScan = -1; _drCheck = _time; }
+        }
+
+        void DroneGive(IMyShipConnector c)
+        {
+            if (c == _drPort) return;
+            _drShut = false;
+            _drPort = c; _drAsk = _drSent = -1e9;   // it has to ask for the new one
+        }
+
+        IMyShipConnector DroneHost(long con)
+        {
+            for (int i = 0; i < _cons.Count; i++)
+            {
+                var c = _cons[i];
+                if (c.Closed || c.Status != MyShipConnectorStatus.Connected) continue;
+                var o = c.OtherConnector;
+                if (o != null && o.EntityId == con && Ours(c)) return c;
+            }
+            return null;
+        }
+
+        bool DroneTaken(IMyShipConnector c)
+        {
+            if (c.Status != MyShipConnectorStatus.Connected) return false;
+            var o = c.OtherConnector;
+            return o == null || o.EntityId != _drCon;
+        }
+
+        // Full size connector on the main grid, switched on, without Ignore in the name.
+        bool DroneFits(IMyShipConnector c)
+        {
+            if (c.Closed || !c.IsWorking || c.ThrowOut || !Ours(c) || c.CustomName.Contains(IgnoreTag)) return false;
+            if (c.CubeGrid != (_pit != null && !_pit.Closed ? _pit.CubeGrid : Me.CubeGrid)) return false;
+            string t = c.BlockDefinition.SubtypeId;
+            return c.CubeGrid.GridSizeEnum == MyCubeSize.Large && !t.EndsWith("Small");
+        }
+
+        // From the centre of the block to its face, Forward = out.
+        MatrixD DroneFace(IMyShipConnector c)
+        {
+            MatrixD m = c.WorldMatrix;
+            Vector3I f = Base6Directions.GetIntVector(c.Orientation.Forward), size = c.Max - c.Min + Vector3I.One;
+            m.Translation += m.Forward * (Math.Abs(f.X * size.X + f.Y * size.Y + f.Z * size.Z) * c.CubeGrid.GridSize * 0.5);
+            return m;
+        }
+
+        // The sphere the drone flies round: with everything on pistons, rotors and hinges and with the ships docked here.
+        BoundingSphereD DroneHull(IMyCubeGrid g)
+        {
+            DroneParts();
+            var hull = g.WorldVolume;
+            foreach (var o in _drGrids) if (o.IsSameConstructAs(g)) { var b = o.WorldVolume; hull.Radius = Math.Max(hull.Radius, Vector3D.Distance(hull.Center, b.Center) + b.Radius); }
+            foreach (var o in _drGuests) { var b = o.WorldVolume; hull.Radius = Math.Max(hull.Radius, Vector3D.Distance(hull.Center, b.Center) + b.Radius); }
+            return hull;
+        }
+
+        void DroneParts()
+        {
+            _drGrids.Clear();
+            for (int i = 0; i < _mech.Count; i++)
+            {
+                if (_mech[i].Closed) continue;
+                _drGrids.Add(_mech[i].CubeGrid);
+                if (_mech[i].TopGrid != null) _drGrids.Add(_mech[i].TopGrid);
+            }
+        }
+
+        // Somebody docked or left: collects the grids of all the ships that hang on this one, except the drone. True = it changed.
+        bool DroneGuests()
+        {
+            long sig = _drCon;
+            for (int i = 0; i < _cons.Count; i++)
+            {
+                if (_cons[i].Closed || _cons[i].Status != MyShipConnectorStatus.Connected) continue;
+                var o = _cons[i].OtherConnector;
+                sig = sig * 31 + i + (o != null ? o.EntityId : 1);
+            }
+            if (sig == _drSig) return false;
+            _drSig = sig;
+            _drGuests.Clear();
+            // Straight from the connectors: the blocks of a ship of another player are not on the list below.
+            for (int i = 0; i < _cons.Count; i++)
+            {
+                if (_cons[i].Closed || _cons[i].Status != MyShipConnectorStatus.Connected) continue;
+                var o = _cons[i].OtherConnector;
+                if (o != null && o.EntityId != _drCon && !o.IsSameConstructAs(Me)) _drGuests.Add(o.CubeGrid);
+            }
+            // What the ships have on pistons and rotors, and the ships docked to them.
+            var con = new List<IMyShipConnector>();
+            var mech = new List<IMyMechanicalConnectionBlock>();
+            GridTerminalSystem.GetBlocksOfType(con, b => !b.IsSameConstructAs(Me));
+            GridTerminalSystem.GetBlocksOfType(mech, b => !b.IsSameConstructAs(Me));
+            IMyShipConnector drone = null;
+            for (int i = 0; i < con.Count; i++) if (con[i].EntityId == _drCon) drone = con[i];
+            for (int i = 0; i < con.Count; i++) if (drone == null || !con[i].IsSameConstructAs(drone)) _drGuests.Add(con[i].CubeGrid);
+            for (int i = 0; i < mech.Count; i++)
+                if (drone == null || !mech[i].IsSameConstructAs(drone)) { _drGuests.Add(mech[i].CubeGrid); if (mech[i].TopGrid != null) _drGuests.Add(mech[i].TopGrid); }
+            return true;
+        }
+
+        // Nothing of this ship and of the ships docked to it stands between the connector and the place where the drone lines up.
+        // Otherwise _drB0.._drB1 say where.
+        bool DroneClear(IMyShipConnector c)
+        {
+            MatrixD m = DroneFace(c);
+            DroneGuests();
+            var hull = DroneHull(c.CubeGrid);
+            Vector3D x = m.Translation - hull.Center;
+            double b = x.Dot(m.Forward), q = b * b - x.LengthSquared() + Math.Pow(hull.Radius + 15, 2);
+            double end = Math.Max(30, q > 0 ? Math.Sqrt(q) - b : 0) + 5;      // StandDist of the drone, plus its tail
+            _drB0 = 1e9; _drB1 = -1e9;
+            DroneLane(c.CubeGrid, m, end, false, c.EntityId == _drBeen);
+            foreach (var g in _drGrids) if (g != c.CubeGrid) DroneLane(g, m, end, g.GridSizeEnum == MyCubeSize.Small, false);
+            foreach (var g in _drGuests) DroneLane(g, m, end, true, false);
+            return _drB1 < 0;
+        }
+
+        // Where the grid stands in the lane of the drone (2.5 m wide, with a margin). box: the whole box of the grid counts, not its single blocks.
+        // been: the drone fits there, turned as it was, so the blocks beside the lane do not count over the length of the drone.
+        void DroneLane(IMyCubeGrid g, MatrixD m, double end, bool box, bool been)
+        {
+            // The lane in the axes of the grid: between t0 and t1 it runs through the box of the grid.
+            MatrixD inv = MatrixD.Transpose(g.WorldMatrix.GetOrientation());
+            Vector3D a = Vector3D.TransformNormal(m.Translation - g.WorldMatrix.Translation, inv), d = Vector3D.TransformNormal(m.Forward, inv);
+            Vector3D r = Vector3D.TransformNormal(m.Right, inv), w = Vector3D.TransformNormal(m.Up, inv);
+            double s = g.GridSize, t0 = 0.2, t1 = end;
+            Vector3D lo = ((Vector3D)g.Min - 0.5) * s - 2, hi = ((Vector3D)g.Max + 0.5) * s + 2;
+            for (int k = 0; k < 3; k++)
+            {
+                double ak = a.GetDim(k), dk = d.GetDim(k), l = lo.GetDim(k), h = hi.GetDim(k);
+                if (Math.Abs(dk) < 1e-6) { if (ak < l || ak > h) return; continue; }
+                double u = (l - ak) / dk, v = (h - ak) / dk;
+                t0 = Math.Max(t0, Math.Min(u, v)); t1 = Math.Min(t1, Math.Max(u, v));
+            }
+            if (t0 > t1) return;
+            // A part turned on a rotor or hinge: its cells lie askew to the lane, so its box counts.
+            if (box || d.AbsMax() < 0.9999 || r.AbsMax() < 0.9999) { _drB0 = Math.Min(_drB0, t0); _drB1 = Math.Max(_drB1, t1); return; }
+            r *= 1.7; w *= 1.7;
+            for (double t = t0; ; t = Math.Min(t + 1.2, t1))          // the cells are 2.5 m: none slips through
+            {
+                for (int i = -1; i < 2; i++)
+                    for (int j = -1; j < 2; j++)
+                        if (!(been && t < 5.5 && (i != 0 || j != 0)) && g.CubeExists(Vector3I.Round((a + d * t + r * i + w * j) / s)))
+                        {
+                            _drB0 = Math.Min(_drB0, t - 1.2); _drB1 = Math.Max(_drB1, t + 1.2);
+                        }
+                if (t >= t1) return;
+            }
+        }
+
+        // For the PB panel.
+        string DroneText()
+        {
+            if (_drCon == 0) return "nie slysze drona na " + DroneChannel + ", zadokuj go raz recznie";
+            if (_drPort == null) return "brak wolnego connectora z wolnym wylotem";
+            if (_drPort.Closed || !_drPort.IsFunctional) return "connector uszkodzony, szukam innego";
+            string t = _drPort.CustomName;
+            if (_time - _drHeard > 60) return t + ", dron milczy od " + ((_time - _drHeard) / 60).ToString("0") + " min";
+            if (DroneHost(_drCon) != null) t += _drShut && DroneAsks() ? ", dron w porcie, WYLOT ZASLONIETY" : ", dron w porcie";
+            else if (DroneTaken(_drPort)) t += _time - _drWay < 20 ? ", ZAJETY, dron sie cofa" : ", ZAJETY, nie ma innego wolnego";
+            else if (_drShut) t += ", WYLOT ZASLONIETY, nie ma innego wolnego";
+            else if (!DroneFits(_drPort)) t += ", nie nadaje sie (wylaczony, Ignore, wyrzuca przedmioty albo inny grid), nie ma innego wolnego";
+            else t += ", wolny";
+            return !DroneAsks() ? t : t + (_drNo.Length > 0 ? ", dron czeka: " + _drNo : ", statek stoi dla drona");
+        }
+
+        // The antenna has to reach the drone.
+        void DroneRadio()
+        {
+            var ants = new List<IMyRadioAntenna>();
+            GridTerminalSystem.GetBlocksOfType(ants, a => a.IsSameConstructAs(Me) && !a.CustomName.Contains(IgnoreTag));
+            for (int i = 0; i < ants.Count; i++)
+            {
+                ants[i].Enabled = true; ants[i].EnableBroadcasting = true;
+                if (ants[i].Radius < DroneRange) ants[i].Radius = DroneRange;
+            }
         }
 
         bool Ours(IMyTerminalBlock b) { return !b.Closed && b.IsSameConstructAs(Me); }   // not on a part undocked since Refresh

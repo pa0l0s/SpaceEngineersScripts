@@ -85,6 +85,19 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 - Skrypt nie odróżnia koparki od innego małego statku. Kogo sensor w ogóle zgłasza, decydują jego przełączniki `Detect Neutral` i `Detect Enemy`.
 - Obrót sterowany ręcznie i ucieczka bloku AI działają jak zawsze. `NearControl = false` wyłącza całość.
 
+### Port drona spawającego
+
+Nic nie ustawiasz: baza sama daje dronowi z `src/WelderDrone` connector i mówi mu, gdzie on jest.
+
+- **Pierwszy raz zadokuj drona ręcznie.** Baza i dron wtedy się poznają, a ten connector zostaje jego portem.
+- Gdy inny statek zajmie port drona, baza wybiera inny wolny connector i od razu podaje go dronowi. Jeśli dron jest już tuż przed portem, najpierw się wycofuje.
+- Baza wybiera tylko sprawne, włączone, pełnowymiarowe connectory na tym samym gridzie co kokpit, z wolnym wylotem (sprawdza swój kadłub i zadokowane statki). Connector z `Ignore` w nazwie pomija. Wylot sprawdza też przed odlotem i w trakcie podejścia: gdy obok zadokuje statek, który go zasłania, dron nie rusza, wycofuje się albo, gdy droga powrotna też jest zasłonięta, staje i czeka. Statków, które tylko obok latają albo stoją, **nie widzi**.
+- Zadokowany statek innego gracza, do którego nie masz dostępu, baza widzi tylko częściowo: sam grid z connectorem, bez części na tłokach i rotorach.
+- **Po przebudowie statku kliknij Recompile.** Nowych connectorów, rotorów i tłoków skrypt sam nie szuka.
+- Gdy dron prosi o miejsce, baza przestaje obracać statek do słońca. Nie daje zgody, gdy sterujesz statkiem albo leci nim blok AI.
+- Linia `Port drona:` na panelu PB pokazuje wybrany connector i powód, jeśli dron czeka.
+- Antena dostaje co najmniej 2 km zasięgu (`DroneRange`), gdy baza pierwszy raz usłyszy drona, chyba że ma `Ignore` w nazwie. Kanał (`DroneChannel`) musi być taki sam jak `Channel` w skrypcie drona. `DronePort = false` wyłącza całość.
+
 ### Ucieczka przed wrogiem (bloki AI)
 
 - W trybie oszczędnym skrypt włącza blok AI Move (Flight), żeby blok AI Defensive mógł odlecieć statkiem. Gdy ktoś wraca albo siada, Move się wyłącza, w ciągu sekundy. Move włączony ręcznie wcześniej zostaje włączony.
