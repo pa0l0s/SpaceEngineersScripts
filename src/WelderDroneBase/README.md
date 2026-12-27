@@ -41,3 +41,7 @@ Na starcie skrypt sam włącza `Keep Projection`, antenę stacji (2 km), beacon 
 ## Stan
 
 W symulatorze: 172 ze 172 bloków w kolejności z planu, każdy miał na czym wisieć i wolną drogę; 40 losowych obrotów i przesunięć projektora z 60 postawionymi blokami; ucięta, pusta i obca lista. **W grze** (2026-12-27): `LISTA OK` po 3 blokach postawionych ręcznie. Współpraca z dronem na razie tylko w symulatorze.
+
+## Obciążenie serwera
+
+Gdy dron nie spawa od 90 s, stacja zwalnia z 6 uruchomień na sekundę do jednego na ok. 1,7 s. Wraca do pełnego tempa, gdy dron zacznie spawać. Zmiany postawione ręcznie zauważa wtedy po ok. 30-60 s.

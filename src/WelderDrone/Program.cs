@@ -191,7 +191,11 @@ namespace ScriptingClass
 
         void Run(string argument)
         {
-            _dt = Runtime.TimeSinceLastRun.TotalSeconds;
+            _wait += Runtime.TimeSinceLastRun.TotalSeconds;
+            // Right in front of the port 20 times a second is enough: the other ticks cost next to nothing.
+            // But the place of a port that flies along is read at once, 2 ticks later it is already wrong.
+            if (_close && ++_tick % 3 != 0 && !_inPort.HasPendingMessage && string.IsNullOrWhiteSpace(argument)) { Echo(_panel); return; }
+            _dt = _wait; _wait = 0;
             _t += _dt;
             Listen();
             ListenJob();
@@ -205,7 +209,8 @@ namespace ScriptingClass
             if (weigh) _massT = 0;
             bool sec = weigh || _t - _slowT >= 1;
             if (sec) { _slowT = _t; Slow(); }
-            Measure();
+            // Standing still it needs no forces, only now and then the numbers for the panel.
+            if (sec || _wantOut || _st != St.Docked && _st != St.Idle) Measure();
             Seat(held);
             if (!string.IsNullOrWhiteSpace(argument)) Command(argument.Trim().ToLower());
             if (Flying) Watch();
@@ -227,10 +232,15 @@ namespace ScriptingClass
             }
             if (sec) { Tell(); Light(Feel()); }
             Echo(_panel);                // every run: the game clears the panel before each one
-            // By the port it runs every tick: the position of a moving port comes by radio and must not be old.
-            Runtime.UpdateFrequency = _st == St.Docked && !_wantOut && !_auto ? UpdateFrequency.Update100
-                : _st == St.Dock || _st == St.Undock ? UpdateFrequency.Update1 : UpdateFrequency.Update10;
+            // Near the port it runs often: the position of a moving port comes by radio and must not be old.
+            _close = (_st == St.Dock || _st == St.Undock) && (!_hasPort || Out() < 15);
+            Runtime.UpdateFrequency = _close ? UpdateFrequency.Update1
+                : _st == St.Idle || _st == St.Docked && !_wantOut && !_auto ? UpdateFrequency.Update100 : UpdateFrequency.Update10;
         }
+
+        bool _close;
+        int _tick;
+        double _wait;                          // time since the last run that did something
 
         bool Flying { get { return _st == St.Undock || _st == St.Wait || _st == St.Home || _st == St.Dock || _st == St.Build; } }
 
@@ -246,7 +256,7 @@ namespace ScriptingClass
             if (s != St.Docked) _wantOut = false;
             Release(s != St.Docked);
             if (s == St.Build) { _ph = Ph.Go; _phT = _idleT = _t; _at = -1; _creep = 0; _blind = false; _outD = 0; }
-            if (s == St.Docked) { _loadT = _t; _invT = -99; }
+            if (s == St.Docked) { _loadT = _t; _invT = -99; _loadNext = 0; }
             if (Flying && Ok(_rc)) { _rc.SetAutoPilotEnabled(false); _rc.DampenersOverride = false; }
             if (s == St.Docked) _tries = 0;
             Save();
@@ -256,6 +266,7 @@ namespace ScriptingClass
         // where running thrusters and gyros would push the mother ship.
         void Release(bool on)
         {
+            _thrT = 0; _set.Clear(); _gx = float.NaN;
             // Damaged ones too: they may be repaired in the port.
             for (int i = 0; i < _thr.Count; i++) if (!_thr[i].Closed) { _thr[i].ThrustOverridePercentage = 0; _thr[i].Enabled = on; }
             for (int i = 0; i < _gyros.Count; i++)
@@ -438,7 +449,7 @@ namespace ScriptingClass
 
         void Scan()
         {
-            _scanT = _t;
+            _scanT = _t; _thrT = 0; _set.Clear();
             _thr.Clear(); _gyros.Clear(); _bats.Clear(); _ants.Clear(); _beacons.Clear(); _welders.Clear(); _lights.Clear();
             _rc = null; _con = null;
             GridTerminalSystem.GetBlocks(_all);
@@ -484,15 +495,32 @@ namespace ScriptingClass
             _n = Ok(_con) ? _con.WorldMatrix.Forward : m.Backward;
             _g = Perp(m.Up, _n);
             _dir[0] = m.Right; _dir[1] = m.Left; _dir[2] = m.Up; _dir[3] = m.Down; _dir[4] = m.Backward; _dir[5] = m.Forward;
-            for (int k = 0; k < 6; k++) _force[k] = 0;
-            _thrOk = 0; _gyroOk = 0;
-            for (int i = 0; i < _thr.Count; i++)
-                if (Usable(_thr[i])) { _thrOk++; _force[Side(_thr[i])] += _thr[i].MaxEffectiveThrust; }
-            for (int i = 0; i < _gyros.Count; i++) if (Usable(_gyros[i])) _gyroOk++;
+            if (_t >= _thrT) Thrusters();
             double low = double.MaxValue;
             for (int k = 0; k < 6; k++) low = Math.Min(low, _force[k]);
             _weak = low < 1;
             _acc = low * MaxPush / _mass;
+        }
+
+        double _thrT;                          // next look at the thrusters and gyros
+        readonly List<int> _side6 = new List<int>();       // of each thruster: which way it pushes
+        readonly List<float> _set = new List<float>();     // of each thruster: the override it has
+        float _gx = float.NaN, _gy, _gz;                   // turning told to the gyros, NaN = tell them again
+
+        // Every question to a block costs the server time: asked twice a second, remembered in between.
+        void Thrusters()
+        {
+            _thrT = _t + 0.5; _gx = float.NaN;
+            for (int k = 0; k < 6; k++) _force[k] = 0;
+            _thrOk = 0; _gyroOk = 0; _side6.Clear(); _set.Clear();
+            for (int i = 0; i < _thr.Count; i++)
+            {
+                if (!Ok(_thr[i])) { _side6.Add(0); _set.Add(0); continue; }
+                int side = Side(_thr[i]);
+                _side6.Add(side); _set.Add(_thr[i].ThrustOverridePercentage);
+                if (Usable(_thr[i])) { _thrOk++; _force[side] += _thr[i].MaxEffectiveThrust; }
+            }
+            for (int i = 0; i < _gyros.Count; i++) if (Usable(_gyros[i])) _gyroOk++;
         }
 
         // In the port the blocks are switched off on purpose; in flight a second after the start they have to run.
@@ -550,7 +578,8 @@ namespace ScriptingClass
 
                 case St.Docked:
                     if (!Ok(_con) || _con.Status != MyShipConnectorStatus.Connected) { _why = "odpiety recznie"; Enter(St.Idle); break; }
-                    if (_auto && !_wantOut) Load();
+                    // One kind after another without a break; with nothing to load a look once a second.
+                    if (_auto && !_wantOut && _t >= _loadNext) { _moved = false; Load(); _loadNext = _moved ? 0 : _t + 0.9; }
                     if (!_wantOut) break;
                     string no = NotReady();
                     if (no != null) { _why = no; _wantOut = false; break; }
@@ -566,7 +595,7 @@ namespace ScriptingClass
                     {
                         if (!Steady || !Open || Barred) { Enter(St.Docked); _wantOut = true; break; }
                         // The last look before it lets go: the batteries may be off by now.
-                        Slow(); Measure();
+                        _thrT = 0; Slow(); Measure();
                         string bad = NotReady();
                         if (bad != null) { _why = bad; Enter(St.Docked); break; }
                         _con.Disconnect();
@@ -787,14 +816,14 @@ namespace ScriptingClass
                 mw += _push[k] * _force[k] * WattPerNewton / 1e6;
             }
             double cut = mw > _power * MaxPush ? _power * MaxPush / mw : 1;
+            if (_set.Count != _thr.Count) Thrusters();       // looked up anew in this run
             for (int i = 0; i < _thr.Count; i++)
             {
-                var t = _thr[i];
-                if (!Ok(t)) continue;
-                float o = (float)(_push[Side(t)] * cut);
+                float o = (float)(_push[_side6[i]] * cut), was = _set[i];
                 if (o < 0.002f) o = 0;
                 // Every change goes over the network: skip the tiny ones.
-                if (Math.Abs(t.ThrustOverridePercentage - o) > 0.004f || (o == 0 && t.ThrustOverridePercentage != 0)) t.ThrustOverridePercentage = o;
+                if (Math.Abs(was - o) <= 0.004f && (o != 0 || was == 0) || !Ok(_thr[i])) continue;
+                _thr[i].ThrustOverridePercentage = o; _set[i] = o;
             }
         }
 
@@ -812,6 +841,10 @@ namespace ScriptingClass
             // To and fro, less than 0.1 degree.
             if (w.Length() < 0.001) w = _n * ((long)_t % 2 == 0 ? 0.001 : -0.001);
             w *= AttitudeSign;
+            // The same as before: nothing to tell. In the axes of the drone, they turn with it.
+            float gx = (float)Vector3D.Dot(w, _dir[0]), gy = (float)Vector3D.Dot(w, _dir[2]), gz = (float)Vector3D.Dot(w, _dir[4]);
+            if (Math.Abs(gx - _gx) < 0.0005f && Math.Abs(gy - _gy) < 0.0005f && Math.Abs(gz - _gz) < 0.0005f) return;
+            _gx = gx; _gy = gy; _gz = gz;
             for (int i = 0; i < _gyros.Count; i++)
             {
                 var g = _gyros[i];
@@ -1213,6 +1246,9 @@ namespace ScriptingClass
         }
 
         // In the port: one kind of component each run. Leaves when it has enough.
+        bool _moved;
+        double _loadNext;
+
         void Load()
         {
             if (_t - _invT > 20 || _hold == null) { _invT = _t; Inventories(); }
@@ -1239,7 +1275,7 @@ namespace ScriptingClass
                 int more = part ? (int)it.Amount - w : (int)Math.Ceiling((double)it.Amount);
                 if (more <= 0) continue;
                 for (int j = 0; j < _base.Count; j++)
-                    if (_base[j].CanItemsBeAdded(more, it.Type) && _hold.CanTransferItemTo(_base[j], it.Type) && _hold.TransferItemTo(_base[j], it, more)) return;
+                    if (_base[j].CanItemsBeAdded(more, it.Type) && _hold.CanTransferItemTo(_base[j], it.Type) && _hold.TransferItemTo(_base[j], it, more)) { _moved = true; return; }
             }
             bool ok = true;
             for (int i = 0; i < must.Count; i++) if (Have(must[i].Part) < must[i].Count) ok = false;
@@ -1262,7 +1298,7 @@ namespace ScriptingClass
                     stock += there;
                     if (!_base[j].CanTransferItemTo(_hold, type)) { path = false; continue; }
                     var item = _base[j].FindItem(type);
-                    if (item.HasValue && _base[j].TransferItemTo(_hold, item.Value, Math.Min(lack, (int)item.Value.Amount))) { _loadT = _t; _why = "laduje komponenty"; return; }
+                    if (item.HasValue && _base[j].TransferItemTo(_hold, item.Value, Math.Min(lack, (int)item.Value.Amount))) { _moved = true; _loadT = _t; _why = "laduje komponenty"; return; }
                 }
                 if (order && lack > stock) Order(w.Key, lack - stock);
             }

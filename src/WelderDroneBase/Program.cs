@@ -117,8 +117,15 @@ namespace ScriptingClass
                 Send();
             }
             else { _scan = -1; _full = _match = false; _bad = 0; _next = -1; }
-            Show();
+            // The text once a second; in between the same again, the game clears the panel before each run.
+            if (_t - _showT >= 1 || _err != _shownErr || !string.IsNullOrWhiteSpace(argument)) { _showT = _t; _shownErr = _err; Show(); }
+            Echo(_panel);
+            Echo("\nCzas " + Runtime.LastRunTimeMs.ToString("0.00") + " ms, instr. " + Runtime.CurrentInstructionCount);
+            // Nobody works here: slowly. The drone says so once a second when it welds.
+            Runtime.UpdateFrequency = _t - _heardT > 90 && (_full || _err.Length > 0) ? UpdateFrequency.Update100 : UpdateFrequency.Update10;
         }
+        double _showT = -99;
+        string _panel = "", _shownErr = "";
 
         // ---------- list ----------
 
@@ -355,8 +362,8 @@ namespace ScriptingClass
                 _job = _full && (_match || _none) ? _next : -1;
                 _jobCell = _nextCell; _jobDir = _nextDir;
             }
-            if (_job >= 0) _blocks[_job].S = Look(_blocks[_job]);
             if (_t - _sentT < 0.3) return;
+            if (_job >= 0) _blocks[_job].S = Look(_blocks[_job]);
             var sb = new StringBuilder("W1|");
             int left = 0; bool rest = false;
             for (int i = 0; i < _blocks.Count; i++) { var x = _blocks[i].S; if (x == St.Missing || x == St.Wrong) left++; else if (Undone(i)) rest = true; }
@@ -549,8 +556,7 @@ namespace ScriptingClass
                 if (there < _blocks.Count) sb.Append("\nDo postawienia teraz: ").Append(_canPlace).Append(" (projektor: ").Append(_proj.BuildableBlocksCount).Append(')');
             }
             string t = sb.ToString();
-            Echo(t);
-            Echo("\nCzas " + Runtime.LastRunTimeMs.ToString("0.00") + " ms, instr. " + Runtime.CurrentInstructionCount);
+            _panel = t;
             Screen(t);
         }
 
