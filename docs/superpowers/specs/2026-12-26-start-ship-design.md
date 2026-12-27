@@ -9,6 +9,7 @@ Zatwierdzony przez Pawła: wariant "z przeżyciem", generator na automacie.
 - **Tryb `gora` (dodany na prośbę Pawła):** do słońca zawsze staje góra statku. Wszystkie bloki słoneczne są dwustronne (`TwoSidedPanel`), więc stronę raz potwierdza pilot (`odwroc`), a skrypt dalej ją śledzi.
 - **Moc żyroskopu (na prośbę Pawła):** zależy od masy, żeby statek przyspieszał obrót zawsze ok. 0,6 rad/s² (`GyroAccel`). Bezwładność = masa x długość² / 28, policzona z blueprintu. Na 100% mocy było ok. 5 rad/s².
 - **Ekrany gazu i farm (na prośbę Pawła):** zamienione miejscami, same ikonki, na ekranie farm także zapas jedzenia.
+- **Butle (na prośbę Pawła):** Recompile włącza Auto-Refill w zbiornikach, a butle z kontenerów same trafiają do zbiorników i tam zostają. PB nie odczyta, ile gazu jest w butli.
 - **Poza zakresem:** sterowanie silnikami, autopilot, tryb postoju i lista uszkodzeń (ewentualnie po teście w grze). SunChaser bez zmian.
 - **Ograniczenia:** C# 6, małe obciążenie serwera (pomiary i ekrany 1x/s), ruch pilota natychmiast zwalnia żyroskop.
 

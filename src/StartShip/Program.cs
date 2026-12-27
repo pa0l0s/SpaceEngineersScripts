@@ -37,9 +37,10 @@ namespace ScriptingClass
         const double StopReserve = 1.5;        // alarm when H2 is below the need for a full stop x this
         static readonly bool CabinControl = true; // pilot sits down: doors close, then air vents fill the cabin; stands up: vents pump the oxygen out
         const double CabinDelay = 2;           // s after standing up before the oxygen is pumped out
+        static readonly bool BottleControl = true; // H2 / O2 bottles from the containers go to the tanks and wait there full; Recompile and refresh turn on Auto-Refill in the tanks
         // Cockpit screen for each view, -1 = none (OpenCockpitLarge: 0 middle, 1 top left, 2 top right, 3 bottom left, 4 bottom right)
         const int ScrFlight = 0, ScrEnergy = 1, ScrSun = 2, ScrGas = 4, ScrFarm = 3;
-        const string IgnoreTag = "Ignore";     // generators, gyros, doors and air vents with this in the name are left alone
+        const string IgnoreTag = "Ignore";     // generators, gyros, doors, air vents, tanks and the bottles of containers with this in the name are left alone
         // ----------------------
 
         enum Sm { Resume, Probe, Go, Hold, Wait }
@@ -72,7 +73,7 @@ namespace ScriptingClass
         public Program()
         {
             Runtime.UpdateFrequency = UpdateFrequency.Update10;
-            Refresh();
+            Refresh(); AutoRefill();
             _hold = true; FreeGyros();   // recompiled in the middle of a turn: hand the gyro back for sure
             var p = (Storage ?? "").Split(';');
             double x, y, z, a;
@@ -128,7 +129,7 @@ namespace ScriptingClass
             if (flip && _pit != null && !_pit.Closed) _side = -_pit.WorldMatrix.Up;   // the pilot sees it: the sun is under the belly now. Only the half of the sky counts, so it works before the sun is found too
             if (flip || (top || arg == "slonce") && !(_on && _top == top)) { _on = true; _top = top || flip; _quiet = -1e9; NewSearch(); }
             else if (top || arg == "slonce" || arg == "stop") { _on = false; _hold = true; FreeGyros(); _sunMsg = ""; }
-            else if (arg == "refresh") { FreeGyros(); Refresh(); NewSearch(); }
+            else if (arg == "refresh") { FreeGyros(); Refresh(); AutoRefill(); NewSearch(); }
             else _cmd += " - nie znam";
         }
 
@@ -593,7 +594,7 @@ namespace ScriptingClass
 
         void CountItems()
         {
-            _iceKg = _algaeN = _foodN = _food = 0;
+            _iceKg = _algaeN = _foodN = _food = _botIn = _botOut = 0;
             for (int i = 0; i < _inv.Count; i++)
             {
                 var b = _inv[i];
@@ -607,6 +608,13 @@ namespace ScriptingClass
                         string s = _items[j].Type.SubtypeId;
                         if (s == "Ice") _iceKg += (double)_items[j].Amount;
                         else if (s == "Algae") _algaeN += (double)_items[j].Amount;
+                        else if (s == "HydrogenBottle" || s == "OxygenBottle")
+                        {
+                            double n = (double)_items[j].Amount;
+                            if (b is IMyGasTank) { _botIn += n; continue; }
+                            _botOut += n;
+                            if (BottleControl && b is IMyCargoContainer && !b.CustomName.Contains(IgnoreTag)) { _botInv.Add(b.GetInventory(k)); _bots.Add(_items[j]); }
+                        }
                         else if (_items[j].Type.TypeId.EndsWith("ConsumableItem"))   // a seed pack has the same subtype as its fruit
                         {
                             double fd = Food(s);
@@ -615,6 +623,36 @@ namespace ScriptingClass
                     }
                 }
             }
+            for (int i = 0; i < _bots.Count; i++)   // after the count: a moved bottle must not be counted in the tank again
+                if (ToTank(_botInv[i], _bots[i])) { double n = (double)_bots[i].Amount; _botOut -= n; _botIn += n; }
+            _bots.Clear(); _botInv.Clear();
+        }
+
+        double _botIn, _botOut;   // bottles in the tanks / still elsewhere on the ship
+        readonly List<IMyInventory> _botInv = new List<IMyInventory>();   // bottles found in the containers, to be moved
+        readonly List<MyInventoryItem> _bots = new List<MyInventoryItem>();
+
+        void AutoRefill()
+        {
+            for (int i = 0; BottleControl && i < _tanks.Count; i++)
+                if (!_tanks[i].Closed && !_tanks[i].CustomName.Contains(IgnoreTag)) _tanks[i].AutoRefillBottles = true;
+        }
+
+        // Moves a bottle through the conveyors to a working tank of its gas with Auto-Refill on, the fullest one that takes it. It stays there:
+        // the PB cannot read how full a bottle is, and a tank keeps it full.
+        bool ToTank(IMyInventory from, MyInventoryItem it)
+        {
+            bool h = it.Type.SubtypeId == "HydrogenBottle";
+            IMyInventory to = null; double most = 0;
+            for (int i = 0; i < _tanks.Count; i++)
+            {
+                var t = _tanks[i];
+                if (t.Closed || !t.IsWorking || !t.AutoRefillBottles || t.FilledRatio <= most || t.CustomName.Contains(IgnoreTag) || t.BlockDefinition.SubtypeId.Contains("Hydrogen") != h) continue;
+                var v = t.GetInventory(0);
+                if (v == null || !v.CanItemsBeAdded(it.Amount, it.Type) || !from.CanTransferItemTo(v, it.Type)) continue;
+                to = v; most = t.FilledRatio;
+            }
+            return to != null && from.TransferItemTo(to, it);
         }
 
         // How much of the stomach one piece fills (game files). 0 = not food, or it does harm: raw meat, expired slop.
@@ -816,6 +854,7 @@ namespace ScriptingClass
             _sb.Append("Panele ").Append(Pw(_solarMW)).Append(", pobor ").Append(Pw(_useMW)).Append('\n');
             _sb.Append("O2 ").Append(Pct(_o2)).Append(", H2 ").Append(Pct(_h2)).Append(", lod ").Append(Kg(_iceKg)).Append('\n');
             _sb.Append("Jedzenie ").Append(_foodN.ToString("0")).Append(" szt., sytosc ").Append(Pct(_food)).Append(", algi ").Append(_algaeN.ToString("0")).Append('\n');
+            if (_botIn + _botOut > 0) _sb.Append("Butle: ").Append(_botIn.ToString("0")).Append(" w zbiornikach, ").Append(_botOut.ToString("0")).Append(" poza\n");
             _sb.Append("Generator: ").Append(_genOn ? "wl, " : "wyl, ").Append(_genWhy).Append('\n');
             if (_gyroPct > 0) _sb.Append("Zyroskop: moc ").Append(Pct(_gyroPct)).Append('\n');
             Color cc; string few; double lv;

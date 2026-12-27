@@ -59,6 +59,13 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 - Bateria poniżej 15%: generator stoi, chyba że O2 jest poniżej 15%.
 - Ręczne przełączenie skrypt cofa. Generator z `Ignore` w nazwie zostawia w spokoju, a `GenControl = false` wyłącza sterowanie.
 
+## Butle H2 i O2
+
+- Recompile i `refresh` włączają Auto-Refill we wszystkich zbiornikach statku.
+- Co 10 s skrypt przenosi butle z kontenerów statku do działającego zbiornika ich gazu z włączonym Auto-Refill. Tam się napełniają i zostają, więc pełne bierzesz prosto ze zbiornika. Butli z Twojego ekwipunku nie widzi: puste włóż do dowolnego kontenera. Butli z innych bloków (generator, kokpit, assembler) nie rusza.
+- Mieści się 6 butli H2 (`LargeHydrogenTankSmall`) i 33 O2. Panel PB pokazuje `Butle: 4 w zbiornikach, 0 poza`. "Poza" to wszystkie butle na statku, które nie są w zbiorniku. Przyczyna to np. brak miejsca, brak połączenia przenośnikami, pusty lub wyłączony zbiornik, wyłączony Auto-Refill, butla w innym bloku niż kontener, `Ignore` w nazwie albo `BottleControl = false`.
+- Zbiornik lub kontener z `Ignore` w nazwie zostaje w spokoju, a `BottleControl = false` wyłącza całość.
+
 ## Kabina
 
 - Siadasz w fotelu: drzwi się zamykają, za każdym razem. Do tego czasu wentylator jest wyłączony, tlen rusza dopiero, gdy wszystkie drzwi są naprawdę zamknięte. Zablokowane drzwi = brak tlenu, a skrypt dalej próbuje je zamknąć.
@@ -69,6 +76,6 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 
 ## Sprawdzone
 
-W symulatorze (prawdziwy skrypt, atrapa statku): szukanie słońca, cień, oddawanie sterów, hamowanie, generator, kabina, moc żyroskopu, jedzenie, brak bloków.
+W symulatorze (prawdziwy skrypt, atrapa statku): szukanie słońca, cień, oddawanie sterów, hamowanie, generator, kabina, moc żyroskopu, jedzenie, butle, brak bloków.
 
-W grze: skrypt się kompiluje i działa, kabina (drzwi, tlen), obrót do słońca w trybie `gora`, `odwroc`, obrót z zadokowaną koparką, moc żyroskopu i ekrany z ikonkami też.
+W grze: skrypt się kompiluje i działa, kabina (drzwi, tlen), obrót do słońca w trybie `gora`, `odwroc`, obrót z zadokowaną koparką, moc żyroskopu, ekrany z ikonkami i tankowanie butli też. Do sprawdzenia w grze: odczyt produkcji alg na godzinę.
