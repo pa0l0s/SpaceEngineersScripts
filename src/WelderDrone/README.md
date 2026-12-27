@@ -56,3 +56,10 @@ Ruch klawiszem albo myszą podczas sterowania przez Remote Control też przejmuj
 5. Odleć ręcznie na drugą stronę bazy, 100 m od niej, i daj `dock`.
 
 Sprawdzone tylko w symulatorze (6DoF, prawdziwe DLL gry): pusty i 16 t, baza dryfująca 8 m/s, baza obracająca się, kopnięcie przy porcie, cisza radiowa, zajęty port, brak zapięcia, awarie silników, żyroskopu i Remote Control.
+
+## Lista bloków do budowy (etap 2, w trakcie)
+
+`python tools/bplist.py "Space Hydro Minner"` czyta blueprint i kopiuje do schowka listę bloków: pozycje, komponenty i to, co na czym wisi. Lista trafi do Custom Data PB przy projektorze. Skrypt tego PB jeszcze nie istnieje.
+
+- Po każdej zmianie blueprintu zrób listę od nowa i wczytaj ten sam blueprint do projektora.
+- Bloków z modów program nie zna i wtedy przerywa z komunikatem.

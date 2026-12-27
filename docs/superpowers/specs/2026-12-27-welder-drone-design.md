@@ -38,7 +38,7 @@ W blueprincie drona: 6,2 t; ciąg 28,8 kN przód/tył/boki i 57,6 kN góra/dół
 
 ### 1. `tools/bplist.py` (PC)
 
-Czyta `bp.sbc` i definicje gry. Do schowka daje listę do Custom Data PB projektora: `p0`, typy bloków z przepisami, a dla każdego bloku typ, pozycję, zajęte komórki. Ok. 3-5 KB dla Minnera. Pomija siatki zapisane wewnątrz projektorów.
+Czyta `bp.sbc` i definicje gry. Do schowka daje listę do Custom Data PB projektora: `p0`, typy bloków z przepisami, a dla każdego bloku typ, pozycję, zajęte komórki. Ok. 10 KB dla Minnera. Pomija siatki zapisane wewnątrz projektorów.
 
 ### 2. `src/WelderDroneBase` (PB na gridzie projektora)
 
@@ -123,3 +123,12 @@ Format wiadomości, wielkości porcji na przebieg, dokładna odległość spawar
 - Zużycie liczyć ze wszystkich magazynów drona, także ze spawarki. Po każdym spawaniu skanować cały jej zasięg i sprawdzać `IsFullIntegrity` tam, gdzie PB widzi blok. Niepewny spaw pancerza oznaczać do kontroli.
 - StartShip trzyma najwyżej 10 Radio Communication i 50 Power Cell, a antena Minnera potrzebuje 40, bateria 80. Dron bierze więc części partiami, w kolejności przepisu, i odejmuje już dostarczone.
 - PB projektora przekazuje przeszkody albo gotową trasę. Korytarz sprawdzać dla całej bryły drona (2,5 x 2,5 x 5,5 m), także przy wycofaniu po postawieniu bloku.
+
+## Ustalenia przed etapem 2 (2026-12-27)
+
+- Stacja Pawła to blueprint `Large BP Station`: 9 bloków, **duża siatka** (Minner też jest na dużej), statyczna. Bateria, panel słoneczny, projektor, PB, antena.
+- Offset projektora 0, 5, 2, obrót 0. Policzone wzorem z sekcji "Co sprawdzono": Minner nie nachodzi na stację i trzyma się jej jednym mocowaniem, blok 20 listy (`LargeBlockDrill`) na dolnym bloku pancerza. To blok startowy i miejsce odcięcia. Przy odwrotnym znaku offsetu projekcja wchodziłaby w panel słoneczny.
+- Tag `[Stacja]` jest niepotrzebny: blok z terminalem, który nie leży w komórce z listy, należy do stacji.
+- `Keep Projection` jest wyłączone, a musi być włączone. Skrypt stacji ustawi je na starcie i przy Recompile.
+- `tools/bplist.py` nie eksportuje MountPoints, tylko gotową listę bloków, na których dany blok może wisieć. Mocowanie do stacji skrypt pozna po zajętych komórkach obok i `BuildableBlocksCount`.
+- Format listy jest opisany na początku `tools/bplist.py`. Lista Minnera ma ok. 10 tys. znaków.
