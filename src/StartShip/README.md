@@ -43,7 +43,7 @@ Skrypt PB dla statku kosmicznego `PaoloStartShip`: ustawia panele do słońca ż
 | lewy dolny: farmy (ikonki) | góra, ikona ze słońcem = produkcja teraz: tlen z farmy w %, algi na godzinę. Dół = zapas: algi, jedzenie (sztuki gotowe do zjedzenia) |
 | prawy dolny: gaz (ikonki) | H2, O2, lód, generator (lód -> H2), silnik = na ile rozpędów do 100 m/s i zatrzymań starczy H2, domek = tlen w kabinie |
 
-Kafelek wypełnia się jak zbiornik. Jedzenie: czerwone = mniej niż pół żołądka, żółte = mniej niż półtora. Nie liczy nasion, surowego mięsa, zepsutych dań i napojów. Dokładną sytość pokazuje panel PB (100% = jeden pusty żołądek do pełna).
+Kafelek wypełnia się jak zbiornik. Tło zapasu alg to postęp następnej algi: rośnie od dołu do góry, a gdy alga jest gotowa, zaczyna od początku. Liczy się najbliższa alga z dowolnej farmy (jedna farma robi 1 algę na 3 min w pełnym słońcu). Bez słońca pasek stoi. Jedzenie: czerwone = mniej niż pół żołądka, żółte = mniej niż półtora. Nie liczy nasion, surowego mięsa, zepsutych dań i napojów. Dokładną sytość pokazuje panel PB (100% = jeden pusty żołądek do pełna).
 
 Skrypt zastępuje wbudowane aplikacje na tych ekranach (horyzont, zegar itd.). Ekran zwolnisz, ustawiając jego `Scr...` na `-1` w CONFIG.
 
@@ -58,6 +58,17 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 - Włącza się, gdy H2 albo O2 spadnie poniżej 30% i jest lód. Wyłącza przy pełnych zbiornikach.
 - Bateria poniżej 15%: generator stoi, chyba że O2 jest poniżej 15%.
 - Ręczne przełączenie skrypt cofa. Generator z `Ignore` w nazwie zostawia w spokoju, a `GenControl = false` wyłącza sterowanie.
+
+## Nikogo nie ma: oszczędzanie prądu
+
+- Potrzebny sensor. Recompile i `refresh` ustawiają jego zasięg na cały statek i 2,5 m dookoła (`SensorMargin`, sensor sięga najwyżej 50 m w każdą stronę) oraz włączają wykrywanie graczy, właściciela i sojuszników. Liczy też to, co stoi na tłokach i rotorach, w położeniu z chwili Recompile. Po rozbudowie statku albo wysunięciu tłoka daj `refresh`. Sensor z `Ignore` w nazwie zostaje w spokoju i skrypt go nie używa.
+- Gdy przez 30 s (`AwayDelay`) nikt nie siedzi w fotelu i sensor nikogo nie widzi, skrypt wyłącza assemblery, rafinerie, światła, wykrywacz rud i panele LCD oraz ustawia górę statku do słońca (jak `gora`).
+- Dalej działa wszystko inne: survival kit, farmy, zbiorniki, generator, silniki, beacon, antena.
+- Ktoś wraca albo siada: w ciągu sekundy włączają się te bloki, które wyłączył skrypt, i wraca poprzedni tryb słońca. To, co było wyłączone wcześniej, zostaje wyłączone. Skrypt pamięta to także po Recompile i restarcie serwera.
+- Kolejki assemblerów i rafinerii stoją, gdy Cię nie ma. Blok, który ma pracować dalej, nazwij z `Ignore`.
+- Bez sensora, z wyłączonym, zniszczonym albo bez wykrywania graczy nic się nie wyłącza. Gdy sensorowi zabraknie prądu, zostaje tak, jak było (żeby rafinerie nie dobiły baterii), a siadając w fotelu, włączasz wszystko. Wróg w zasięgu nie liczy się jako osoba. `AwayControl = false` wyłącza całość.
+- **Uwaga przy dokowaniu koparką:** pilot w koparce nie siedzi w statku, więc pusty statek może się akurat obracać do słońca. Przed dokowaniem poczekaj, aż stanie.
+- Panel PB: `Ludzie: sensor 1, fotele 0`.
 
 ## Butle H2 i O2
 
@@ -76,6 +87,6 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 
 ## Sprawdzone
 
-W symulatorze (prawdziwy skrypt, atrapa statku): szukanie słońca, cień, oddawanie sterów, hamowanie, generator, kabina, moc żyroskopu, jedzenie, butle, brak bloków.
+W symulatorze (prawdziwy skrypt, atrapa statku): szukanie słońca, cień, oddawanie sterów, hamowanie, generator, kabina, moc żyroskopu, jedzenie, butle, tryb oszczędny, brak bloków.
 
-W grze: skrypt się kompiluje i działa, kabina (drzwi, tlen), obrót do słońca w trybie `gora`, `odwroc`, obrót z zadokowaną koparką, moc żyroskopu, ekrany z ikonkami i tankowanie butli też. Do sprawdzenia w grze: odczyt produkcji alg na godzinę.
+W grze: skrypt się kompiluje i działa, kabina (drzwi, tlen), obrót do słońca w trybie `gora`, `odwroc`, obrót z zadokowaną koparką, moc żyroskopu, ekrany z ikonkami, tankowanie butli, pasek postępu alg i tryb oszczędny z sensorem też. Do sprawdzenia w grze: odczyt produkcji alg na godzinę.

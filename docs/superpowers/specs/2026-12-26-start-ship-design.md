@@ -10,6 +10,7 @@ Zatwierdzony przez Pawła: wariant "z przeżyciem", generator na automacie.
 - **Moc żyroskopu (na prośbę Pawła):** zależy od masy, żeby statek przyspieszał obrót zawsze ok. 0,6 rad/s² (`GyroAccel`). Bezwładność = masa x długość² / 28, policzona z blueprintu. Na 100% mocy było ok. 5 rad/s².
 - **Ekrany gazu i farm (na prośbę Pawła):** zamienione miejscami, same ikonki, na ekranie farm także zapas jedzenia.
 - **Butle (na prośbę Pawła):** Recompile włącza Auto-Refill w zbiornikach, a butle z kontenerów same trafiają do zbiorników i tam zostają. PB nie odczyta, ile gazu jest w butli.
+- **Tryb oszczędny (na prośbę Pawła):** gdy sensor i fotele są puste, assemblery, rafinerie i inne zbędne bloki stoją, a góra statku idzie do słońca. Survival kit zawsze działa. Po powrocie skrypt włącza tylko to, co sam wyłączył.
 - **Poza zakresem:** sterowanie silnikami, autopilot, tryb postoju i lista uszkodzeń (ewentualnie po teście w grze). SunChaser bez zmian.
 - **Ograniczenia:** C# 6, małe obciążenie serwera (pomiary i ekrany 1x/s), ruch pilota natychmiast zwalnia żyroskop.
 
