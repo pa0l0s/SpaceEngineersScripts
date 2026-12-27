@@ -27,6 +27,14 @@ Skrypt PB dla statku kosmicznego `PaoloStartShip`: ustawia panele do słońca ż
 - **Pierwszy test:** jeśli statek ucieka od celu i po minucie pokazuje "statek sie nie obraca", daj `stop` i zmień `AttitudeSign` na `1`.
 - Zanim wyłączysz PB, daj `stop`. PB wyłączony w trakcie obrotu zostawia żyroskop zablokowany (ratunek: w panelu żyroskopu odznacz Override).
 
+## Żyroskop: włączanie i Override
+
+- Wyłączony żyroskop skrypt włącza w ciągu sekundy, gdy statek jest wolny albo ktoś siedzi za sterami. Gdy statek stoi (stacja, duży statek, płyta, podwozie) i nikt nie steruje, wyłączony zostaje wyłączony. Skrypt nigdy go sam nie wyłącza.
+- `Override Controls` zaznaczony ręcznie skrypt zdejmuje w ciągu sekundy i zeruje Pitch, Yaw i Roll. Sam używa Override tylko na czas obrotu do słońca.
+- Chcesz mieć żyroskop całkiem pod ręczną kontrolą: `Ignore` w nazwie i `refresh`. To jedyny sposób, żeby skrypt nie ruszał go wcale.
+- `GyroControl = false` wyłącza tylko samo włączanie i zdejmowanie Override co sekundę. Obrót do słońca dalej przejmuje żyroskop, `stop`, `refresh` i Recompile dalej zdejmują Override, a moc dalej idzie za masą (tę wyłącza `GyroAccel = 0`).
+- Uszkodzonego albo bez prądu skrypt nie naprawi. Gdy żaden nie działa, `brak zyroskopu` widać tylko przy włączonym śledzeniu słońca.
+
 ## Moc żyroskopu
 
 - Skrypt sam ustawia moc żyroskopu do masy (z ładunkiem i zadokowaną koparką). Statek obraca się tak samo pusty i pełny, także pod myszą. Dla `PaoloStartShip`: ok. 12% przy 181 t, ok. 6% przy 88 t. Moc widać w panelu PB (`Zyroskop: moc`).
@@ -155,6 +163,6 @@ Baza podaje wolny port każdemu Twojemu statkowi, którego skrypt pyta na kanale
 
 ## Sprawdzone
 
-W symulatorze (prawdziwy skrypt, atrapa statku): szukanie słońca, cień, oddawanie sterów, hamowanie, generator, kabina, moc żyroskopu, jedzenie, butle, tryb oszczędny, ekran survival kitu, ucieczka (bloki AI jako atrapy), zapas komponentów, opróżnianie, reaktor, wolne ekrany, podlatujący mały statek, praca rafinerii bez ludzi, brak bloków.
+W symulatorze (prawdziwy skrypt, atrapa statku): szukanie słońca, cień, oddawanie sterów, hamowanie, generator, kabina, moc żyroskopu, włączanie żyroskopu i zdejmowanie ręcznego Override, jedzenie, butle, tryb oszczędny, ekran survival kitu, ucieczka (bloki AI jako atrapy), zapas komponentów, opróżnianie, reaktor, wolne ekrany, podlatujący mały statek, praca rafinerii bez ludzi, brak bloków.
 
-W grze: skrypt się kompiluje i działa, kabina (drzwi, tlen), obrót do słońca w trybie `gora`, `odwroc`, obrót z zadokowaną koparką, moc żyroskopu, ekrany z ikonkami, tankowanie butli, pasek postępu alg, tryb oszczędny z sensorem, ekran survival kitu i włączanie bloku AI Move w trybie oszczędnym też. Do sprawdzenia w grze: odczyt produkcji alg na godzinę, prawdziwa ucieczka przed wrogiem, ekrany PB i kuchni, opróżnianie rafinerii, assemblera i survival kitu, uzupełnianie zapasu komponentów, reaktor, postój przy dokowaniu koparki, praca rafinerii i assemblera bez ludzi.
+W grze: skrypt się kompiluje i działa, kabina (drzwi, tlen), obrót do słońca w trybie `gora`, `odwroc`, obrót z zadokowaną koparką, moc żyroskopu, włączanie żyroskopu i zdejmowanie ręcznego Override, ekrany z ikonkami, tankowanie butli, pasek postępu alg, tryb oszczędny z sensorem, ekran survival kitu i włączanie bloku AI Move w trybie oszczędnym też. Do sprawdzenia w grze: odczyt produkcji alg na godzinę, prawdziwa ucieczka przed wrogiem, ekrany PB i kuchni, opróżnianie rafinerii, assemblera i survival kitu, uzupełnianie zapasu komponentów, reaktor, postój przy dokowaniu koparki, praca rafinerii i assemblera bez ludzi.

@@ -29,6 +29,7 @@ namespace ScriptingClass
         static readonly double GyroAccel = 0.6; // rad/s2: gyro power follows the mass so that the ship speeds up its turns this hard, by hand too; more = sharper, 0 = the power is left alone
         const double ProbeDeg = 25;            // tilt of the test turns that find the sun
         const double SunRetrySec = 120;        // in a shadow: try again after this long (then 2x, up to 10 min)
+        static readonly bool GyroControl = true; // switches the gyros on when the ship is free or somebody sits at the controls, and takes off Override set by hand; Ignore in the name keeps a gyro out
         const double AttitudeSign = -1;        // SE gyro override polarity; 1 if the ship turns away
         const double GravityLimit = 0.05;      // m/s2: in more natural gravity than this the ship is never turned
         static readonly bool GenControl = true; // O2/H2 generator: on when a tank type is below GenOnPct and there is ice, off when full
@@ -160,7 +161,7 @@ namespace ScriptingClass
             if (_on) AimTick();
             if (CabinControl) CabinTick();
 
-            if (slow) { AlgaeTick(); Measure(); ReactorTick(); EcoTick(); GyroTick(); GenTick(); Alarms(); Draw(); BuildText(); }
+            if (slow) { AlgaeTick(); Measure(); ReactorTick(); EcoTick(); GyroCheck(); GyroTick(); GenTick(); Alarms(); Draw(); BuildText(); }
             else if (arg.Length > 0) BuildText();   // answer at once: a second "gora" would switch it off again
             Echo(_text);
             if (DronePort) Echo("Port drona: " + DroneText());
@@ -300,7 +301,7 @@ namespace ScriptingClass
             if (_pit == null || _pit.Closed) return "brak kokpitu";
             if (Panel() == null) return "brak paneli";
             bool gyro = false;
-            for (int i = 0; i < _gyros.Count; i++) if (!_gyros[i].Closed && _gyros[i].IsWorking) gyro = true;
+            for (int i = 0; i < _gyros.Count; i++) if (Ours(_gyros[i]) && _gyros[i].IsWorking) gyro = true;
             if (!gyro) return "brak zyroskopu";
             if (_pit.GetNaturalGravity().Length() > GravityLimit) return "grawitacja";
             if (Fleeing()) return "leci blok AI";
@@ -311,7 +312,7 @@ namespace ScriptingClass
         // What holds the ship in place, "" = it is free.
         string Held()
         {
-            for (int i = 0; i < _gears.Count; i++) if (!_gears[i].Closed && _gears[i].IsLocked) return "podwozie trzyma";
+            for (int i = 0; i < _gears.Count; i++) if (Ours(_gears[i]) && _gears[i].IsLocked) return "podwozie trzyma";
             return Docked();
         }
 
@@ -324,7 +325,7 @@ namespace ScriptingClass
         string Docked()
         {
             bool any = false;
-            for (int i = 0; i < _cons.Count; i++) if (!_cons[i].Closed && _cons[i].Status == MyShipConnectorStatus.Connected) any = true;
+            for (int i = 0; i < _cons.Count; i++) if (Ours(_cons[i]) && _cons[i].Status == MyShipConnectorStatus.Connected) any = true;
             if (!any) { _dockT = -1e9; return ""; }
             if (_time - _dockT > 5)
             {
@@ -334,7 +335,7 @@ namespace ScriptingClass
             }
             for (int i = 0; i < _cons.Count; i++)
             {
-                if (_cons[i].Closed || _cons[i].Status != MyShipConnectorStatus.Connected) continue;
+                if (!Ours(_cons[i]) || _cons[i].Status != MyShipConnectorStatus.Connected) continue;
                 var o = _cons[i].OtherConnector;
                 if (!Small(o) || !_ocons.Contains(o)) return "zadokowany";
             }
@@ -562,10 +563,11 @@ namespace ScriptingClass
             for (int i = 0; i < _gyros.Count; i++)
             {
                 var g = _gyros[i];
-                if (g.Closed) continue;
+                if (!Ours(g)) { if (_turned.Remove(g) && !g.Closed) Free(g); continue; }   // came off in the middle of the turn
+                _turned.Add(g);
                 Vector3D v = Vector3D.TransformNormal(w, MatrixD.Transpose(g.WorldMatrix));
+                if (!g.GyroOverride) g.GyroOverride = true;   // first: without it the game ignores the three values
                 g.Pitch = (float)v.X; g.Yaw = (float)v.Y; g.Roll = (float)v.Z;
-                if (!g.GyroOverride) g.GyroOverride = true;
             }
             return ang;
         }
@@ -582,7 +584,7 @@ namespace ScriptingClass
             for (int i = 0; i < _gyros.Count; i++)
             {
                 var g = _gyros[i];
-                if (g.Closed || !g.IsWorking) continue;
+                if (!Ours(g) || !g.IsWorking) continue;
                 bool pro = g.BlockDefinition.SubtypeId.Contains("Prototech");
                 nm += g.CubeGrid.GridSizeEnum == MyCubeSize.Large ? (pro ? 201.6e6 : 33.6e6) : (pro ? 4.48e6 : 0.448e6);
             }
@@ -593,18 +595,39 @@ namespace ScriptingClass
             for (int i = 0; i < _gyros.Count; i++)
             {
                 var g = _gyros[i];
-                if (g.Closed) continue;
+                if (!Ours(g)) continue;
                 if (Math.Abs(g.GyroPower - want) > want * 0.05) g.GyroPower = (float)want;   // small changes are skipped: every write goes over the network
                 if (g.IsWorking) _gyroPct = g.GyroPower;
             }
         }
+
+        readonly HashSet<IMyGyro> _turned = new HashSet<IMyGyro>();   // Override set by the script: taken off even when the gyro is not on this ship any more
 
         void FreeGyros()
         {
             if (!_hold) return;
             _hold = false;
             for (int i = 0; i < _gyros.Count; i++)
-                if (!_gyros[i].Closed) { _gyros[i].GyroOverride = false; _gyros[i].Pitch = _gyros[i].Yaw = _gyros[i].Roll = 0; }
+                if (Ours(_gyros[i]) || _turned.Contains(_gyros[i]) && !_gyros[i].Closed) Free(_gyros[i]);
+            _turned.Clear();
+        }
+
+        void Free(IMyGyro g) { g.Pitch = g.Yaw = g.Roll = 0; g.GyroOverride = false; }   // in this order: without Override the game ignores the values
+
+        // A gyro that is off does not turn the ship, does not brake its spin and the pilot cannot steer. One with Override
+        // set by hand spins it for ever. Held in place with nobody at the controls: a gyro that is off may stay off.
+        // After AimTick: _hold = the script itself is turning the ship now.
+        void GyroCheck()
+        {
+            if (!GyroControl) return;
+            bool need = _nSeat > 0 || Held().Length == 0;
+            for (int i = 0; i < _gyros.Count; i++)
+            {
+                var g = _gyros[i];
+                if (!Ours(g) || g.CustomName.Contains(IgnoreTag)) continue;
+                if (need && !g.Enabled) g.Enabled = true;
+                if (!_hold && g.GyroOverride) Free(g);
+            }
         }
 
         // =====================================================================
