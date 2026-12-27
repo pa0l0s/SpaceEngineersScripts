@@ -5,8 +5,15 @@ the clipboard (Windows) and saves it as <name>.blocks.txt in the folder of
 the blueprint. Paste it into the Custom Data of the programmable block that
 stands next to the projector.
 
+    python tools/bplist.py "Space Hydro Minner" "Large BP Station"
     python tools/bplist.py "Space Hydro Minner"
     python tools/bplist.py path/to/bp.sbc --no-clip
+
+The second blueprint is the station, with the projector already set to the
+place where the ship will grow. Then the list also has the order of building:
+every block has something to hang on and a free way for the drone. Without the
+station the programmable block finds an order by itself, and may wall some
+blocks in.
 
 The list, one record a line, numbers in cells of the grid of the blueprint,
 counted from the position of the first block (the projector does the same):
@@ -15,6 +22,7 @@ counted from the position of the first block (the projector does the same):
     C|component,component,...
     T|type/subtype|recipe as component*count,... in welding order|number of the component in the recipe that makes the block work
     B|type;position;lowest cell;highest cell;forward up;blocks it can hang on
+    O|block;cell to weld;side the drone comes from          (in the order of building, only with a station)
     E|number of blocks
 
 Types and blocks are numbered from 0 in the order of their lines. "Hang on"
@@ -22,7 +30,7 @@ means that the mount points of both touch, as in the game.
 Only the first grid counts, the game projects no other. Grids stored inside
 projectors are skipped.
 """
-import collections, glob, itertools, os, re, subprocess, sys
+import collections, glob, itertools, math, os, re, subprocess, sys
 import xml.etree.ElementTree as ET
 
 XSI = "{http://www.w3.org/2001/XMLSchema-instance}type"
@@ -84,7 +92,7 @@ def short(type_id):
 
 def read_def(d):
     size = vec(d.find("Size"), default=(1, 1, 1))
-    center = vec(d.find("Center"), default=tuple((s - 1) // 2 if s % 2 else s // 2 for s in size))
+    center = vec(d.find("Center"), default=tuple((s - 1) // 2 for s in size))      # as in MyCubeBlockDefinition.Init
     parts = [(c.get("Subtype"), int(c.get("Count"))) for c in d.findall("Components/Component")]
     crit = d.find("CriticalComponent")
     at = 0
@@ -198,7 +206,126 @@ def read_blueprint(path):
     return grids, [Block(e, defs[k], k) for e, k in found]
 
 
-def make_list(name, size, blocks, near):
+def turned(rot):
+    """Rows for x, y, z after the rotation of the projector, in steps of 90 degrees: roll, then pitch, then yaw."""
+    (cy, sy), (cp, sp), (cr, sr) = [(round(math.cos(a * math.pi / 2)), round(math.sin(a * math.pi / 2))) for a in rot]
+    def one(v):
+        x, y, z = v[0] * cr - v[1] * sr, v[0] * sr + v[1] * cr, v[2]
+        y, z = y * cp - z * sp, y * sp + z * cp
+        return x * cy + z * sy, y, z * cy - x * sy
+    return [one(v) for v in ((1, 0, 0), (0, 1, 0), (0, 0, 1))]
+
+
+def mark(e):
+    """What a block of a blueprint is and how it stands."""
+    o = e.find("BlockOrientation")
+    turn = (o.get("Forward", "Forward"), o.get("Up", "Up")) if o is not None else ("Forward", "Up")
+    return ((short(e.get(XSI, "CubeBlock")), e.findtext("SubtypeName") or ""), vec(e.find("Min"), default=(0, 0, 0))) + turn
+
+
+def station_cells(path, blocks):
+    """Cells of the station, and the blocks of the ship that hang on it; both as if the station stood in the grid of the ship."""
+    grids, own = read_blueprint(path)
+    found = [(e, b) for e, b in zip(grids[0].find("CubeBlocks"), own) if b.key[0] == "Projector"]
+    if len(found) != 1:
+        fail("stacja ma miec jeden projektor, ma %d" % len(found))
+    e, projector = found[0]
+    ship = e.find("ProjectedGrids/MyObjectBuilder_CubeGrid")
+    if ship is None:
+        ship = next(iter(e.find("ProjectedGrids") if e.find("ProjectedGrids") is not None else []), e.find("ProjectedGrid"))
+    again = ": wczytaj go do projektora, ustaw i zapisz blueprint stacji jeszcze raz"
+    if ship is None:
+        fail("projektor w blueprincie stacji jest pusty" + again)
+    # The same blocks in the same places, counted from the first one: an older version of the ship may have as many blocks.
+    shown = [mark(e) for e in ship.find("CubeBlocks")]
+    wanted = [(b.key, b.lo, b.fwd, b.up) for b in blocks]
+    shown, wanted = ([(k, sub(lo, v[0][1]), f, u) for k, lo, f, u in v] for v in (shown, wanted))
+    if shown[:1] != wanted[:1] or collections.Counter(shown) != collections.Counter(wanted):
+        extra = sum((collections.Counter(wanted) - collections.Counter(shown)).values())
+        fail("projektor stacji ma inna wersje statku (rozni sie %d blokow)" % max(extra, 1) + again)
+    offset, rot = (vec(e.find(k), default=(0, 0, 0)) for k in ("ProjectionOffset", "ProjectionRotation"))
+    rows = turned(rot)
+    zero, at, axes = blocks[0].pos, projector.pos, projector.axes      # kept: the projector itself is turned below
+
+    def back(v, point=True):
+        """From the grid of the station: axes of the projector, offset, rotation, first block."""
+        d = sub(v, at) if point else v
+        d = tuple(sum(d[i] * a[i] for i in range(3)) for a in axes)
+        d = add(d, offset) if point else d
+        d = tuple(sum(d[i] * a[i] for i in range(3)) for a in rows)
+        return add(d, zero) if point else d
+
+    cells = {back(c) for b in own for c in b.cells()}
+    clash = [i for i, b in enumerate(blocks) if any(c in cells for c in b.cells())]
+    if clash:
+        fail("statek nachodzi na stacje, zmien offset projektora: " + ", ".join("/".join(blocks[i].key) for i in clash[:5]))
+    for b in own:                       # the station turned into the grid of the ship, for its mount points
+        b.pos, b.axes = back(b.pos), tuple(back(a, False) for a in b.axes)
+        ends = [back(b.lo), back(b.hi)]
+        b.lo, b.hi = tuple(map(min, *ends)), tuple(map(max, *ends))
+    return cells, [i for i, b in enumerate(blocks) if any(holds(b, o) for o in own)]
+
+
+def plan(blocks, near, station, starts, clear=1):
+    """The order of building: takes the finished ship apart, always a block the drone can get to and that nothing else needs.
+
+    Blocks far from the station go first, so the ship is built away from it. Returns (order, blocks that have no way).
+    """
+    taken = {c: i for i, b in enumerate(blocks) for c in b.cells()}
+    taken.update((c, -1) for c in station)
+    low, high = (tuple(map(f, zip(*taken))) for f in (min, max))
+    ship = [tuple(map(f, zip(*(getattr(b, k) for b in blocks)))) for f, k in ((min, "lo"), (max, "hi"))]
+    axis = max(range(3), key=lambda i: ship[1][i] - ship[0][i])
+    first = blocks[starts[0]].lo[axis]
+    far = lambda i: max(abs(blocks[i].lo[axis] - first), abs(blocks[i].hi[axis] - first))
+
+    def free(c, d):
+        side = [v for v in ((1, 0, 0), (0, 1, 0), (0, 0, 1)) if not any(x and y for x, y in zip(v, d))]
+        steps = range(-clear, clear + 1)
+        around = [tuple(side[0][k] * i + side[1][k] * j for k in range(3)) for i in steps for j in steps]
+        c = add(c, d)
+        while all(low[k] <= c[k] <= high[k] for k in range(3)):
+            if any(add(c, a) in taken for a in around):
+                return False
+            c = add(c, d)
+        return True
+
+    def way(i):
+        b = blocks[i]
+        away = 1 if b.lo[axis] + b.hi[axis] >= 2 * first else -1
+        for name, d in sorted(DIRS.items(), key=lambda x: -x[1][axis] * away):
+            k = next(k for k in range(3) if d[k])
+            for c in b.cells():
+                if c[k] == (b.hi if d[k] > 0 else b.lo)[k] and free(c, d):
+                    return c, name
+        return None
+
+    def needed(i):
+        """Would something fall off without it?"""
+        seen, todo = {i}, [j for j in starts if j in left and j != i]
+        while todo:
+            j = todo.pop()
+            if j not in seen:
+                seen.add(j)
+                todo += [n for n in near[j] if n in left and n not in seen]
+        return len(seen) < len(left)
+
+    left, order = set(range(len(blocks))), []
+    while left:
+        for i in sorted(left, key=lambda i: (-far(i), -i)):
+            w = way(i)
+            if w and (len(left) == 1 or not needed(i)):
+                break
+        else:
+            return order[::-1], sorted(left)
+        order.append((i,) + w)
+        left.remove(i)
+        for c in blocks[i].cells():
+            del taken[c]
+    return order[::-1], []
+
+
+def make_list(name, size, blocks, near, order=()):
     types = list(dict.fromkeys(b.key for b in blocks))
     comps = list(dict.fromkeys(p for b in blocks for p, _ in b.d["parts"]))
     of = {b.key: b.d for b in blocks}
@@ -210,6 +337,7 @@ def make_list(name, size, blocks, near):
     for i, b in enumerate(blocks):
         out.append("B|" + ";".join([str(types.index(b.key))] + [text(sub(v, zero)) for v in (b.pos, b.lo, b.hi)]
                                    + [b.fwd + " " + b.up, text(sorted(near[i]))]))
+    out += ["O|%d;%s;%s" % (i, text(sub(c, zero)), d) for i, c, d in order]
     out.append("E|%d" % len(blocks))
     return "\n".join(out)
 
@@ -227,17 +355,21 @@ def summary(blocks):
         print("  %-22s %6d" % (p, n))
 
 
-def main(arg, clip):
+def find(arg):
     path = arg if arg.lower().endswith(".sbc") else os.path.join(BLUEPRINTS, arg, "bp.sbc")
     if not os.path.isfile(path):
         fail("nie ma pliku " + path)
+    return path
+
+
+def main(arg, station, clip):
+    path = find(arg)
     folder = os.path.dirname(os.path.abspath(path))
     name = os.path.basename(folder)
     grids, blocks = read_blueprint(path)
     size = grids[0].findtext("GridSizeEnum") or "Large"
     near = neighbours(blocks)
     parts = groups(near)
-    text = make_list(name, size, blocks, near)
     low, high = tuple(map(min, zip(*(b.lo for b in blocks)))), tuple(map(max, zip(*(b.hi for b in blocks))))
     print("%s: %d blokow, siatka %s, %s komorek" % (name, len(blocks), size, " x ".join(str(b - a + 1) for a, b in zip(low, high))))
     summary(blocks)
@@ -249,6 +381,19 @@ def main(arg, clip):
     odd = sorted({"/".join(b.key) for b in blocks if b.d["building"]})
     if odd:
         print("UWAGA: w trakcie budowy maja inne mocowania: " + ", ".join(odd))
+    order = []
+    if station:
+        cells, starts = station_cells(find(station), blocks)
+        if not starts:
+            fail("statek nie dotyka stacji mocowaniem, zmien offset projektora")
+        print("trzyma sie stacji: " + ", ".join("%d %s" % (i, "/".join(blocks[i].key)) for i in starts))
+        order, walled = plan(blocks, near, cells, starts) if len(parts) == 1 else ([], [])
+        if walled:
+            print("UWAGA: bez planu, nie ma dojscia do %d blokow: " % len(walled) + ", ".join("/".join(blocks[i].key) for i in walled[:8]))
+            order = []
+        elif order:
+            print("plan budowy: %d blokow, kazdy ma dojscie; pierwszy %d %s" % (len(order), order[0][0], "/".join(blocks[order[0][0]].key)))
+    text = make_list(name, size, blocks, near, order)
     if len(text) > LIMIT:
         fail("lista ma %d znakow, Custom Data miesci %d" % (len(text), LIMIT))
     out = os.path.join(folder, name + ".blocks.txt")
@@ -262,6 +407,6 @@ def main(arg, clip):
 
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if a != "--no-clip"]
-    if len(args) != 1:
+    if len(args) not in (1, 2):
         sys.exit(__doc__)
-    main(args[0], "--no-clip" not in sys.argv)
+    main(args[0], args[1] if len(args) > 1 else None, "--no-clip" not in sys.argv)

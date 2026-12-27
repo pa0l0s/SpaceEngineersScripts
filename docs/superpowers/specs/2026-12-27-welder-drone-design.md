@@ -132,3 +132,21 @@ Format wiadomości, wielkości porcji na przebieg, dokładna odległość spawar
 - `Keep Projection` jest wyłączone, a musi być włączone. Skrypt stacji ustawi je na starcie i przy Recompile.
 - `tools/bplist.py` nie eksportuje MountPoints, tylko gotową listę bloków, na których dany blok może wisieć. Mocowanie do stacji skrypt pozna po zajętych komórkach obok i `BuildableBlocksCount`.
 - Format listy jest opisany na początku `tools/bplist.py`. Lista Minnera ma ok. 10 tys. znaków.
+- Kolejność budowy liczy `bplist.py` z blueprintu stacji (rozbieranie od końca), a nie PB. Samo układanie warstwami zabudowuje 5 bloków Minnera: antenę, jej kontener, dwa skosy i żyroskop. PB trzyma się planu i sam szuka dojścia tylko wtedy, gdy plan nie pasuje do stanu budowy.
+- Wysyłanie bloków dronowi przechodzi do etapu 3, razem z odbiorem w dronie.
+
+## Etap 3: ustalenia z plików gry (2026-12-27)
+
+- Kula robocza małej spawarki: promień 1,3 m, środek 0,17 m w głębi końcówki. Przy odstępie 0,5 m (`WeldGap`) sięga ok. 0,6 m w głąb bloku i o 5 cm za jego krawędź, więc dotyka też sąsiadów wystających ponad niego.
+- Nowe bloki stawia dopiero, gdy w kuli nie ma nic, co da się spawać dalej. Stawia wtedy wszystkie możliwe naraz. Bloku nie postawi tam, gdzie stoi dron.
+- Komponenty ciągnie z kontenera sama i przekłada do bloku od razu wszystkie, które mu brakują. Brak ubytku przez `WeldSettle` = pancerz gotowy.
+- `IMySlimBlock.GetMissingComponents` działa dla bloków z terminalem, więc stacja podaje dronowi dokładny brak przy kolejnym kursie.
+- Radio: stacja nadaje `<kanał>.job` (macierz siatki i tekst, opis przy `Send()`), dron odpowiada `<kanał>.weld` (blok, co, numer meldunku).
+- Stan niedospawanego pancerza i nieudanych stron pamięta stacja, nie dron.
+- Stojący dron nie rusza przy słabym ciągu. Z dziennika z gry (10,8 t): 1-4% ciągu (do 0,1 m/s2) go nie rusza, 7% (0,19 m/s2) rusza. Mechanizm w fizyce gry nieustalony. `Drive()` daje więc stojącemu dronowi krótkie pchnięcia 0,3 m/s2 (`Kick`).
+- Gra usypia wolny statek, gdy nadpisanie żyroskopów jest poniżej 0,0001 rad/s, a siłę silników dodaje tylko obudzonym (kod gry). `Aim()` nie zadaje więc żyroskopom zera. Samo to nie usunęło postoju w grze.
+- Duża kamera ma 0,17 m grubości i 0,5 m szerokości i stoi przy tylnej ścianie komórki: od przodu 2,3 m pustki. Stacja wysyła dla niej stronę z listy (przód bloku) i `;1`, dron po postawieniu bloku wsuwa spawarkę o `DeepIn`.
+- Po Recompile dron wycofuje się "ogonem" tylko wtedy, gdy był przy bloku. W przelocie między blokami (+200 w Storage) staje i czeka na sygnał stacji, bo ogon może celować w statek.
+- Wiertło podchodzone od przodu nie dało się dokończyć w grze (34 s i zmiana strony). Głowica to osobna część, gotowy model kończy się 2,45 m przed końcem komórek. Stacja pomija tę stronę.
+- Pomiar z gry: wiertło (30 s w pliku gry) spawa się 5-6 s, kontener (15 s) 4 s. Zwykły blok pancerza (8 s) powinien więc zająć ok. 1,5 s.
+- Środek bloku bez `Center` w pliku gry to `(Size-1)/2` (MyCubeBlockDefinition.Init), dla dwóch komórek pierwsza z nich. Lista brała drugą i stacja uznała generator O2/H2 za inny blok. Stacja porównuje teraz `Min` i `Max` bloku, nie `Position`.

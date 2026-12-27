@@ -1,6 +1,6 @@
 # WelderDrone
 
-Skrypt drona `IonWelderDrone`, który ma budować statki z projekcji. **Na razie etap 1: odlot z portu bazy, czekanie obok i samodzielne dokowanie.** Spawania jeszcze nie ma. Projekt całości: `docs/superpowers/specs/2026-12-27-welder-drone-design.md`.
+Skrypt drona `IonWelderDrone`, który buduje statek z projekcji: ładuje komponenty w bazie, leci do budowy, spawa kolejne bloki i wraca po następne. **Lot i dokowanie sprawdzone w grze, spawanie na razie tylko w symulatorze.** Potrzebuje dwóch innych skryptów: StartShip na bazie i `src/WelderDroneBase` na stacji z projektorem. Projekt całości: `docs/superpowers/specs/2026-12-27-welder-drone-design.md`.
 
 ## Wgranie do gry
 
@@ -14,9 +14,11 @@ Na starcie i przy każdym Recompile skrypt sam ustawia: antena włączona, 2 km;
 
 | Argument | Co robi |
 |---|---|
+| `start` | Buduje sam, aż statek będzie gotowy. Działa z portu albo gdy dron czeka obok bazy |
 | `wylot` | Z portu: czeka, aż baza przestanie się obracać, odpina się i zawisa ok. 30 m lub dalej przed portem. Bateria co najmniej 50% |
-| `dock` | Leci do portu z dowolnego miejsca, omija bazę i dokuje tyłem |
-| `stop` | Puszcza stery, dampenery zatrzymują drona. Bez sprawnego Remote Control skrypt hamuje dalej sam |
+| `dock` | Leci do portu z dowolnego miejsca, omija bazę i dokuje tyłem. Przerywa budowę |
+| `stop` | Puszcza stery, dampenery zatrzymują drona. Bez sprawnego Remote Control skrypt hamuje dalej sam. Przerywa budowę |
+| `reset` | Stacja zapomina, których bloków dron nie dał rady zespawać, i próbuje jeszcze raz |
 
 ## Ekran bloku programowalnego
 
@@ -27,6 +29,7 @@ Skrypt sam włącza obrazki na głównym ekranie PB. Dokładny powód (np. dlacz
 | zielony kwadrat z ptaszkiem przy bazie | w porcie |
 | niebieska strzałka od bazy / do bazy | odlatuje / wraca lub dokuje |
 | żółte dwie kreski | czeka |
+| kwadrat wypełniony na zielono / żółto | buduje: leci / spawa. Wypełnienie to gotowa część statku |
 | szary kwadrat | stoi, nic nie robi |
 | czerwony trójkąt | awaria, trzeba go zabrać |
 | czerwony dron z czarnym trójkątem | coś uszkodzone albo brakuje bloku |
@@ -47,7 +50,34 @@ Ruch klawiszem albo myszą podczas sterowania przez Remote Control też przejmuj
 - Przy odlocie wyłącza swój connector na pierwsze 6 m (od connectora do connectora), bo gra po 4 s od odpięcia znów zaczyna przyciągać. Potem sam go włącza.
 - W porcie ładuje wszystkie baterie oprócz jednej, która podtrzymuje skrypt.
 
-## Test w grze (etap 1)
+## Budowa
+
+- **Ładunek:** do 10 t (`MaxCargoKg`) na bloki, które są następne w planie. Blok, który się nie mieści, robi w kilku kursach. Niepotrzebne rzeczy oddaje do bazy.
+- **Czego baza nie ma, na to czeka** i pisze, np. `baza nie ma: Medical 3`. Produkcji nie zleca, robi to StartShip.
+- **Stacja musi stać daleko od bazy.** Jeśli jest za blisko, dron poda, ile metrów brakuje, i nie wystartuje.
+- Podlatuje tylko wolną drogą, spawarką do przodu, 0,5 m przed blok. Rusza do pracy przy baterii 60%, wraca przy 35%.
+- Pancerz uznaje za gotowy, gdy przez 3-5 s (zależnie od liczby płyt) nie ubył żaden komponent, bo gra nie podaje jego stanu. Bloki z terminalem potwierdza stacja.
+- Gdy blok się nie daje, próbuje z innej strony. Gdy nie da się z żadnej, zgłasza go do ręcznego spawania.
+- Po Recompile w trakcie pracy najpierw cofa się prosto do tyłu, potem buduje dalej.
+
+## Dziennik w Custom Data
+
+Dron zapisuje w Custom Data swojego bloku programowalnego ostatnie 80 zdarzeń: komendy, zmiany stanu, powody powrotu i błędy skryptu. Zapis przetrwa Recompile. Własny tekst trzymaj nad linią `=== DZIENNIK DRONA ===`, skrypt go nie rusza.
+
+Gdy dron w locie stoi dłużej niż 10 s, dochodzi linia `STOI od ...`. Jak ją czytać:
+
+- `do celu` i `w bok` prawie się nie zmieniają, `chce` jest większe od `v`, a `ciag` większy od zera: dron o coś się oparł.
+- `w bok` ponad 0,05 m tuż przy bloku: nie może się wycelować.
+- `kat` lub `obrot` ponad 3,6: nie może się obrócić.
+- `sygnal stacji` rośnie: nie słyszy stacji.
+
+## Test w grze: spawanie
+
+1. Wgraj nowe wersje obu skryptów: drona i stacji. Lista w Custom Data stacji zostaje ta sama.
+2. Dron w porcie, `start`. Panel: `laduje komponenty`, potem odlot.
+3. Pilnuj pierwszego bloku z ręką na `stop`. Dron ma stanąć pół metra przed blokiem i zacząć spawać.
+
+## Test w grze: lot i port
 
 1. Zadokuj drona ręcznie, Recompile. Panel PB: `W PORCIE`, bez `BRAK SYGNALU PORTU` i bez `BRAKUJE`.
 2. `wylot`: dron odlatuje prosto od portu i zatrzymuje się.
@@ -57,9 +87,9 @@ Ruch klawiszem albo myszą podczas sterowania przez Remote Control też przejmuj
 
 Sprawdzone tylko w symulatorze (6DoF, prawdziwe DLL gry): pusty i 16 t, baza dryfująca 8 m/s, baza obracająca się, kopnięcie przy porcie, cisza radiowa, zajęty port, brak zapięcia, awarie silników, żyroskopu i Remote Control.
 
-## Lista bloków do budowy (etap 2, w trakcie)
+## Lista bloków do budowy
 
-`python tools/bplist.py "Space Hydro Minner"` czyta blueprint i kopiuje do schowka listę bloków: pozycje, komponenty i to, co na czym wisi. Lista trafi do Custom Data PB przy projektorze. Skrypt tego PB jeszcze nie istnieje.
+`python tools/bplist.py "Space Hydro Minner" "Large BP Station"` czyta blueprint i kopiuje do schowka listę bloków z planem budowy. Wklejasz ją do Custom Data PB przy projektorze, skrypt i opis są w `src/WelderDroneBase`.
 
 - Po każdej zmianie blueprintu zrób listę od nowa i wczytaj ten sam blueprint do projektora.
 - Bloków z modów program nie zna i wtedy przerywa z komunikatem.
