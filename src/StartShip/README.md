@@ -93,6 +93,8 @@ Nic nie ustawiasz: baza sama daje dronowi z `src/WelderDrone` connector i mówi 
 - Gdy inny statek zajmie port drona, baza wybiera inny wolny connector i od razu podaje go dronowi. Jeśli dron jest już tuż przed portem, najpierw się wycofuje.
 - Baza wybiera tylko sprawne, włączone, pełnowymiarowe connectory na tym samym gridzie co kokpit, z wolnym wylotem (sprawdza swój kadłub i zadokowane statki). Connector z `Ignore` w nazwie pomija. Wylot sprawdza też przed odlotem i w trakcie podejścia: gdy obok zadokuje statek, który go zasłania, dron nie rusza, wycofuje się albo, gdy droga powrotna też jest zasłonięta, staje i czeka. Statków, które tylko obok latają albo stoją, **nie widzi**.
 - Zadokowany statek innego gracza, do którego nie masz dostępu, baza widzi tylko częściowo: sam grid z connectorem, bez części na tłokach i rotorach.
+- Blok po skosie tuż przy connectorze (np. czujnik) nie przeszkadza, dron ustawia się równo z kratką statku. Gdy blok wystaje z boku albo dalej, baza da ten connector dopiero, gdy raz ręcznie zadokujesz tam drona. Dron pamięta do 10 takich portów.
+- Gdy nie ma wolnego portu, linia `Port drona:` mówi, co jest nie tak z pozostałymi (`zajety`, `wylaczony`, `uszkodzony`, `ma zasloniety wylot`). Zwolniony port dron dostaje w kilka sekund.
 - **Po przebudowie statku kliknij Recompile.** Nowych connectorów, rotorów i tłoków skrypt sam nie szuka.
 - Gdy dron prosi o miejsce, baza przestaje obracać statek do słońca. Nie daje zgody, gdy sterujesz statkiem albo leci nim blok AI.
 - Linia `Port drona:` na panelu PB pokazuje wybrany connector i powód, jeśli dron czeka.

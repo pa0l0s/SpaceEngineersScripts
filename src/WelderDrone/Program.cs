@@ -70,14 +70,19 @@ namespace ScriptingClass
         Vector3D _portV, _portW, _hull, _upLocal, _off;
         double _hullR, _portT = -99;
         bool _hasPort, _held, _works, _new;
-        long _been;                            // the port where it has stood
-        Vector3D _beenUp;                      // and how it was turned there
+        long _been;                            // the last port where it has stood
+        readonly Dictionary<long, Vector3D> _seats = new Dictionary<long, Vector3D>();   // all such ports and how it was turned there
+        int _tellSeat;
+        double _oddT = -1, _oddL;              // in the corridor, but the base speaks of another port: since when, last time
+        bool _seat = true;                     // docked anew: how it is turned is not noted yet
+        bool _look, _lane;                     // on the way home: it may start in the corridor; it was there for sure
         double _b0 = 1e9, _b1 = -1e9;          // something stands in the way out of the port: from, to, m from the port
         long _portId, _guest, _pair;           // connector of the port, the connector docked to it, the programmable block of the base this drone belongs to
 
         string _hint = "";                     // why the port is not heard
         double _hintT = -99;
-        double _missT, _flyT, _stallT, _massT; // _massT > 0: until then the measured mass is not to be trusted
+        bool _lined;                           // in line with the port, close enough to go on
+        double _magT = -1, _missT, _flyT, _stallT, _massT; // _massT > 0: until then the measured mass is not to be trusted
         bool _was, _halt;                      // docked in the last run; waiting for something now
         bool _back, _brake, _in;               // _in = on the last metres it has been moving to the port
 
@@ -85,19 +90,26 @@ namespace ScriptingClass
         {
             _inPort = IGC.RegisterBroadcastListener(Channel + ".port");
             Scan();
-            Setup();
             int s;
             var a = (Storage ?? "").Split('|');
             int.TryParse(a[0], out s);
+            // In front of the port the connector stays off: it would pull the drone back in.
+            Setup(!Attached && (s == (int)St.Undock || s == (int)St.Dock));
             if (a.Length > 1) long.TryParse(a[1], out _pair);
             double kg;
             if (a.Length > 2 && double.TryParse(a[2], out kg) && kg > 1000) _mass = _solo = kg;
-            double x, y, z;
-            if (a.Length > 6 && long.TryParse(a[3], out _been) && double.TryParse(a[4], out x) && double.TryParse(a[5], out y) && double.TryParse(a[6], out z))
-                _beenUp = new Vector3D(x, y, z) / 1e4;
-            if (_beenUp.LengthSquared() < 0.5) _been = 0;
+            for (int i = 3; i + 3 < a.Length; i += i == 3 ? 5 : 4)      // the last one first, then the port, then the other ones
+            {
+                long id; double x, y, z;
+                if (!long.TryParse(a[i], out id) || id == 0 || !double.TryParse(a[i + 1], out x) || !double.TryParse(a[i + 2], out y) || !double.TryParse(a[i + 3], out z)) continue;
+                var up = new Vector3D(x, y, z) / 1e4;
+                if (up.LengthSquared() < 0.5) continue;
+                _seats[id] = up;
+                if (i == 3) _been = id;
+            }
+            if (a.Length > 7) long.TryParse(a[7], out _portId);
             if (_con != null && _con.Status == MyShipConnectorStatus.Connected) Enter(St.Docked);
-            else if (s == (int)St.Undock || s == (int)St.Wait || s == (int)St.Home || s == (int)St.Dock) { _why = "po rekompilacji"; Enter(St.Home); }
+            else if (s == (int)St.Undock || s == (int)St.Wait || s == (int)St.Home || s == (int)St.Dock) { _why = "po rekompilacji"; _lane = _portId != 0 && (s == (int)St.Undock || s == (int)St.Dock); Enter(St.Home); }
             else if (s == (int)St.Dead && !Ok(_rc)) { _why = "brak Remote Control, zabierz mnie"; Enter(St.Dead); }   // goes on braking
             else Enter(St.Idle);
             _was = Attached;
@@ -106,12 +118,25 @@ namespace ScriptingClass
 
         public void Save()
         {
-            Storage = (int)_st + "|" + _pair + "|" + Math.Round(_solo) + "|" + _been
-                + "|" + Math.Round(_beenUp.X * 1e4) + "|" + Math.Round(_beenUp.Y * 1e4) + "|" + Math.Round(_beenUp.Z * 1e4);
+            Storage = (int)(_lane ? St.Dock : _st) + "|" + _pair + "|" + Math.Round(_solo) + "|" + Seat(_been) + "|" + _portId;
+            foreach (var k in _seats.Keys) if (k != _been) Storage += "|" + Seat(k);
+        }
+
+        long SeatNo(int n)
+        {
+            foreach (var k in _seats.Keys) if (n-- == 0) return k;
+            return 0;
+        }
+
+        string Seat(long id)
+        {
+            Vector3D u;
+            _seats.TryGetValue(id, out u);
+            return id + "|" + Math.Round(u.X * 1e4) + "|" + Math.Round(u.Y * 1e4) + "|" + Math.Round(u.Z * 1e4);
         }
 
         // Runs on every start and recompile: sets the blocks up, whatever the blueprint or the player left in them.
-        void Setup()
+        void Setup(bool lane)
         {
             for (int i = 0; i < _ants.Count; i++) { _ants[i].Enabled = true; _ants[i].EnableBroadcasting = true; _ants[i].Radius = AntennaRange; }
             for (int i = 0; i < _beacons.Count; i++)
@@ -123,7 +148,7 @@ namespace ScriptingClass
             if (_scr != null) { _scr.ContentType = ContentType.SCRIPT; _scr.Script = ""; _scr.ScriptBackgroundColor = Color.Black; }
             for (int i = 0; i < _gyros.Count; i++) _gyros[i].GyroPower = 1;   // another script may have left it low
             for (int i = 0; i < _welders.Count; i++) _welders[i].Enabled = false;
-            if (_con != null) { _con.Enabled = true; _con.ThrowOut = false; _con.CollectAll = false; }
+            if (_con != null) { _con.Enabled = !lane; _con.ThrowOut = false; _con.CollectAll = false; }
         }
 
         // ---------- main loop ----------
@@ -150,18 +175,23 @@ namespace ScriptingClass
             bool sec = weigh || _t - _slowT >= 1;
             if (sec) { _slowT = _t; Slow(); }
             Measure();
+            Seat(held);
             if (!string.IsNullOrWhiteSpace(argument)) Command(argument.Trim().ToLower());
             if (Flying) Watch();
             Step();
+            Magnet();
             // The mother ship stops turning while it hears this.
             // Without asking it only says that it is here: the base finds out where it is docked and keeps a connector for it.
-            bool way = _st == St.Undock || _st == St.Dock, ask = _wantOut || way || _st == St.Home;
+            bool way = _st == St.Undock || _st == St.Dock || _lane, ask = _wantOut || way || _st == St.Home;
             if (_con != null && (_st != _toldSt || _t - _askT >= (ask ? 1 : 4)))
             {
                 _askT = _t; _toldSt = _st;
                 long here = Mate(), port = here != 0 ? here : _portId != 0 ? _portId : _been;      // after a reload it knows only the old one
                 IGC.SendBroadcastMessage(Channel + ".dron", new MyTuple<long, long, long, int>(_con.EntityId,
-                    here != 0 && here != _portId ? 0 : _pair, port, (ask ? 1 : 0) + (way ? 2 : 0) + (here == 0 && port != 0 && port == _been ? 4 : 0)));
+                    here != 0 && here != _portId ? 0 : _pair, port, (ask ? 1 : 0) + (way ? 2 : 0) + (here == 0 && port != 0 && _seats.ContainsKey(port) ? 4 : 0)));
+                // One by one the ports where it has stood: the base may give it any of them.
+                if (_seats.Count > 0 && !way && (here == 0 || here == _portId))
+                    IGC.SendBroadcastMessage(Channel + ".dron", new MyTuple<long, long, long, int>(_con.EntityId, _pair, SeatNo(_tellSeat++ % _seats.Count), 8));
             }
             if (sec) Tell();
             Echo(_panel);                // every run: the game clears the panel before each one
@@ -177,7 +207,10 @@ namespace ScriptingClass
         void Enter(St s)
         {
             if (!Flying) _flyT = _t;
-            _st = s; _stT = _t; _back = false; _missT = 0; _stallT = 0; _in = false;
+            _look = s == St.Home;
+            _lane = _look && (_lane || _st == St.Undock || _st == St.Dock);      // until a message tells where it really is
+            _oddT = -1;
+            _st = s; _stT = _t; _back = false; _missT = 0; _magT = -1; _stallT = 0; _in = _lined = false;
             if (s != St.Docked) _wantOut = false;
             Release(s != St.Docked);
             if (Flying && Ok(_rc)) { _rc.SetAutoPilotEnabled(false); _rc.DampenersOverride = false; }
@@ -256,14 +289,23 @@ namespace ScriptingClass
                     continue;
                 }
                 // In the corridor the axis must not jump to another connector.
-                if ((_st == St.Dock || _st == St.Undock) && _portId != 0 && id != _portId) continue;
+                if ((_st == St.Dock || _st == St.Undock || _lane) && _portId != 0 && id != _portId)
+                {
+                    // The base goes back to the port the drone stands at. If it does not, that port is gone.
+                    if (_oddT < 0 || _t - _oddL > 3) _oddT = _t;
+                    _oddL = _t;
+                    _held = _works = false;       // until the base speaks of this port again: no approach
+                    continue;
+                }
+                if (id == 0) continue;            // its port is gone and there is no other; matters only in the corridor
+                _oddT = -1;
                 if (_pair != d.Item6.Item5) { _pair = d.Item6.Item5; Save(); }
                 _port = d.Item1; _portV = d.Item2; _portW = d.Item3; _hull = d.Item4; _hullR = d.Item5;
                 _held = d.Item6.Item1; _works = d.Item6.Item2; _portId = id; _guest = d.Item6.Item4;
                 _b0 = d.Item6.Item6.X; _b1 = d.Item6.Item6.Y;
                 _portT = _t; _hasPort = true; _new = true; _hintT = -99;
-                if (here != 0 && _been != id) { _been = id; KeepRoll(); _beenUp = _upLocal; Save(); }
             }
+            if (_oddT >= 0 && _t - _oddT > 15 && _t - _oddL < 3 && _t - _portT > LostAfter && !Attached && (_st == St.Dock || _st == St.Undock || _lane)) { _oddT = -1; _why = "moj port zniknal, zabierz mnie"; Enter(St.Dead); }
             // Between messages the port moves on with its last known motion, but not turning for long:
             // after LostAfter seconds of silence nothing flies by this guess any more.
             if (_hasPort && !_new && _dt > 0)
@@ -280,6 +322,26 @@ namespace ScriptingClass
                 _hull += step;
             }
             _new = false;
+        }
+
+        // Docked anew to its base: remembers the connector and how it is turned there, both measured in this run.
+        void Seat(bool held)
+        {
+            if (!held) { _seat = true; return; }
+            if (!_seat || !Ok(_rc) || !Fresh || _portId == 0 || Mate() != _portId) return;
+            _seat = false;
+            MatrixD m = _con.OtherConnector.WorldMatrix;
+            _been = _portId;
+            if (_seats.Count > 9 && !_seats.ContainsKey(_been)) _seats.Remove(SeatNo(0));
+            _seats[_been] = Vector3D.TransformNormal(Perp(_g, m.Forward), MatrixD.Transpose(m));
+            Save();
+        }
+
+        // In front of the port, between it and the place where the approach starts.
+        bool InLane()
+        {
+            double d = Out();
+            return d > 0 && d < StandDist() - 1 && (_p - _port.Translation - _port.Forward * d).Length() < 2.5;
         }
 
         // The connector this drone is docked to, 0 = none.
@@ -475,6 +537,13 @@ namespace ScriptingClass
                     if (!Ok(_con)) { _why = "connector uszkodzony, nie zadokuje"; Enter(St.Idle); break; }
                     if (_tries >= MaxTries) { _why = "nie moge zadokowac, zabierz mnie"; Enter(St.Dead); break; }
                     if (!Fresh) { Lost(); _halt = true; _why = "czekam na sygnal portu"; break; }
+                    if (_look)
+                    {
+                        _look = _lane = false;
+                        Save();
+                        // Already in the corridor: out along its axis, and only when that way is free.
+                        if (InLane()) { KeepRoll(); Enter(St.Dock); _back = true; break; }
+                    }
                     if (_why.StartsWith("czekam")) _why = "";        // said again below when it is still so
                     Vector3D f = _port.Forward, q = _port.Translation + f * StandDist(), qv = PointV(q);
                     GoTo(q, qv);
@@ -483,7 +552,9 @@ namespace ScriptingClass
                     if (!Open || Barred) { _halt = true; _why = Open ? "czekam: wylot z portu zasloniety" : "czekam: port zajety albo bez pradu"; break; }
                     if (!Steady) { _halt = true; _why = "czekam, az baza przestanie sie obracac"; break; }
                     KeepRoll();
-                    if (_portId == _been) _upLocal = _beenUp;      // there it fits for sure
+                    if (_seats.ContainsKey(_portId)) _upLocal = _seats[_portId];      // there it fits for sure
+                    // A new port: square to the blocks of the base, the nearest of the four ways.
+                    else _upLocal = Math.Abs(_upLocal.X) > Math.Abs(_upLocal.Y) ? new Vector3D(Math.Sign(_upLocal.X), 0, 0) : new Vector3D(0, _upLocal.Y < 0 ? -1 : 1, 0);
                     Enter(St.Dock);
                     break;
 
@@ -505,14 +576,25 @@ namespace ScriptingClass
                     else if (!Open) GiveUp("port zajety albo bez pradu, odlatuje");
                     else if (_b0 < Out()) GiveUp("cos stoi przed portem, odlatuje");
                     else if (!Steady) GiveUp("baza sie rusza, odlatuje");
-                    if (!_back && _con.Status == MyShipConnectorStatus.Connectable)
-                    {
-                        long o = Other();
-                        if (o != 0 && o != _portId) GiveUp("to nie moj port, odlatuje"); else _con.Connect();
-                    }
-                    if (Corridor(_back) && _back) Enter(St.Home);
+                    // Held by the magnet of the port: since when, without a break.
+                    bool near = !_back && _con.Status == MyShipConnectorStatus.Connectable;
+                    long o = near ? Other() : 0;
+                    if (o != 0 && o != _portId) { GiveUp("to nie moj port, odlatuje"); near = false; }
+                    if (!near) _magT = -1; else if (_magT < 0) _magT = _t;
+                    if (Corridor(_back) && _back) { Enter(St.Home); _look = _lane = false; Save(); break; }
+                    // Measured in this run: straight enough, or 3 s in the magnet, then it will not get any straighter.
+                    if (near && !_back && (_lined || _t - _magT > 3)) _con.Connect();
                     break;
             }
+        }
+
+        // A connector pulls again 4 s after it let go. Switched off it does not: off while the drone flies out of the port.
+        void Magnet()
+        {
+            if (!Ok(_con) || Attached) return;
+            bool on = !(_st == St.Undock || _st == St.Dock && _back || _lane)
+                || _hasPort && Vector3D.Dot(_con.GetPosition() + _n * ConnectorFace - _port.Translation, _port.Forward) > 6;
+            if (_con.Enabled != on) _con.Enabled = on;
         }
 
         // Out of the corridor again; every approach counts once.
@@ -544,6 +626,13 @@ namespace ScriptingClass
             Aim(-f, up);
             if (leave)
             {
+                if (_t - _portT > LostAfter)
+                {
+                    // Nobody knows any more where the port and the obstacle are.
+                    _halt = true; _why = "czekam na sygnal portu";
+                    Drive(-_v);
+                    return false;
+                }
                 if (_b1 > Out())
                 {
                     // The way out is barred: stands still beside the base until it is free.
@@ -551,15 +640,18 @@ namespace ScriptingClass
                     Drive(side - u);
                     return false;
                 }
-                if (_why == "czekam: droga od portu zaslonieta") _why = "";
-                want = d < 3 ? 0.6 : CorridorSpeed;
+                if (_why.StartsWith("czekam")) _why = "";
+                want = d < 3 ? 1.5 : CorridorSpeed;
                 Drive(f * Math.Min(want, 0.6 + _acc * (_t - _stT)) + side - u);
                 return Vector3D.Dot(_p - _port.Translation, f) > StandDist() - 1;
             }
             // Gentle braking: real speed runs about a second behind the wanted one.
             want = -Math.Min(CorridorSpeed, Math.Sqrt(DockSpeed * DockSpeed + 2 * Math.Min(0.15, 0.2 * _acc) * Math.Max(0, d - 1.5)));
             // Not in line yet: wait there. The room for error shrinks towards the port.
-            if (off > 0.15 + 0.05 * Math.Max(0, d) || lean < 0.998 || d < 8 && Vector3D.Dot(_g, up) < 0.99) { want = d < 2 ? 0.2 : 0; _in = false; }
+            // 2 m before the port it stops until it is centred: a block may stand right beside the last metres.
+            double tol = d > 2.5 ? 0.15 + 0.05 * d : d > 1.5 ? 0.04 : 0.1;
+            _lined = off < tol && lean > 0.998 && (d > 8 || Vector3D.Dot(_g, up) > 0.998);
+            if (!_lined) { want = d < 2 ? 0.2 : 0; _in = false; }
             else
             {
                 // Slows to nothing 10 cm behind the expected contact. Stopped by the port itself: no pushing, the magnet does the rest.

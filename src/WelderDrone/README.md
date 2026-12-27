@@ -44,6 +44,7 @@ Ruch klawiszem albo myszą podczas sterowania przez Remote Control też przejmuj
 - Bez sygnału portu przez 30 s leci z ostatnią prędkością bazy, potem staje. **Nie widzi bazy bez radia:** gdy dryfująca baza straci łączność i zaraz zmieni prędkość, może w niego wlecieć. Dokuj, gdy baza stoi.
 - Sam wraca przy baterii 35% albo uszkodzonym silniku.
 - Bez żyroskopu, Remote Control albo ciągu w jedną stronę nie próbuje wracać. Hamuje i pisze na antenie `AWARIA`.
+- Przy odlocie wyłącza swój connector na pierwsze 6 m (od connectora do connectora), bo gra po 4 s od odpięcia znów zaczyna przyciągać. Potem sam go włącza.
 - W porcie ładuje wszystkie baterie oprócz jednej, która podtrzymuje skrypt.
 
 ## Test w grze (etap 1)

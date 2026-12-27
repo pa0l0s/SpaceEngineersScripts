@@ -16,8 +16,8 @@
 
 ## Interfejs radiowy (kanał `PaoloWelder`)
 
-- `PaoloWelder.port`, baza -> dron: `MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>` = czoło connectora, prędkość, prędkość kątowa, środek i promień kuli bazy, (zgoda, port działa, ID connectora portu, ID podłączonego connectora albo 0, ID PB bazy, zasłonięty odcinek wylotu: X = od, Y = do w metrach od portu, Y < 0 = wolny).
-- `PaoloWelder.dron`, dron -> baza: `MyTuple<long, long, long, int>` = ID connectora drona, ID PB jego bazy (0 = nieznana), ID znanego mu portu, 1 = prosi o miejsce + 2 = jest w korytarzu + 4 = stał już na tym porcie. Co 1 s, gdy prosi, inaczej co 4 s.
+- `PaoloWelder.port`, baza -> dron: `MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>` = czoło connectora, prędkość, prędkość kątowa, środek i promień kuli bazy, (zgoda, port działa, ID connectora portu, ID podłączonego connectora albo 0, ID PB bazy, zasłonięty odcinek wylotu: X = od, Y = do w metrach od portu, Y < 0 = wolny). ID connectora 0 = port, przed którym stoi dron, zniknął i nie ma innego.
+- `PaoloWelder.dron`, dron -> baza: `MyTuple<long, long, long, int>` = ID connectora drona, ID PB jego bazy (0 = nieznana), ID znanego mu portu, 1 = prosi o miejsce + 2 = jest w korytarzu + 4 = stał już na tym porcie. Samo 8 = trzecie pole to jeden z portów, na których dron już stał (po kolei wszystkie). Co 1 s, gdy prosi, inaczej co 4 s.
 - Decyzja Pawła z 2026-12-27: bez `[Dron]` w nazwach, baza sama wybiera connector; port, na którym dron stoi, wygrywa; zajęty przez inny statek jest zamieniany na wolny. Przebudowa statku = Recompile, bez cyklicznego szukania bloków.
 
 ## Zadania
