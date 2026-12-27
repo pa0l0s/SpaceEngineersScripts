@@ -89,7 +89,7 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 
 Nic nie ustawiasz: baza sama daje dronowi z `src/WelderDrone` connector i mówi mu, gdzie on jest.
 
-- **Pierwszy raz zadokuj drona ręcznie.** Baza i dron wtedy się poznają, a ten connector zostaje jego portem.
+- Nie musisz dokować ręcznie, żeby je poznać. Dron pyta, baza odpowiada pozycją portu. Oba PB muszą mieć tego samego właściciela albo frakcję.
 - Gdy inny statek zajmie port drona, baza wybiera inny wolny connector i od razu podaje go dronowi. Jeśli dron jest już tuż przed portem, najpierw się wycofuje.
 - Baza wybiera tylko sprawne, włączone, pełnowymiarowe connectory na tym samym gridzie co kokpit, z wolnym wylotem (sprawdza swój kadłub i zadokowane statki). Connector z `Ignore` w nazwie pomija. Wylot sprawdza też przed odlotem i w trakcie podejścia: gdy obok zadokuje statek, który go zasłania, dron nie rusza, wycofuje się albo, gdy droga powrotna też jest zasłonięta, staje i czeka. Statków, które tylko obok latają albo stoją, **nie widzi**.
 - Zadokowany statek innego gracza, do którego nie masz dostępu, baza widzi tylko częściowo: sam grid z connectorem, bez części na tłokach i rotorach.
@@ -98,7 +98,16 @@ Nic nie ustawiasz: baza sama daje dronowi z `src/WelderDrone` connector i mówi 
 - **Po przebudowie statku kliknij Recompile.** Nowych connectorów, rotorów i tłoków skrypt sam nie szuka.
 - Gdy dron prosi o miejsce, baza przestaje obracać statek do słońca. Nie daje zgody, gdy sterujesz statkiem albo leci nim blok AI.
 - Linia `Port drona:` na panelu PB pokazuje wybrany connector i powód, jeśli dron czeka.
-- Antena dostaje co najmniej 2 km zasięgu (`DroneRange`), gdy baza pierwszy raz usłyszy drona, chyba że ma `Ignore` w nazwie. Kanał (`DroneChannel`) musi być taki sam jak `Channel` w skrypcie drona. `DronePort = false` wyłącza całość.
+- Antena dostaje co najmniej 2 km zasięgu (`DroneRange`) na starcie i przy Recompile, chyba że ma `Ignore` w nazwie. Kanał (`DroneChannel`) musi być taki sam jak `Channel` w skrypcie drona. `DronePort = false` wyłącza port drona.
+
+### Porty dla innych statków
+
+Baza podaje wolny port każdemu Twojemu statkowi, którego skrypt pyta na kanale `PaoloDock` (najwyżej 8 statków). Opis dla autora takiego skryptu: [docs/dock-protocol.md](../../docs/dock-protocol.md).
+
+- Zasady wyboru są te same co dla drona, tylko baza sprawdza wylot na szerokość i długość danego statku.
+- Port, który ma dron, nie jest dawany innym, dopóki baza słyszy drona. Dwa connectory to miejsce dla drona i jednego statku.
+- Dokuje albo odlatuje jeden statek naraz, pozostałe czekają. Kto przez 2 min nie wejdzie w korytarz, traci kolej.
+- Linia `Port dla <statek>:` na panelu PB mówi, który port dostał i dlaczego czeka. `DockPort = false` wyłącza całość.
 
 ### Ucieczka przed wrogiem (bloki AI)
 

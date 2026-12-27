@@ -1,0 +1,82 @@
+# Zadanie: dokowanie do PaoloStartShip po radiu (IGC)
+
+Instrukcja dla agenta, który pisze skrypt statku dokującego (koparka, cysterna itp.) do gry Space Engineers.
+
+Cel: statek pyta bazę o wolny connector i dostaje jego pozycję. Gracz niczego nie taguje i **nie dokuje ręcznie, żeby sparować statki**.
+
+Zmieniaj tylko skrypt swojego statku. Baza (`src/StartShip/Program.cs`, metody `Dock...`) już to obsługuje. Kanału `PaoloWelder` nie używaj, jest dla drona spawającego. Wzór lotu i dokowania: `src/WelderDrone/Program.cs` (`Listen`, `Corridor`, `StandDist`, `Magnet`). Ograniczenia kompilatora gry (C# 6) i komendy budowania są w `CLAUDE.md`.
+
+## Pytanie: statek -> baza
+
+`IGC.SendBroadcastMessage("PaoloDock.ask", dane)`, co 1 s, gdy prosisz albo jesteś przed portem, inaczej co 4 s. Po 60 s ciszy baza przestaje odpowiadać. Po 5 s bez prośby zgoda przepada.
+
+`MyTuple<long, long, long, int, double, double>`, typy muszą się zgadzać co do joty:
+
+| Pole | Znaczenie |
+|---|---|
+| Item1 | `EntityId` connectora statku, nigdy `0`. Bez sprawnego connectora nie pytaj: na `0` baza nie odpowiada |
+| Item2 | id bazy z ostatniej odpowiedzi, `0` = jeszcze nie znam |
+| Item3 | id portu z ostatniej odpowiedzi, `0` = nie znam. Gdy stoisz zadokowany: id connectora bazy (`OtherConnector.EntityId`) |
+| Item4 | flagi, suma: `1` chcę zadokować albo odlecieć, `2` jestem w korytarzu przed portem, `4` stałem już w porcie z Item3 i ustawię się z tym samym obrotem |
+| Item5 | połowa szerokości statku w m, mierzona od osi connectora do najdalszego bloku na boki, przy dowolnym obrocie |
+| Item6 | długość statku w m, od czoła connectora do tyłu |
+
+- Flagi `1` nie wysyłaj, gdy tylko stoisz w porcie. Lata jeden statek naraz, więc blokujesz innych.
+- Zgodę dostaniesz dopiero, gdy Item2 i Item3 są z odpowiedzi tej bazy. Pierwsza odpowiedź tylko je podaje.
+- Flagę `4` wysyłaj tylko, gdy naprawdę pamiętasz obrót. Baza pomija wtedy bloki stojące obok wylotu.
+- Zapisuj w `Storage` id bazy, id portu i obrót.
+- Gdy znana baza milczy 10 s, a gracz chce dokować, wyślij Item2 = 0. Baza mogła dostać nowy PB.
+
+## Odpowiedź: baza -> statek
+
+Unicast, czyli `IGC.UnicastListener`, nie broadcast listener. Tag `PaoloDock.port`. Kilka razy na sekundę, gdy prosisz, inaczej co 1 s.
+
+`MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>`
+
+| Pole | Znaczenie |
+|---|---|
+| Item1 | środek czoła connectora bazy, `Forward` = na zewnątrz |
+| Item2 | prędkość tego punktu w m/s |
+| Item3 | prędkość kątowa bazy w rad/s, w układzie świata |
+| Item4, Item5 | środek i promień kuli obejmującej bazę i zadokowane statki |
+| Item6.Item1 | **zgoda**: baza stoi i masz swoją kolej |
+| Item6.Item2 | port sprawny i wolny dla Ciebie |
+| Item6.Item3 | id portu, `0` = nie ma wolnego. Ważne jest wtedy tylko Item6.Item5, pozostałych pól nie używaj |
+| Item6.Item4 | id connectora, który jest do niego podpięty, `0` = nikt |
+| Item6.Item5 | id bazy, zawsze wypełnione, także gdy nie ma portu |
+| Item6.Item6 | X..Y = odcinek korytarza w m od portu, który coś zasłania. Y < 0 = wolne |
+
+Sprawdzaj tag i typ (`m.Data is MyTuple<...>`) przed rzutowaniem. Gdy znasz już bazę, odrzucaj odpowiedzi z innym Item6.Item5, chyba że sam wysyłasz Item2 = 0.
+
+## Dokowanie
+
+1. Wysyłaj pytanie z flagą `1`. Port `0`: czekaj i pytaj dalej, baza sama poda port, gdy się zwolni.
+2. Leć do punktu na osi portu, `max(30 m, wyjście z kuli bazy + 15 m)` od czoła. Omijaj kulę z Item4/Item5 z zapasem na własny promień.
+3. Stań tam czołem do portu, wyrównaj prędkość do bazy i czekaj na: zgodę, port sprawny, korytarz wolny.
+4. Wejdź powoli po osi, z flagami `3`. Licz pozycję względem portu, bo baza się porusza. Między wiadomościami przesuwaj port o prędkość z Item2 i Item3.
+5. Przy samym porcie najwyżej ok. 0,3 m/s. `Connect()` dopiero, gdy statek jest prosto i status to `Connectable`. Sprawdź, że `OtherConnector.EntityId` to port z odpowiedzi.
+
+W korytarzu trzymaj się portu, do którego wchodzisz, nawet gdy przyjdzie id innego. Cofnij się po osi, gdy zniknie zgoda, port przestanie być sprawny, coś zasłoni drogę albo przez 3 s nie ma odpowiedzi.
+
+## Odlot
+
+1. Stojąc w porcie wysyłaj flagę `1`, aż przyjdzie zgoda i korytarz będzie wolny.
+2. `Disconnect()`, **wyłącz connector** (`Enabled = false`) i odlatuj po osi. Connector gry przyciąga ponownie po 4 s. Włącz go z powrotem co najmniej 6 m od portu.
+3. W korytarzu wysyłaj flagi `3`. Po wyjściu wyślij raz `0`, wtedy port jest wolny dla innych.
+
+## Wymagania i pułapki
+
+- Pełnowymiarowy connector. Baza nie daje portów typu Small ani z `Ignore` w nazwie.
+- Antena włączona, `EnableBroadcasting = true`, zasięg 2000 m, ustawiane na starcie i przy Recompile.
+- Oba PB muszą mieć tego samego właściciela albo frakcję, inaczej gra nie dostarczy wiadomości.
+- Baza nie widzi statków, które tylko latają albo stoją obok. Zgoda nie znaczy, że droga jest wolna od nich.
+- Zgody nie ma, gdy gracz steruje bazą, bazą leci blok AI albo kolej ma inny statek. Kolej bez wejścia w korytarz przepada po 2 min.
+- Panel PB bazy pokazuje `Port dla <statek>: ...` z powodem czekania.
+
+## Gotowe, gdy
+
+- statek, który nigdy nie dokował do bazy, dostaje port po komendzie `dock`,
+- gdy jego port zajmie inny statek, leci do drugiego, a gdy oba są zajęte, czeka i dokuje po zwolnieniu,
+- traci radio w korytarzu: cofa się zamiast lecieć na pamięć,
+- Recompile bazy albo statku w locie nie kończy się zderzeniem,
+- build z `-p:LangVersion=6` przechodzi bez błędów.

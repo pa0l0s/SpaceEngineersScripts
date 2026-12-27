@@ -82,7 +82,7 @@ namespace ScriptingClass
         string _hint = "";                     // why the port is not heard
         double _hintT = -99;
         bool _lined;                           // in line with the port, close enough to go on
-        double _magT = -1, _missT, _flyT, _stallT, _massT; // _massT > 0: until then the measured mass is not to be trusted
+        double _homeT = -99, _magT = -1, _missT, _flyT, _stallT, _massT; // _massT > 0: until then the measured mass is not to be trusted
         bool _was, _halt;                      // docked in the last run; waiting for something now
         bool _back, _brake, _in;               // _in = on the last metres it has been moving to the port
 
@@ -188,7 +188,7 @@ namespace ScriptingClass
                 _askT = _t; _toldSt = _st;
                 long here = Mate(), port = here != 0 ? here : _portId != 0 ? _portId : _been;      // after a reload it knows only the old one
                 IGC.SendBroadcastMessage(Channel + ".dron", new MyTuple<long, long, long, int>(_con.EntityId,
-                    here != 0 && here != _portId ? 0 : _pair, port, (ask ? 1 : 0) + (way ? 2 : 0) + (here == 0 && port != 0 && _seats.ContainsKey(port) ? 4 : 0)));
+                    here != 0 && here != _portId ? -1 : Lone ? 0 : _pair, port, (ask ? 1 : 0) + (way ? 2 : 0) + (here == 0 && port != 0 && _seats.ContainsKey(port) ? 4 : 0)));
                 // One by one the ports where it has stood: the base may give it any of them.
                 if (_seats.Count > 0 && !way && (here == 0 || here == _portId))
                     IGC.SendBroadcastMessage(Channel + ".dron", new MyTuple<long, long, long, int>(_con.EntityId, _pair, SeatNo(_tellSeat++ % _seats.Count), 8));
@@ -249,7 +249,7 @@ namespace ScriptingClass
                 _wantOut = false;
                 // The connector decides, not the state: that may be a run behind.
                 if (Attached) { if (_st != St.Docked) { _why = ""; Enter(St.Docked); } return; }
-                _why = "rozkaz"; _tries = 0;
+                _why = "rozkaz"; _tries = 0; _homeT = _t;
                 Enter(St.Home);
             }
             else if (c == "stop")
@@ -271,6 +271,10 @@ namespace ScriptingClass
 
         // ---------- port ----------
 
+        // It has no base yet, or its base is silent while it wants to dock (its programmable block may be a new one): the first base that answers will do.
+        // Only PBs of the same owner or faction can answer: the game delivers no radio of strangers.
+        bool Lone { get { return !Attached && (_pair == 0 && !_lane && _st != St.Dock && _st != St.Undock || _st == St.Home && !_lane && _t - _portT > 10 && _t - _homeT > 10); } }
+
         void Listen()
         {
             // In the port only the ship it is docked to counts, and the drone remembers that base.
@@ -282,9 +286,9 @@ namespace ScriptingClass
                 if (!(m.Data is MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>)) { _hint = "odebrane dane sa w innym formacie, skrypt nadawcy jest z innej wersji"; _hintT = _t; continue; }
                 var d = (MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>)m.Data;
                 long id = d.Item6.Item3;
-                if (here != 0 ? id != here : d.Item6.Item5 != _pair)
+                if (here != 0 ? id != here : d.Item6.Item5 != _pair && !Lone)
                 {
-                    _hint = here != 0 ? "slysze baze, czekam, az wybierze ten connector" : _pair == 0 ? "nie znam bazy, zadokuj mnie raz recznie" : "slysze inna baze niz moja";
+                    _hint = here != 0 ? "slysze baze, czekam, az wybierze ten connector" : "slysze inna baze niz moja, dock poprosi ja o port";
                     _hintT = _t;
                     continue;
                 }

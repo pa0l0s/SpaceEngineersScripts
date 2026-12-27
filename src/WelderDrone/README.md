@@ -6,7 +6,7 @@ Skrypt drona `IonWelderDrone`, który ma budować statki z projekcji. **Na razie
 
 1. `python tools/pbmin.py src/WelderDrone/Program.cs`, wklej ze schowka do PB na dronie, Recompile.
 2. Na bazie (PaoloStartShip) potrzebny jest skrypt StartShip z portem dla drona i antena.
-3. Zadokuj drona raz ręcznie do bazy. Nic nie wpisujesz w nazwy: baza sama daje mu connector, a gdy inny statek go zajmie, wybiera inny wolny. Miejsce przed portem musi być wolne na ok. 40-50 m: **obcych statków, które tam tylko stoją, ani dron, ani baza nie widzą**.
+3. Daj `dock`. Nie musisz wcześniej dokować ręcznie ani wpisywać nic w nazwy: baza sama daje mu connector, a gdy inny statek go zajmie, wybiera inny wolny. Miejsce przed portem musi być wolne na ok. 40-50 m: **obcych statków, które tam tylko stoją, ani dron, ani baza nie widzą**.
 
 Na starcie i przy każdym Recompile skrypt sam ustawia: antena włączona, 2 km; beacon 1 km; spawarka wyłączona; moc żyroskopu 100%; connector bez wyrzucania. Zasięgi zmienisz w CONFIG (`AntennaRange`, `BeaconRange`, 0 = beacon wyłączony).
 
@@ -38,7 +38,7 @@ Ruch klawiszem albo myszą podczas sterowania przez Remote Control też przejmuj
 ## Zachowanie
 
 - Dokuje tylko wtedy, gdy słyszy port i baza potwierdziła, że się nie obraca. Gdy w trakcie zgubi sygnał albo baza ruszy, cofa się i czeka.
-- Pamięta swoją bazę, a connector podaje mu baza. Żeby zmienić bazę, zadokuj go ręcznie do nowej.
+- Pamięta swoją bazę, a connector podaje mu baza. Gdy nie zna żadnej albo jego baza milczy 10 s po komendzie `dock`, bierze pierwszą, która odpowie. Bazę zmienisz też, dokując go ręcznie do nowej.
 - Port zajęty przez inny statek albo bez prądu: czeka obok.
 - Po 5 nieudanych podejściach albo poniżej 12% baterii w drodze do portu zatrzymuje się i woła o pomoc (`AWARIA`). Komenda `dock` próbuje od nowa.
 - Bez sygnału portu przez 30 s leci z ostatnią prędkością bazy, potem staje. **Nie widzi bazy bez radia:** gdy dryfująca baza straci łączność i zaraz zmieni prędkość, może w niego wlecieć. Dokuj, gdy baza stoi.
