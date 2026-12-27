@@ -40,10 +40,12 @@ namespace ScriptingClass
         static readonly bool BottleControl = true; // H2 / O2 bottles from the containers go to the tanks and wait there full; Recompile and refresh turn on Auto-Refill in the tanks
         static readonly bool AwayControl = true; // nobody in the seats and in the sensor: assemblers, refineries, lights, ore detectors, LCD panels off, top to the sun; undone when somebody comes back
         const double AwayDelay = 30;           // s without anybody before that
+        static readonly bool AwayFlee = true;  // nobody aboard: AI Move blocks on, so that the AI Defensive block can fly the ship away from enemies; off when somebody comes back
         const double SensorMargin = 2.5;       // m: Recompile and refresh set the range of the sensor to the whole ship plus this
         // Cockpit screen for each view, -1 = none (OpenCockpitLarge: 0 middle, 1 top left, 2 top right, 3 bottom left, 4 bottom right)
         const int ScrFlight = 0, ScrEnergy = 1, ScrSun = 2, ScrGas = 4, ScrFarm = 3;
-        const string IgnoreTag = "Ignore";     // generators, gyros, doors, air vents, tanks, sensors, machines, lights and the bottles of containers with this in the name are left alone
+        static readonly bool KitScreen = true; // supplies of the ship on the big screen of every survival kit
+        const string IgnoreTag = "Ignore";     // generators, gyros, doors, air vents, tanks, sensors, machines, lights, AI Move blocks, survival kit screens and the bottles of containers with this in the name are left alone
         // ----------------------
 
         enum Sm { Resume, Probe, Go, Hold, Wait }
@@ -67,6 +69,9 @@ namespace ScriptingClass
         readonly HashSet<IMyCubeGrid> _grids = new HashSet<IMyCubeGrid>();   // the ship with everything on its pistons, rotors and hinges
         readonly List<IMySensorBlock> _sens = new List<IMySensorBlock>();
         readonly List<IMyFunctionalBlock> _idle = new List<IMyFunctionalBlock>();   // not needed when nobody is aboard
+        readonly List<IMyFlightMovementBlock> _moves = new List<IMyFlightMovementBlock>();
+        readonly List<IMyDefensiveCombatBlock> _defs = new List<IMyDefensiveCombatBlock>();
+        readonly List<IMyTerminalBlock> _kits = new List<IMyTerminalBlock>();
         readonly List<IMyTerminalBlock> _inv = new List<IMyTerminalBlock>();
         readonly List<IMyTerminalBlock> _tmp = new List<IMyTerminalBlock>();
         readonly List<MyInventoryItem> _items = new List<MyInventoryItem>();
@@ -96,13 +101,14 @@ namespace ScriptingClass
                 _away = p[10] == "1"; _sunWas = p[11];
                 foreach (var s in p[12].Split(',')) { long id; if (long.TryParse(s, out id)) _offIds.Add(id); }
             }
+            if (p.Length >= 14) foreach (var s in p[13].Split(',')) { long id; if (long.TryParse(s, out id)) _moveIds.Add(id); }
         }
 
         public void Save()
         {
             Storage = (_on ? "1" : "0") + ";" + _sun.X + ";" + _sun.Y + ";" + _sun.Z + ";" + _full + ";" + _max
                 + ";" + (_top ? "1" : "0") + ";" + _side.X + ";" + _side.Y + ";" + _side.Z
-                + ";" + (_away ? "1" : "0") + ";" + _sunWas + ";" + string.Join(",", _offIds);
+                + ";" + (_away ? "1" : "0") + ";" + _sunWas + ";" + string.Join(",", _offIds) + ";" + string.Join(",", _moveIds);
         }
 
         public void Main(string arg, UpdateType u)
@@ -123,7 +129,7 @@ namespace ScriptingClass
             else if (_missing.Length > 0 && _time - _lookT > 30) Refresh();
 
             bool slow = _run % 6 == 0 || _text.Length == 0;
-            if (slow) AwayTick();   // before AimTick: it may change the sun mode
+            if (slow) { AwayTick(); FleeTick(); }   // before AimTick: it may change the sun mode
             if (_on) AimTick();
             if (CabinControl) CabinTick();
 
@@ -160,7 +166,7 @@ namespace ScriptingClass
         {
             _lookT = _time; _dockT = -1e9; _missing = ""; _pit = null; _iceT = -1e9;
             _ctrl.Clear(); _panels.Clear(); _gyros.Clear(); _thr.Clear(); _bats.Clear(); _prod.Clear(); _tanks.Clear(); _gens.Clear();
-            _gears.Clear(); _cons.Clear(); _doors.Clear(); _vents.Clear(); _farms.Clear(); _algae.Clear(); _algaeB.Clear(); _algLeft.Clear(); _algFrom.Clear(); _sens.Clear(); _idle.Clear(); _grids.Clear(); _grids.Add(Me.CubeGrid); _inv.Clear(); _tmp.Clear();
+            _gears.Clear(); _cons.Clear(); _doors.Clear(); _vents.Clear(); _farms.Clear(); _algae.Clear(); _algaeB.Clear(); _algLeft.Clear(); _algFrom.Clear(); _sens.Clear(); _idle.Clear(); _kits.Clear(); _moves.Clear(); _defs.Clear(); _grids.Clear(); _grids.Add(Me.CubeGrid); _inv.Clear(); _tmp.Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
             int best = -1;
             for (int i = 0; i < _tmp.Count; i++)
@@ -171,8 +177,10 @@ namespace ScriptingClass
                 var mb = b as IMyMechanicalConnectionBlock; if (mb != null && mb.TopGrid != null) _grids.Add(mb.TopGrid);   // may have no block with a terminal
                 if (b.HasInventory) _inv.Add(b);
                 var se = b as IMySensorBlock; if (se != null) { if (mine) _sens.Add(se); continue; }
-                if ((b is IMyAssembler || b is IMyRefinery || b is IMyLightingBlock || b is IMyOreDetector || b is IMyTextPanel)
-                    && !(b.BlockDefinition.TypeIdString + b.BlockDefinition.SubtypeId).Contains("SurvivalKit")) { _idle.Add((IMyFunctionalBlock)b); continue; }   // the survival kit is an assembler too
+                if ((b.BlockDefinition.TypeIdString + b.BlockDefinition.SubtypeId).Contains("SurvivalKit")) { if (mine) _kits.Add(b); continue; }   // an assembler too, but never switched off
+                if (b is IMyAssembler || b is IMyRefinery || b is IMyLightingBlock || b is IMyOreDetector || b is IMyTextPanel) { _idle.Add((IMyFunctionalBlock)b); continue; }
+                var mv = b as IMyFlightMovementBlock; if (mv != null) { _moves.Add(mv); continue; }
+                var df = b as IMyDefensiveCombatBlock; if (df != null) { _defs.Add(df); continue; }
                 var c = b as IMyShipController;
                 if (c != null)
                 {
@@ -258,6 +266,12 @@ namespace ScriptingClass
             for (int i = 0; i < _gyros.Count; i++) if (!_gyros[i].Closed && _gyros[i].IsWorking) gyro = true;
             if (!gyro) return "brak zyroskopu";
             if (_pit.GetNaturalGravity().Length() > GravityLimit) return "grawitacja";
+            return Fleeing() ? "leci blok AI" : Held();
+        }
+
+        // What holds the ship in place, "" = it is free.
+        string Held()
+        {
             for (int i = 0; i < _gears.Count; i++) if (!_gears[i].Closed && _gears[i].IsLocked) return "podwozie trzyma";
             return Docked();
         }
@@ -564,6 +578,8 @@ namespace ScriptingClass
         double _o2Cap, _o2Free;   // L, working O2 tanks only: where the cabin oxygen can go
         double _mass, _speed, _stopM, _stopS, _stopH2, _trips = -1;
         bool _noBrake, _damp;
+        double _h2All, _o2All;   // L in all the tanks
+        int _batSt, _h2St, _o2St;   // the worst block of each kind: 0 fine, 1 stockpiling, 2 not working
         readonly Queue<double> _eT = new Queue<double>(), _eE = new Queue<double>();
         readonly double[] _force = new double[6], _flow = new double[6];   // N, L/s: thrust to the right, left, up, down, back, forward
 
@@ -578,10 +594,11 @@ namespace ScriptingClass
 
         void Measure()
         {
-            double stored = 0, bin = 0, bout = 0; _batMax = 0;
+            double stored = 0, bin = 0, bout = 0; _batMax = 0; _batSt = _h2St = _o2St = 0;
             for (int i = 0; i < _bats.Count; i++)
             {
                 var b = _bats[i];
+                if (!b.Closed && !b.IsWorking) _batSt = 2;
                 if (b.Closed || !b.IsFunctional) continue;
                 stored += b.CurrentStoredPower; _batMax += b.MaxStoredPower; bin += b.CurrentInput; bout += b.CurrentOutput;
             }
@@ -603,11 +620,15 @@ namespace ScriptingClass
             for (int i = 0; i < _tanks.Count; i++)
             {
                 var t = _tanks[i];
-                if (t.Closed || !t.IsFunctional) continue;
-                if (t.BlockDefinition.SubtypeId.Contains("Hydrogen")) { ch += t.Capacity; fh += t.Capacity * t.FilledRatio; if (!t.Stockpile && t.IsWorking) _h2L += t.Capacity * t.FilledRatio; }
+                if (t.Closed) continue;
+                bool hy = t.BlockDefinition.SubtypeId.Contains("Hydrogen");
+                int st = !t.IsWorking ? 2 : t.Stockpile ? 1 : 0;
+                if (hy) _h2St = Math.Max(_h2St, st); else _o2St = Math.Max(_o2St, st);
+                if (!t.IsFunctional) continue;
+                if (hy) { ch += t.Capacity; fh += t.Capacity * t.FilledRatio; if (!t.Stockpile && t.IsWorking) _h2L += t.Capacity * t.FilledRatio; }
                 else { co += t.Capacity; fo += t.Capacity * t.FilledRatio; if (t.IsWorking) { _o2Cap += t.Capacity; _o2Free += t.Capacity * (1 - t.FilledRatio); } }
             }
-            _o2 = co > 0 ? fo / co : -1; _h2 = ch > 0 ? fh / ch : -1;
+            _o2 = co > 0 ? fo / co : -1; _h2 = ch > 0 ? fh / ch : -1; _o2All = fo; _h2All = fh;
             if (_time - _iceT >= 10) { _iceT = _time; CountItems(true); }
             else if (_algNew) CountItems(false);
             _algNew = false;
@@ -820,25 +841,27 @@ namespace ScriptingClass
             return (float)MathHelper.Clamp(far + SensorMargin, 1, s.MaxRange);
         }
 
+        bool _eye;   // a sensor to trust works now
+
         void AwayTick()
         {
             _nSeat = 0; _ids.Clear();
-            bool eye = false, dark = false;
-            for (int i = 0; i < _ctrl.Count; i++) if (!_ctrl[i].Closed && _ctrl[i].IsUnderControl) _nSeat++;
+            bool dark = false; _eye = false;
+            for (int i = 0; i < _ctrl.Count; i++) if (Ours(_ctrl[i]) && _ctrl[i].IsUnderControl) _nSeat++;
             for (int i = 0; i < _sens.Count; i++)
             {
                 var s = _sens[i];
-                if (s.Closed || !s.IsFunctional || !s.Enabled || !s.DetectPlayers) continue;
+                if (!Ours(s) || !s.IsFunctional || !s.Enabled || !s.DetectPlayers) continue;
                 if (!s.IsWorking) { dark = true; continue; }
-                eye = true; _seen.Clear();
+                _eye = true; _seen.Clear();
                 s.DetectedEntities(_seen);
                 for (int j = 0; j < _seen.Count; j++) if (_seen[j].Type == MyDetectedEntityType.CharacterHuman && _seen[j].Relationship != MyRelationsBetweenPlayerAndBlock.Enemies) _ids.Add(_seen[j].EntityId);
             }
             _nSens = _ids.Count;
             // No sensor to trust = nobody knows: never switch off. A sensor without power leaves things as they are:
-            // waking the refineries then would only drain the battery again.
-            if (!AwayControl || _nSens + _nSeat > 0 || !eye && !(dark && _away)) { _seenT = _time; if (_away) Wake(); }
-            else if (eye && !_away && _time - _seenT >= AwayDelay) Sleep();
+            // waking the refineries then would only drain the battery again. A sensor shot off must not stop the escape.
+            if (!AwayControl || _nSens + _nSeat > 0 || !_eye && !(_away && (dark || Fleeing()))) { _seenT = _time; if (_away) Wake(); }
+            else if (_eye && !_away && _time - _seenT >= AwayDelay) Sleep();
         }
 
         void Sleep()
@@ -847,7 +870,7 @@ namespace ScriptingClass
             for (int i = 0; i < _idle.Count; i++)
             {
                 var b = _idle[i];
-                if (b.Closed || !b.Enabled || b.CustomName.Contains(IgnoreTag)) continue;
+                if (!Ours(b) || !b.Enabled || b.CustomName.Contains(IgnoreTag)) continue;
                 b.Enabled = false; _offIds.Add(b.EntityId);
             }
             _sunWas = "";
@@ -864,6 +887,65 @@ namespace ScriptingClass
             if (_sunWas == "0") { _on = false; _hold = true; FreeGyros(); _sunMsg = ""; }
             else if (_sunWas == "1") { FreeGyros(); _top = false; NewSearch(); }
             _sunWas = "";
+        }
+
+        // The AI Defensive block decides when to run and where, the AI Move block flies. The script only switches the Move block
+        // on for the time nobody is aboard and the ship is free, and keeps its hands off the gyro during the flight.
+        readonly List<long> _moveIds = new List<long>();   // Move blocks switched on by the script
+
+        void FleeTick()
+        {
+            bool want = AwayFlee && _away && Held().Length == 0;
+            for (int i = 0; i < _moves.Count; i++)
+            {
+                var m = _moves[i];
+                if (!Ours(m)) continue;
+                if (m.CustomName.Contains(IgnoreTag)) { _moveIds.Remove(m.EntityId); continue; }   // renamed on the way: stays as it is
+                if (!want) { if (_moveIds.Contains(m.EntityId)) m.Enabled = false; }
+                else if (!m.Enabled)
+                {
+                    m.Enabled = true;
+                    if (!_moveIds.Contains(m.EntityId)) _moveIds.Add(m.EntityId);
+                }
+            }
+            if (!want) _moveIds.Clear();
+        }
+
+        bool Ours(IMyTerminalBlock b) { return !b.Closed && b.IsSameConstructAs(Me); }   // not on a part undocked since Refresh
+
+        // A Move block flies the ship now: running away, or on a route set by hand.
+        bool Fleeing()
+        {
+            bool mover = false;
+            for (int i = 0; i < _moves.Count; i++)
+            {
+                var m = _moves[i];
+                if (!Ours(m) || !m.IsWorking) continue;
+                mover = true;
+                if (m.IsAutoPilotEnabled && m.CurrentWaypoint != null) return true;
+            }
+            for (int i = 0; mover && i < _defs.Count; i++) if (Ours(_defs[i]) && _defs[i].IsWorking && _defs[i].IsFleeing) return true;
+            return false;
+        }
+
+        string FleeState()
+        {
+            if (Fleeing()) return "LECI";
+            bool move = false, def = false, never = true;
+            for (int i = 0; i < _moves.Count; i++)
+            {
+                var m = _moves[i];   // works, or will be switched on
+                if (Ours(m) && (m.IsWorking || !_away && !m.Enabled && m.IsFunctional && !m.CustomName.Contains(IgnoreTag))) move = true;
+            }
+            for (int i = 0; i < _defs.Count; i++) if (Ours(_defs[i]) && _defs[i].IsWorking) { def = true; if (_defs[i].FleeTrigger != FleeTrigger.Never) never = false; }
+            if (!AwayControl) return "nie, AwayControl = false";
+            if (!_away && !_eye) return "nie, brak dzialajacego sensora";
+            string h = Held();
+            if (h.Length > 0) return "nie, " + h;
+            if (!def) return "nie, blok Defensive nie dziala";
+            if (never) return "nie, Flee trigger = Never";
+            if (!move) return "nie, blok Move nie dziala";
+            return _away ? "gotowa" : "czeka, az nikogo nie bedzie";
         }
 
         // =====================================================================
@@ -965,6 +1047,7 @@ namespace ScriptingClass
             _sb.Append("Jedzenie ").Append(_foodN.ToString("0")).Append(" szt., sytosc ").Append(Pct(_food)).Append(", algi ").Append(_algaeN.ToString("0")).Append('\n');
             if (_botIn + _botOut > 0) _sb.Append("Butle: ").Append(_botIn.ToString("0")).Append(" w zbiornikach, ").Append(_botOut.ToString("0")).Append(" poza\n");
             if (_sens.Count > 0) _sb.Append("Ludzie: sensor ").Append(_nSens).Append(", fotele ").Append(_nSeat).Append(_away ? ", oszczedzanie, wylaczone " + _offIds.Count : "").Append('\n');
+            if (AwayFlee && _moves.Count > 0) _sb.Append("Ucieczka: ").Append(FleeState()).Append('\n');
             _sb.Append("Generator: ").Append(_genOn ? "wl, " : "wyl, ").Append(_genWhy).Append('\n');
             if (_gyroPct > 0) _sb.Append("Zyroskop: moc ").Append(Pct(_gyroPct)).Append('\n');
             Color cc; string few; double lv;
@@ -987,10 +1070,10 @@ namespace ScriptingClass
             CCyan = new Color(70, 190, 255), CWhite = new Color(220, 230, 235), CGray = new Color(110, 120, 125),
             CBarBg = new Color(35, 40, 45), CSun = new Color(255, 180, 30);
 
-        IMyTextSurface Screen(int i)
+        IMyTextSurface Screen(IMyTerminalBlock b, int i)
         {
-            var p = _pit as IMyTextSurfaceProvider;
-            if (p == null || _pit.Closed || i < 0 || i >= p.SurfaceCount) return null;
+            var p = b as IMyTextSurfaceProvider;
+            if (p == null || b.Closed || i < 0 || i >= p.SurfaceCount) return null;
             var s = p.GetSurface(i);
             if (s.ContentType != ContentType.SCRIPT) s.ContentType = ContentType.SCRIPT;
             if (!string.IsNullOrEmpty(s.Script)) s.Script = "";
@@ -1000,11 +1083,41 @@ namespace ScriptingClass
 
         void Draw()
         {
-            var s = Screen(ScrFlight); if (s != null) HudFlight(s);
-            s = Screen(ScrEnergy); if (s != null) HudEnergy(s);
-            s = Screen(ScrSun); if (s != null) HudSun(s);
-            s = Screen(ScrGas); if (s != null) HudGas(s);
-            s = Screen(ScrFarm); if (s != null) HudFarm(s);
+            var s = Screen(_pit, ScrFlight); if (s != null) HudFlight(s);
+            s = Screen(_pit, ScrEnergy); if (s != null) HudEnergy(s);
+            s = Screen(_pit, ScrSun); if (s != null) HudSun(s);
+            s = Screen(_pit, ScrGas); if (s != null) HudGas(s);
+            s = Screen(_pit, ScrFarm); if (s != null) HudFarm(s);
+            for (int i = 0; KitScreen && i < _kits.Count; i++)
+                if (!_kits[i].Closed && _kits[i].IsFunctional && _kits[i].IsSameConstructAs(Me) && !_kits[i].CustomName.Contains(IgnoreTag)) { s = Screen(_kits[i], 0); if (s != null) HudKit(s); }   // 1 is the keyboard
+        }
+
+        // Survival kit: supplies to read while standing at it. Idea and layout by a friend of Paolo (SEAI).
+        void HudKit(IMyTextSurface s)
+        {
+            RectangleF v;
+            var f = Open(s, out v);
+            Color line = new Color(40, 78, 93);
+            Txt(f, s, "ZAPASY STATKU", v.Center.X, v.Y + v.Height * 0.065f, v.Width * 0.93f, v.Height * 0.075f, CWhite, TextAlignment.CENTER);
+            Box(f, "SquareSimple", v.Center.X, v.Y + v.Height * 0.13f, v.Width * 0.92f, 2, line);
+            Box(f, "SquareSimple", v.Center.X, v.Y + v.Height * 0.55f, v.Width * 0.92f, 2, line);
+            Box(f, "SquareSimple", v.Center.X, v.Y + v.Height * 0.56f, 2, v.Height * 0.8f, line);
+            KitCell(f, s, v, 0, "H2 / WODOR", _h2St, Pct(_h2), _h2 < 0 ? (_h2St == 2 ? "uszkodzony" : "brak zbiornika") : Litres(_h2All), Level(_h2, H2Alarm));
+            KitCell(f, s, v, 1, "O2 / TLEN", _o2St, Pct(_o2), _o2 < 0 ? (_o2St == 2 ? "uszkodzony" : "brak zbiornika") : Litres(_o2All), Level(_o2, O2Alarm));
+            KitCell(f, s, v, 2, "PRAD / BATERIE", _batSt, Pct(_batPct), _batPct < 0 ? (_batSt == 2 ? "uszkodzona" : "brak baterii") : _batMWh >= 1 ? _batMWh.ToString("0.00") + " MWh" : (_batMWh * 1000).ToString("0") + " kWh", Level(_batPct, BatAlarm));
+            KitCell(f, s, v, 3, "JEDZENIE", 0, _foodN.ToString("0") + " szt.", "algi: " + _algaeN.ToString("0"), _food < 0.5 ? CRed : _food < 1.5 ? CYellow : CGreen);
+            f.Dispose();
+        }
+
+        // Cell n of 2 x 2: name (or what is wrong with the blocks), big value, note.
+        void KitCell(MySpriteDrawFrame f, IMyTextSurface s, RectangleF v, int n, string name, int state, string value, string note, Color c)
+        {
+            float x = v.X + v.Width * (n % 2 == 0 ? 0.26f : 0.74f), y = v.Y + v.Height * (n < 2 ? 0.2f : 0.62f), w = v.Width * 0.43f, h = v.Height;
+            if (state > 0) { name = name.Substring(0, name.IndexOf(' ')) + (state == 2 ? " / NIE DZIALA" : " / STOCKPILE"); if (c != CRed) c = CYellow; }
+            if (value == "-") c = CGray;
+            Txt(f, s, name, x, y, w, h * 0.068f, state > 0 ? CYellow : CWhite, TextAlignment.CENTER);
+            Txt(f, s, value, x, y + h * 0.13f, w, h * 0.18f, c, TextAlignment.CENTER);
+            Txt(f, s, note, x, y + h * 0.265f, w, h * 0.073f, CGray, TextAlignment.CENTER);
         }
 
         void HudFlight(IMyTextSurface s)
@@ -1217,6 +1330,7 @@ namespace ScriptingClass
 
         static string Pct(double r) { return r < 0 ? "-" : (r * 100).ToString("0") + "%"; }
         static string Kg(double kg) { return kg >= 1000 ? (kg / 1000).ToString("0.0") + " t" : kg.ToString("0") + " kg"; }
+        static string Litres(double l) { return l >= 1e6 ? (l / 1e6).ToString("0.00") + " ML" : l >= 1e4 ? (l / 1000).ToString("0.0") + " kL" : l.ToString("0") + " L"; }
         static string Dist(double m) { return m >= 1000 ? (m / 1000).ToString("0.0") + " km" : m.ToString("0") + " m"; }
         static string Dur(double min) { return min >= 6000 ? ">99 h" : min >= 120 ? (min / 60).ToString("0.0") + " h" : Math.Max(0, min).ToString("0") + " min"; }
         static string Pw(double mw, bool sign = false)

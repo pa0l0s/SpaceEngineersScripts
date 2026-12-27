@@ -47,6 +47,8 @@ Kafelek wypełnia się jak zbiornik. Tło zapasu alg to postęp następnej algi:
 
 Skrypt zastępuje wbudowane aplikacje na tych ekranach (horyzont, zegar itd.). Ekran zwolnisz, ustawiając jego `Scr...` na `-1` w CONFIG.
 
+**Survival kit:** na dużym ekranie każdego survival kitu statku skrypt pokazuje `ZAPASY STATKU`: H2, O2, baterie, jedzenie i algi (pomysł i układ kolegi, liczby te same co w kokpicie). `H2 / STOCKPILE` = któryś zbiornik tylko się napełnia. `NIE DZIALA` = któryś zbiornik albo bateria jest wyłączona, uszkodzona lub bez prądu. Ekran kitu z `Ignore` w nazwie zostaje w spokoju, a `KitScreen = false` wyłącza całość.
+
 Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie tylko 1 silnik, a w przód i w tył 2.
 
 ## Alarmy
@@ -70,6 +72,16 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 - **Uwaga przy dokowaniu koparką:** pilot w koparce nie siedzi w statku, więc pusty statek może się akurat obracać do słońca. Przed dokowaniem poczekaj, aż stanie.
 - Panel PB: `Ludzie: sensor 1, fotele 0`.
 
+### Ucieczka przed wrogiem (bloki AI)
+
+- W trybie oszczędnym skrypt włącza blok AI Move (Flight), żeby blok AI Defensive mógł odlecieć statkiem. Gdy ktoś wraca albo siada, Move się wyłącza, w ciągu sekundy. Move włączony ręcznie wcześniej zostaje włączony.
+- O tym, kiedy i dokąd uciekać, decyduje blok Defensive. Skrypt nie zmienia jego ustawień. `Flee trigger`: `Always` = ucieka, gdy wykryje pasujący statek w promieniu 2500 m; `When target locked` = dopiero gdy wróg namierzy statek; `When taking damage` = gdy statek dostaje obrażenia.
+- Oba bloki muszą mieć włączone `AI Behavior`, a Defensive musi być włączony. Skrypt tego nie sprawdza dla `AI Behavior`.
+- Podczas ucieczki skrypt nie obraca statku (zwalnia Override żyroskopu), dalej tylko dopasowuje moc żyroskopu do masy. Do słońca wraca 5 s po jej końcu. Zniszczony w ucieczce sensor jej nie przerywa.
+- Skrypt nie włącza Move, a włączony przez siebie wyłącza, gdy coś trzyma statek: zablokowane podwozie, stacja albo zadokowany mały statek, który sam się czegoś trzyma. Zwykłe zadokowanie koparki nie przeszkadza. Move włączony ręcznie działa dalej także po zadokowaniu, wyłącz go wtedy sam.
+- **Uwaga:** gdy wyjdziesz poza zasięg sensora, statek może odlecieć bez Ciebie. Jeśli siedzisz w koparce, zabierze ją ze sobą tylko zadokowaną.
+- Panel PB: `Ucieczka: gotowa`, `czeka, az nikogo nie bedzie`, `LECI` albo `nie, ...` z powodem. Blok Move z `Ignore` w nazwie zostaje w spokoju, a `AwayFlee = false` wyłącza całość.
+
 ## Butle H2 i O2
 
 - Recompile i `refresh` włączają Auto-Refill we wszystkich zbiornikach statku.
@@ -87,6 +99,6 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 
 ## Sprawdzone
 
-W symulatorze (prawdziwy skrypt, atrapa statku): szukanie słońca, cień, oddawanie sterów, hamowanie, generator, kabina, moc żyroskopu, jedzenie, butle, tryb oszczędny, brak bloków.
+W symulatorze (prawdziwy skrypt, atrapa statku): szukanie słońca, cień, oddawanie sterów, hamowanie, generator, kabina, moc żyroskopu, jedzenie, butle, tryb oszczędny, ekran survival kitu, ucieczka (bloki AI jako atrapy), brak bloków.
 
-W grze: skrypt się kompiluje i działa, kabina (drzwi, tlen), obrót do słońca w trybie `gora`, `odwroc`, obrót z zadokowaną koparką, moc żyroskopu, ekrany z ikonkami, tankowanie butli, pasek postępu alg i tryb oszczędny z sensorem też. Do sprawdzenia w grze: odczyt produkcji alg na godzinę.
+W grze: skrypt się kompiluje i działa, kabina (drzwi, tlen), obrót do słońca w trybie `gora`, `odwroc`, obrót z zadokowaną koparką, moc żyroskopu, ekrany z ikonkami, tankowanie butli, pasek postępu alg, tryb oszczędny z sensorem, ekran survival kitu i włączanie bloku AI Move w trybie oszczędnym też. Do sprawdzenia w grze: odczyt produkcji alg na godzinę, prawdziwa ucieczka przed wrogiem.
