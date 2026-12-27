@@ -69,14 +69,21 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 
 ## Nikogo nie ma: oszczędzanie prądu
 
-- Potrzebny sensor. Recompile i `refresh` ustawiają jego zasięg na cały statek i 2,5 m dookoła (`SensorMargin`, sensor sięga najwyżej 50 m w każdą stronę) oraz włączają wykrywanie graczy, właściciela i sojuszników. Liczy też to, co stoi na tłokach i rotorach, w położeniu z chwili Recompile. Po rozbudowie statku albo wysunięciu tłoka daj `refresh`. Sensor z `Ignore` w nazwie zostaje w spokoju i skrypt go nie używa.
-- Gdy przez 30 s (`AwayDelay`) nikt nie siedzi w fotelu i sensor nikogo nie widzi, skrypt wyłącza assemblery, rafinerie, światła, wykrywacz rud i panele LCD oraz ustawia górę statku do słońca (jak `gora`).
+- Potrzebny sensor. Recompile i `refresh` ustawiają jego zasięg na cały statek i 20 m dookoła (`NearMargin`, sensor sięga najwyżej 50 m w każdą stronę) oraz włączają wykrywanie graczy, właściciela, sojuszników i małych statków. Człowiek liczy się tylko na statku i do 2,5 m od niego (`SensorMargin`). Liczy też to, co stoi na tłokach i rotorach, w położeniu z chwili Recompile. Po rozbudowie statku albo wysunięciu tłoka daj `refresh`. Sensor z `Ignore` w nazwie zostaje w spokoju i skrypt go nie używa.
+- Gdy przez 30 s (`AwayDelay`) nikt nie siedzi w fotelu i sensor nikogo nie widzi, skrypt wyłącza światła, wykrywacz rud, panele LCD i kuchnię oraz ustawia górę statku do słońca (jak `gora`).
 - Dalej działa wszystko inne: survival kit, farmy, zbiorniki, generator, silniki, beacon, antena.
 - Ktoś wraca albo siada: w ciągu sekundy włączają się te bloki, które wyłączył skrypt, i wraca poprzedni tryb słońca. To, co było wyłączone wcześniej, zostaje wyłączone. Skrypt pamięta to także po Recompile i restarcie serwera.
-- Kolejki assemblerów i rafinerii stoją, gdy Cię nie ma. Blok, który ma pracować dalej, nazwij z `Ignore`.
-- Bez sensora, z wyłączonym, zniszczonym albo bez wykrywania graczy nic się nie wyłącza. Gdy sensorowi zabraknie prądu, zostaje tak, jak było (żeby rafinerie nie dobiły baterii), a siadając w fotelu, włączasz wszystko. Wróg w zasięgu nie liczy się jako osoba. `AwayControl = false` wyłącza całość.
-- **Uwaga przy dokowaniu koparką:** pilot w koparce nie siedzi w statku, więc pusty statek może się akurat obracać do słońca. Przed dokowaniem poczekaj, aż stanie.
+- **Rafinerie i assemblery pracują dalej.** Stają dopiero, gdy bateria spadnie poniżej 20% (`EcoOff`) i żaden reaktor nie ma uranu (przy `ReactorControl = false` liczy się tylko włączony). Ruszają przy 40% (`EcoOn`) albo gdy w reaktorze pojawi się uran. Panel PB pisze wtedy `brak energii na rafinerie`. Bez działającej baterii i bez uranu stoją cały czas. Blok z `Ignore` w nazwie pracuje zawsze.
+- Bez sensora, z wyłączonym, zniszczonym albo bez wykrywania graczy nic się nie wyłącza. Gdy sensorowi zabraknie prądu, zostaje tak, jak było (żeby światła i reszta nie dobiły baterii), a siadając w fotelu, włączasz wszystko. Wróg w zasięgu nie liczy się jako osoba. `AwayControl = false` wyłącza całość.
 - Panel PB: `Ludzie: sensor 1, fotele 0`.
+
+### Dokowanie koparki: statek stoi
+
+- Gdy sensor widzi mały statek do 20 m od Twojego (`NearMargin`), skrypt przestaje obracać statek do słońca, także gdy nikogo nie ma. Panel PB pisze `Slonce: podlatuje maly statek`.
+- Wraca do słońca 5 s po zadokowaniu albo odlocie. Zadokowanej koparki sensor nie zgłasza, więc statek obraca się razem z nią.
+- Mały statek, który od 2 minut (`NearSec`) nie przesunął się o 1 m, liczy się jako zaparkowany i nie wstrzymuje obrotu. Gdy ruszy, statek znowu staje. Po Recompile skrypt liczy te 2 minuty od nowa. **Jeśli zawiśniesz koparką na dłużej niż 2 min, poczekaj z dokowaniem, aż statek stanie.**
+- Skrypt nie odróżnia koparki od innego małego statku. Kogo sensor w ogóle zgłasza, decydują jego przełączniki `Detect Neutral` i `Detect Enemy`.
+- Obrót sterowany ręcznie i ucieczka bloku AI działają jak zawsze. `NearControl = false` wyłącza całość.
 
 ### Ucieczka przed wrogiem (bloki AI)
 
@@ -109,7 +116,7 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 - **Cel zależy od ładowni:** komponenty mają zająć najwyżej 10% kontenerów (`StockShare`), ale nie więcej niż 5 zestawów (`StockSets`, ok. 22 t). Przy pełnych 5 zestawach to 500 Steel Plate i 100 Metal Grid. Zestaw to m.in. 100 Steel Plate, 60 Construction, 40 Interior Plate, 20 Metal Grid, 15 Motor. Skład zmienisz w `StockList`, 0 = nie robić. Thrust, Medical, Superconductor, Gravity Generator i Explosives są na 0. Reactor Components (cel 100 przy 5 zestawach) potrzebują srebra: 5 kg na sztukę, a srebro robi tylko duża Refinery.
 - **Dopasowanie do surowców:** jedna partia bierze najwyżej połowę sztabek danego metalu. Gdy na coś brakuje metalu, skrypt robi resztę i pokazuje w panelu PB `Brakuje: Cobalt (MetalGrid)`. Liczy tylko gotowe sztabki, nie rudę. Sztabki z survival kitu liczy, gdy trafią do kontenera (patrz Opróżnianie).
 - Liczy komponenty na całym statku, także w assemblerze. Zadokowanej koparki nie liczy.
-- Stoi, gdy kontenery są pełne w 90%, bateria jest poniżej 20% albo trwa tryb oszczędny (assembler jest wtedy wyłączony).
+- Stoi, gdy kontenery są pełne w 90% albo bateria jest poniżej 20%. W trybie oszczędnym działa dalej.
 - Skrypt nigdy nie usuwa niczego z kolejki. Gdy zlecenie nie rusza przez 2 minuty, panel PB pokazuje `assembler stoi na ...`: dowieź sztabki albo skasuj je sam. Do tego czasu ten assembler nie dostaje nowych partii.
 - **Opróżnianie:** raz na minutę skrypt przenosi gotowe produkty z assemblerów i rafinerii do kontenerów, a gdy wyjście jest pełne w połowie, w ciągu 10 s. Z survival kitu zabiera same sztabki: assembler może ich stamtąd nie dosięgać, więc zapas liczy je dopiero w kontenerze. Komponenty idą najpierw do kontenera z `Component` w nazwie, sztabki do takiego z `Ingot`, inaczej tam, gdzie jest najwięcej miejsca. Co się nie zmieści, idzie do następnego kontenera. Panel PB pokazuje `Zapchane: ...`, gdy coś mimo to zostaje w bloku, bo nie ma miejsca albo przenośnika. `UnloadControl = false` wyłącza.
 - Nic nie zleca survival kitowi i kuchni ani nie dotyka assemblera z `Ignore` w nazwie. Assemblerowi w trybie rozbierania, powtarzania albo współpracy nic nie zleca. `StockControl = false` wyłącza zlecanie produkcji. Opróżnianiem steruje osobno `UnloadControl`.
@@ -124,6 +131,6 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 
 ## Sprawdzone
 
-W symulatorze (prawdziwy skrypt, atrapa statku): szukanie słońca, cień, oddawanie sterów, hamowanie, generator, kabina, moc żyroskopu, jedzenie, butle, tryb oszczędny, ekran survival kitu, ucieczka (bloki AI jako atrapy), zapas komponentów, opróżnianie, reaktor, wolne ekrany, brak bloków.
+W symulatorze (prawdziwy skrypt, atrapa statku): szukanie słońca, cień, oddawanie sterów, hamowanie, generator, kabina, moc żyroskopu, jedzenie, butle, tryb oszczędny, ekran survival kitu, ucieczka (bloki AI jako atrapy), zapas komponentów, opróżnianie, reaktor, wolne ekrany, podlatujący mały statek, praca rafinerii bez ludzi, brak bloków.
 
-W grze: skrypt się kompiluje i działa, kabina (drzwi, tlen), obrót do słońca w trybie `gora`, `odwroc`, obrót z zadokowaną koparką, moc żyroskopu, ekrany z ikonkami, tankowanie butli, pasek postępu alg, tryb oszczędny z sensorem, ekran survival kitu i włączanie bloku AI Move w trybie oszczędnym też. Do sprawdzenia w grze: odczyt produkcji alg na godzinę, prawdziwa ucieczka przed wrogiem, ekrany PB i kuchni, opróżnianie rafinerii, assemblera i survival kitu, uzupełnianie zapasu komponentów, reaktor.
+W grze: skrypt się kompiluje i działa, kabina (drzwi, tlen), obrót do słońca w trybie `gora`, `odwroc`, obrót z zadokowaną koparką, moc żyroskopu, ekrany z ikonkami, tankowanie butli, pasek postępu alg, tryb oszczędny z sensorem, ekran survival kitu i włączanie bloku AI Move w trybie oszczędnym też. Do sprawdzenia w grze: odczyt produkcji alg na godzinę, prawdziwa ucieczka przed wrogiem, ekrany PB i kuchni, opróżnianie rafinerii, assemblera i survival kitu, uzupełnianie zapasu komponentów, reaktor, postój przy dokowaniu koparki, praca rafinerii i assemblera bez ludzi.

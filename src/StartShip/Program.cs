@@ -40,10 +40,14 @@ namespace ScriptingClass
         static readonly bool CabinControl = true; // pilot sits down: doors close, then air vents fill the cabin; stands up: vents pump the oxygen out
         const double CabinDelay = 2;           // s after standing up before the oxygen is pumped out
         static readonly bool BottleControl = true; // H2 / O2 bottles from the containers go to the tanks and wait there full; Recompile and refresh turn on Auto-Refill in the tanks
-        static readonly bool AwayControl = true; // nobody in the seats and in the sensor: assemblers, refineries, lights, ore detectors, LCD panels off, top to the sun; undone when somebody comes back
+        static readonly bool AwayControl = true; // nobody in the seats and in the sensor: lights, ore detectors, LCD panels and the kitchen off, top to the sun; undone when somebody comes back
         const double AwayDelay = 30;           // s without anybody before that
+        const double EcoOff = 0.20, EcoOn = 0.40; // nobody aboard: refineries and assemblers work on; without uranium in the reactor they stop at this battery level and start again at EcoOn
         static readonly bool AwayFlee = true;  // nobody aboard: AI Move blocks on, so that the AI Defensive block can fly the ship away from enemies; off when somebody comes back
-        const double SensorMargin = 2.5;       // m: Recompile and refresh set the range of the sensor to the whole ship plus this
+        const double SensorMargin = 2.5;       // m: people this close to the ship count as aboard
+        static readonly bool NearControl = true; // no turning to the sun while a small ship flies near (a miner that wants to dock)
+        const double NearMargin = 20;          // m around the ship; Recompile and refresh set the range of the sensor to this
+        const double NearSec = 120;            // s without a move: that ship is parked, turn again
         static readonly bool StockControl = true; // assemblers with an empty queue make the components that are missing most, as far as the ingots go
         // One set of components. The ship keeps as many sets as fit into StockShare of its cargo containers, StockSets at most (one set = 2.4 m3, 4.5 t, so 22 t at most). 0 or removed = not made.
         const string StockList = "SteelPlate=100, InteriorPlate=40, Construction=60, SmallTube=20, LargeTube=10, MetalGrid=20, Motor=15, Computer=30, Display=5, BulletproofGlass=10, Girder=10, PowerCell=10, SolarCell=8, Detector=2, RadioCommunication=2, Thrust=0, Medical=0, Superconductor=0, Reactor=20, GravityGenerator=0, Explosives=0";
@@ -117,13 +121,14 @@ namespace ScriptingClass
                 foreach (var s in p[12].Split(',')) { long id; if (long.TryParse(s, out id)) _offIds.Add(id); }
             }
             if (p.Length >= 14) foreach (var s in p[13].Split(',')) { long id; if (long.TryParse(s, out id)) _moveIds.Add(id); }
+            _poor = p.Length >= 15 && p[14] == "1";
         }
 
         public void Save()
         {
             Storage = (_on ? "1" : "0") + ";" + _sun.X + ";" + _sun.Y + ";" + _sun.Z + ";" + _full + ";" + _max
                 + ";" + (_top ? "1" : "0") + ";" + _side.X + ";" + _side.Y + ";" + _side.Z
-                + ";" + (_away ? "1" : "0") + ";" + _sunWas + ";" + string.Join(",", _offIds) + ";" + string.Join(",", _moveIds);
+                + ";" + (_away ? "1" : "0") + ";" + _sunWas + ";" + string.Join(",", _offIds) + ";" + string.Join(",", _moveIds) + ";" + (_poor ? "1" : "0");
         }
 
         public void Main(string arg, UpdateType u)
@@ -148,7 +153,7 @@ namespace ScriptingClass
             if (_on) AimTick();
             if (CabinControl) CabinTick();
 
-            if (slow) { AlgaeTick(); Measure(); ReactorTick(); GyroTick(); GenTick(); Alarms(); Draw(); BuildText(); }
+            if (slow) { AlgaeTick(); Measure(); ReactorTick(); EcoTick(); GyroTick(); GenTick(); Alarms(); Draw(); BuildText(); }
             else if (arg.Length > 0) BuildText();   // answer at once: a second "gora" would switch it off again
             Echo(_text);
             Echo("Runtime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
@@ -288,7 +293,9 @@ namespace ScriptingClass
             for (int i = 0; i < _gyros.Count; i++) if (!_gyros[i].Closed && _gyros[i].IsWorking) gyro = true;
             if (!gyro) return "brak zyroskopu";
             if (_pit.GetNaturalGravity().Length() > GravityLimit) return "grawitacja";
-            return Fleeing() ? "leci blok AI" : Held();
+            if (Fleeing()) return "leci blok AI";
+            string h = Held();
+            return h.Length > 0 || !_near ? h : "podlatuje maly statek";
         }
 
         // What holds the ship in place, "" = it is free.
@@ -1034,6 +1041,8 @@ namespace ScriptingClass
         string _genWhy = "";
 
         bool _reOn, _reKnown;
+        bool _fuel;    // a reactor that has uranium and may run
+        double _lvl;   // charge of the batteries that can feed the ship
         double _reMW, _reU, _reT, _reSunT;   // output, kg of uranium inside, last time: without a reason to switch, the panels gave too little
         string _reWhy = "";
 
@@ -1044,7 +1053,11 @@ namespace ScriptingClass
         void ReactorTick()
         {
             bool any = false, lit = false;
-            _reMW = _reU = 0;
+            _reMW = _reU = 0; _fuel = false;
+            double st = 0, mx = 0;   // only the batteries that can feed the ship
+            for (int i = 0; i < _bats.Count; i++)
+                if (Ours(_bats[i]) && _bats[i].IsWorking && _bats[i].ChargeMode != ChargeMode.Recharge) { st += _bats[i].CurrentStoredPower; mx += _bats[i].MaxStoredPower; }
+            _lvl = mx > 0 ? st / mx : 0;
             for (int i = 0; i < _reacs.Count; i++)
             {
                 var r = _reacs[i];
@@ -1052,15 +1065,12 @@ namespace ScriptingClass
                 any = true; if (r.Enabled) lit = true;
                 _reMW += r.CurrentOutput;
                 _items.Clear(); r.GetInventory(0).GetItems(_items);
-                for (int j = 0; j < _items.Count; j++) if (_items[j].Type.SubtypeId == "Uranium") _reU += (double)_items[j].Amount;
+                for (int j = 0; j < _items.Count; j++) if (_items[j].Type.SubtypeId == "Uranium") { _reU += (double)_items[j].Amount; if (ReactorControl || r.Enabled) _fuel = true; }
             }
             if (!any) { _reKnown = false; _reWhy = ""; return; }
             if (!ReactorControl) { _reOn = lit; _reWhy = "sterowanie reczne"; return; }
             if (!_reKnown) { _reKnown = true; _reOn = lit; _reT = _reSunT = _time; }
-            double st = 0, mx = 0;   // only the batteries that can feed the ship
-            for (int i = 0; i < _bats.Count; i++)
-                if (Ours(_bats[i]) && _bats[i].IsWorking && _bats[i].ChargeMode != ChargeMode.Recharge) { st += _bats[i].CurrentStoredPower; mx += _bats[i].MaxStoredPower; }
-            double lvl = mx > 0 ? st / mx : 0;
+            double lvl = _lvl;
             bool few = _useMW > _solarMW;
             if (few) _reSunT = _time;
             if (_reOn ? lvl < ReactorOff : !few || lvl >= ReactorOn) _reT = _time;
@@ -1109,18 +1119,22 @@ namespace ScriptingClass
 
         void SensorSetup()
         {
-            for (int i = 0; AwayControl && i < _sens.Count; i++)
+            _aboard.Clear();
+            for (int i = 0; (AwayControl || NearControl) && i < _sens.Count; i++)
             {
                 var s = _sens[i]; var m = s.WorldMatrix;
                 s.DetectPlayers = s.DetectOwner = s.DetectFriendly = true;
-                s.LeftExtend = Reach(s, m.Left); s.RightExtend = Reach(s, m.Right);
-                s.TopExtend = Reach(s, m.Up); s.BottomExtend = Reach(s, m.Down);
-                s.FrontExtend = Reach(s, m.Forward); s.BackExtend = Reach(s, m.Backward);
+                if (NearControl) { s.DetectSmallShips = true; s.DetectSubgrids = false; }   // a docked ship is a subgrid
+                _aboard[s.EntityId] = new BoundingBoxD(-new Vector3D(Reach(s, m.Left), Reach(s, m.Down), Reach(s, m.Forward)), new Vector3D(Reach(s, m.Right), Reach(s, m.Up), Reach(s, m.Backward)));
+                double w = NearControl ? Math.Max(NearMargin, SensorMargin) : SensorMargin;
+                s.LeftExtend = Reach(s, m.Left, w); s.RightExtend = Reach(s, m.Right, w);
+                s.TopExtend = Reach(s, m.Up, w); s.BottomExtend = Reach(s, m.Down, w);
+                s.FrontExtend = Reach(s, m.Forward, w); s.BackExtend = Reach(s, m.Backward, w);
             }
         }
 
         // m from the sensor to the end of the ship in direction d, with the margin.
-        float Reach(IMySensorBlock s, Vector3D d)
+        float Reach(IMySensorBlock s, Vector3D d, double margin = SensorMargin)
         {
             double far = 0;
             foreach (var g in _grids)
@@ -1133,10 +1147,47 @@ namespace ScriptingClass
                     far = Math.Max(far, Vector3D.Dot(g.GridIntegerToWorld(c) - s.GetPosition(), d) + half);
                 }
             }
-            return (float)MathHelper.Clamp(far + SensorMargin, 1, s.MaxRange);
+            return (float)MathHelper.Clamp(far + margin, 1, s.MaxRange);
         }
 
         bool _eye;   // a sensor to trust works now
+        readonly Dictionary<long, BoundingBoxD> _aboard = new Dictionary<long, BoundingBoxD>();   // the ship + SensorMargin, as each sensor sees it
+        bool _near;               // a small ship flies near
+
+        bool Aboard(IMySensorBlock s, Vector3D p)
+        {
+            BoundingBoxD b;   // not set up by the script: the whole range counts
+            return !_aboard.TryGetValue(s.EntityId, out b) || b.Contains(Vector3D.TransformNormal(p - s.GetPosition(), MatrixD.Transpose(s.WorldMatrix))) != ContainmentType.Disjoint;
+        }
+
+        class Guest { public Vector3D Sky, Hull, Com; public double T; public int Run; }
+        readonly Dictionary<long, Guest> _guests = new Dictionary<long, Guest>();   // small ships in the sensors
+        readonly List<long> _gone = new List<long>();
+
+        // New here, or 1 m away from where it stopped: it flies. Parked in space it keeps its place next to this ship,
+        // held by a landing gear it turns along with it: neither is a move.
+        void Guests(MyDetectedEntityInfo e)
+        {
+            if (_pit == null || _pit.Closed) return;
+            MatrixD m = _pit.WorldMatrix, inv = MatrixD.Transpose(m);
+            Vector3D at = _pit.GetPosition(), sky = e.Position - _pit.CenterOfMass, hull = Vector3D.TransformNormal(e.Position - at, inv), com = Vector3D.TransformNormal(_pit.CenterOfMass - at, inv);
+            Guest g;
+            bool known = _guests.TryGetValue(e.EntityId, out g);
+            if (!known) _guests[e.EntityId] = g = new Guest();
+            else g.Sky -= Vector3D.TransformNormal(com - g.Com, m);   // cargo moved the center of mass, not the ships
+            g.Com = com;
+            if (!known || Vector3D.Distance(sky, g.Sky) > 1 && Vector3D.Distance(hull, g.Hull) > 1) { g.Sky = sky; g.Hull = hull; g.T = _time; }
+            g.Run = _run;
+        }
+
+        // Is one of them on the move? Forgets those that are gone.
+        bool Flying()
+        {
+            bool fly = false; _gone.Clear();
+            foreach (var g in _guests) if (g.Value.Run != _run) _gone.Add(g.Key); else if (_time - g.Value.T < NearSec) fly = true;
+            for (int i = 0; i < _gone.Count; i++) _guests.Remove(_gone[i]);
+            return fly;
+        }
 
         void AwayTick()
         {
@@ -1146,32 +1197,56 @@ namespace ScriptingClass
             for (int i = 0; i < _sens.Count; i++)
             {
                 var s = _sens[i];
-                if (!Ours(s) || !s.IsFunctional || !s.Enabled || !s.DetectPlayers) continue;
-                if (!s.IsWorking) { dark = true; continue; }
-                _eye = true; _seen.Clear();
-                s.DetectedEntities(_seen);
-                for (int j = 0; j < _seen.Count; j++) if (_seen[j].Type == MyDetectedEntityType.CharacterHuman && _seen[j].Relationship != MyRelationsBetweenPlayerAndBlock.Enemies) _ids.Add(_seen[j].EntityId);
+                if (!Ours(s) || !s.IsFunctional || !s.Enabled || s.CustomName.Contains(IgnoreTag)) continue;
+                if (!s.IsWorking) { if (s.DetectPlayers) dark = true; continue; }
+                if (s.DetectPlayers) _eye = true;
+                _seen.Clear(); s.DetectedEntities(_seen);
+                for (int j = 0; j < _seen.Count; j++)
+                {
+                    var e = _seen[j];
+                    if (e.Type == MyDetectedEntityType.CharacterHuman && e.Relationship != MyRelationsBetweenPlayerAndBlock.Enemies && Aboard(s, e.Position)) _ids.Add(e.EntityId);
+                    else if (e.Type == MyDetectedEntityType.SmallGrid) Guests(e);
+                }
             }
+            _near = Flying() && NearControl;
             _nSens = _ids.Count;
             // No sensor to trust = nobody knows: never switch off. A sensor without power leaves things as they are:
-            // waking the refineries then would only drain the battery again. A sensor shot off must not stop the escape.
+            // waking everything then would only drain the battery again. A sensor shot off must not stop the escape.
             if (!AwayControl || _nSens + _nSeat > 0 || !_eye && !(_away && (dark || Fleeing()))) { _seenT = _time; if (_away) Wake(); }
             else if (_eye && !_away && _time - _seenT >= AwayDelay) Sleep();
         }
 
         void Sleep()
         {
-            _away = true; _offIds.Clear(); _asmWas.Clear();
+            _away = true; _offIds.Clear();
             for (int i = 0; i < _idle.Count; i++)
             {
                 var b = _idle[i];
-                if (!Ours(b) || !b.Enabled || b.CustomName.Contains(IgnoreTag)) continue;
+                if (!Ours(b) || !b.Enabled || b.CustomName.Contains(IgnoreTag) || Machine(b)) continue;
                 b.Enabled = false; _offIds.Add(b.EntityId);
             }
             _sunWas = "";
             if (_on && _top) return;
             _sunWas = _on ? "1" : "0";
             FreeGyros(); _on = _top = true; _quiet = -1e9; NewSearch();
+        }
+
+        bool _poor;   // no energy for the refineries and assemblers
+
+        bool Machine(IMyFunctionalBlock b) { return b is IMyRefinery || b is IMyAssembler && _asms.Contains((IMyAssembler)b); }   // the kitchen is not one
+
+        // Nobody aboard: the ore and the queues go on as long as there is energy or uranium in the reactor.
+        void EcoTick()
+        {
+            if (!_away) { _poor = false; return; }
+            _poor = !_fuel && _lvl < (_poor ? EcoOn : EcoOff);
+            for (int i = 0; i < _idle.Count; i++)
+            {
+                var b = _idle[i];
+                if (!Ours(b) || !Machine(b)) continue;
+                if (!_poor) { if (_offIds.Remove(b.EntityId)) b.Enabled = true; }
+                else if (b.Enabled && !b.CustomName.Contains(IgnoreTag)) { b.Enabled = false; _asmWas.Remove(b.EntityId); if (!_offIds.Contains(b.EntityId)) _offIds.Add(b.EntityId); }
+            }
         }
 
         void Wake()
@@ -1345,7 +1420,7 @@ namespace ScriptingClass
             if (_jam.Length > 0) _sb.Append("Zapchane: ").Append(_jam).Append('\n');
             if (_lack.Length > 0) _sb.Append("Brakuje: ").Append(_lack).Append('\n');
             if (_botIn + _botOut > 0) _sb.Append("Butle: ").Append(_botIn.ToString("0")).Append(" w zbiornikach, ").Append(_botOut.ToString("0")).Append(" poza\n");
-            if (_sens.Count > 0) _sb.Append("Ludzie: sensor ").Append(_nSens).Append(", fotele ").Append(_nSeat).Append(_away ? ", oszczedzanie, wylaczone " + _offIds.Count : "").Append('\n');
+            if (_sens.Count > 0) _sb.Append("Ludzie: sensor ").Append(_nSens).Append(", fotele ").Append(_nSeat).Append(_away ? ", oszczedzanie, wylaczone " + _offIds.Count + (_poor ? ", brak energii na rafinerie" : "") : "").Append('\n');
             if (AwayFlee && _moves.Count > 0) _sb.Append("Ucieczka: ").Append(FleeState()).Append('\n');
             _sb.Append("Generator: ").Append(_genOn ? "wl, " : "wyl, ").Append(_genWhy).Append('\n');
             if (_gyroPct > 0) _sb.Append("Zyroskop: moc ").Append(Pct(_gyroPct)).Append('\n');
