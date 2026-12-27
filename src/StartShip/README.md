@@ -23,9 +23,15 @@ Skrypt PB dla statku kosmicznego `PaoloStartShip`: ustawia panele do słońca ż
 - **Tryb `gora`:** panele i farmy są dwustronne, więc skrypt nie zmierzy, czy słońce jest nad statkiem, czy pod nim. Za pierwszym razem przyjmuje stronę bliższą górze. Jeśli trafi źle, daj raz `odwroc`. Potem śledzi słońce i pamięta stronę, także po Recompile. Po ok. 30 min bez śledzenia (tryb wyłączony, długi lot) słońce mogło przejść na drugą stronę, wtedy znowu `odwroc`.
 - Mysz, Q/E albo WASD od razu oddają Ci stery. Po 5 s bez ruchu (`SunDelay`) statek wraca do słońca. W długim locie na wprost użyj `stop`, jeśli dziób ma zostać na celu.
 - Na słońcu żyroskop jest wolny. Gdy moc spadnie, skrypt szuka od nowa. W cieniu czeka 2 minuty i próbuje znowu, potem coraz rzadziej (do 10 min).
-- Nie obraca: w grawitacji, z zablokowaną płytą/podwoziem i po zadokowaniu do stacji albo dużego statku. Mały statek (np. koparka) zadokowany do Twojego nie przeszkadza, chyba że sam jest jeszcze gdzieś zadokowany albo trzyma się podwoziem lub płytą, także Twojego statku (`podwozie malego statku trzyma`). Obrót z koparką wymaga jeszcze sprawdzenia w grze.
+- Nie obraca: w grawitacji, z zablokowaną płytą/podwoziem i po zadokowaniu do stacji albo dużego statku. Mały statek (np. koparka) zadokowany do Twojego nie przeszkadza, chyba że sam jest jeszcze gdzieś zadokowany albo trzyma się podwoziem lub płytą, także Twojego statku (`podwozie malego statku trzyma`).
 - **Pierwszy test:** jeśli statek ucieka od celu i po minucie pokazuje "statek sie nie obraca", daj `stop` i zmień `AttitudeSign` na `1`.
 - Zanim wyłączysz PB, daj `stop`. PB wyłączony w trakcie obrotu zostawia żyroskop zablokowany (ratunek: w panelu żyroskopu odznacz Override).
+
+## Moc żyroskopu
+
+- Skrypt sam ustawia moc żyroskopu do masy (z ładunkiem i zadokowaną koparką). Statek obraca się tak samo pusty i pełny, także pod myszą. Dla `PaoloStartShip`: ok. 12% przy 181 t, ok. 6% przy 88 t. Moc widać w panelu PB (`Zyroskop: moc`).
+- Dalej za ostro albo za wolno: zmień `GyroAccel` (0.6). 0.3 = dwa razy łagodniej, 1.2 = dwa razy ostrzej.
+- Suwak mocy przestawiony ręcznie skrypt cofa (różnicy do 5% wartości nie rusza). `GyroAccel = 0` wyłącza sterowanie mocą (ostatnia moc zostaje, ustaw ją suwakiem), a żyroskop z `Ignore` w nazwie skrypt pomija całkiem.
 
 ## Ekrany
 
@@ -34,8 +40,10 @@ Skrypt PB dla statku kosmicznego `PaoloStartShip`: ustawia panele do słońca ż
 | środek: LOT | prędkość, droga i czas hamowania, ile H2 zje zatrzymanie, tłumiki. Tytuł zmienia się w czerwony alarm |
 | lewy górny: ENERGIA | bateria, moc paneli, pobór, czas do pełnej / pustej |
 | prawy górny: SLONCE | moc paneli w %, kąt; słońce w środku koła = panele prosto na słońce, w górę = dziób |
-| lewy dolny: ZAPASY | H2, O2, lód, generator, na ile rozpędów do 100 m/s i zatrzymań starczy H2, tlen w kabinie |
-| prawy dolny: FARMY | farma tlenu, algi na godzinę, czas do następnej porcji, zapas alg |
+| lewy dolny: farmy (ikonki) | góra, ikona ze słońcem = produkcja teraz: tlen z farmy w %, algi na godzinę. Dół = zapas: algi, jedzenie (sztuki gotowe do zjedzenia) |
+| prawy dolny: gaz (ikonki) | H2, O2, lód, generator (lód -> H2), silnik = na ile rozpędów do 100 m/s i zatrzymań starczy H2, domek = tlen w kabinie |
+
+Kafelek wypełnia się jak zbiornik. Jedzenie: czerwone = mniej niż pół żołądka, żółte = mniej niż półtora. Nie liczy nasion, surowego mięsa, zepsutych dań i napojów. Dokładną sytość pokazuje panel PB (100% = jeden pusty żołądek do pełna).
 
 Skrypt zastępuje wbudowane aplikacje na tych ekranach (horyzont, zegar itd.). Ekran zwolnisz, ustawiając jego `Scr...` na `-1` w CONFIG.
 
@@ -56,11 +64,11 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 - Siadasz w fotelu: drzwi się zamykają, za każdym razem. Do tego czasu wentylator jest wyłączony, tlen rusza dopiero, gdy wszystkie drzwi są naprawdę zamknięte. Zablokowane drzwi = brak tlenu, a skrypt dalej próbuje je zamknąć.
 - Wstajesz: po 2 s (`CabinDelay`) wentylator odsysa tlen do zbiornika. Drzwi zostają zamknięte, otwierasz je sam. **Zamknij hełm, zanim wstaniesz.**
 - Skrypt działa tylko w chwili siadania i wstawania, pomiędzy możesz przełączać drzwi i wentylator ręcznie. Recompile przy pustym fotelu niczego nie rusza.
-- Wiersz `kabina` na ekranie ZAPASY: `zamyka drzwi`, `drzwi otwarte`, `nieszczelna` (dziura w kadłubie), `tlen 100%`, `odsysa 40%`, `bez tlenu`, `zbiornik pelny` (pełny zbiornik O2 nie przyjmie tlenu, kabina się nie opróżni), `brak zbiornika` (żaden zbiornik O2 nie działa).
+- Domek na ekranie gazu: tlen w %, `drzwi` (nie są zamknięte), `dziura`, `pelny zb.`, `brak zb.`, `brak` (nie ma działającego wentylatora). Pełny opis jest w panelu PB, wiersz `Kabina`: `zamyka drzwi`, `drzwi otwarte`, `nieszczelna` (dziura w kadłubie), `tlen 100%`, `odsysa 40%`, `bez tlenu`, `zbiornik pelny` (pełny zbiornik O2 nie przyjmie tlenu, kabina się nie opróżni), `brak zbiornika` (żaden zbiornik O2 nie działa).
 - Dotyczy wszystkich drzwi i wentylatorów statku. Te z `Ignore` w nazwie zostają w spokoju, a `CabinControl = false` wyłącza całość.
 
 ## Sprawdzone
 
-W symulatorze (prawdziwy skrypt, atrapa statku): szukanie słońca, cień, oddawanie sterów, hamowanie, generator, kabina, brak bloków.
+W symulatorze (prawdziwy skrypt, atrapa statku): szukanie słońca, cień, oddawanie sterów, hamowanie, generator, kabina, moc żyroskopu, jedzenie, brak bloków.
 
-W grze: skrypt się kompiluje i działa, kabina (drzwi, tlen) i obrót do słońca w trybie `gora` też. Do sprawdzenia w grze: `odwroc`, obrót z zadokowaną koparką, odczyt farmy alg, wygląd ekranów.
+W grze: skrypt się kompiluje i działa, kabina (drzwi, tlen), obrót do słońca w trybie `gora`, `odwroc`, obrót z zadokowaną koparką, moc żyroskopu i ekrany z ikonkami też.

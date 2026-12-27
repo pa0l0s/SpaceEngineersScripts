@@ -25,6 +25,7 @@ namespace ScriptingClass
         // ------- CONFIG -------
         const double SunDelay = 5;             // s after the pilot's last input before the ship turns to the sun
         const double TurnRate = 0.25;          // rad/s, fastest turn to the sun
+        static readonly double GyroAccel = 0.6; // rad/s2: gyro power follows the mass so that the ship speeds up its turns this hard, by hand too; more = sharper, 0 = the power is left alone
         const double ProbeDeg = 25;            // tilt of the test turns that find the sun
         const double SunRetrySec = 120;        // in a shadow: try again after this long (then 2x, up to 10 min)
         const double AttitudeSign = -1;        // SE gyro override polarity; 1 if the ship turns away
@@ -37,7 +38,7 @@ namespace ScriptingClass
         static readonly bool CabinControl = true; // pilot sits down: doors close, then air vents fill the cabin; stands up: vents pump the oxygen out
         const double CabinDelay = 2;           // s after standing up before the oxygen is pumped out
         // Cockpit screen for each view, -1 = none (OpenCockpitLarge: 0 middle, 1 top left, 2 top right, 3 bottom left, 4 bottom right)
-        const int ScrFlight = 0, ScrEnergy = 1, ScrSun = 2, ScrGas = 3, ScrFarm = 4;
+        const int ScrFlight = 0, ScrEnergy = 1, ScrSun = 2, ScrGas = 4, ScrFarm = 3;
         const string IgnoreTag = "Ignore";     // generators, gyros, doors and air vents with this in the name are left alone
         // ----------------------
 
@@ -111,7 +112,7 @@ namespace ScriptingClass
             if (_on) AimTick();
             if (CabinControl) CabinTick();
 
-            if (_run % 6 == 0 || _text.Length == 0) { Measure(); GenTick(); Alarms(); Draw(); BuildText(); }
+            if (_run % 6 == 0 || _text.Length == 0) { Measure(); GyroTick(); GenTick(); Alarms(); Draw(); BuildText(); }
             else if (arg.Length > 0) BuildText();   // answer at once: a second "gora" would switch it off again
             Echo(_text);
             Echo("Runtime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
@@ -495,6 +496,35 @@ namespace ScriptingClass
             return ang;
         }
 
+        double _gyroPct = -1;   // power the gyros really have, -1 = not controlled
+
+        // Heavier ship = more gyro power, so it always turns alike. Inertia: about mass x length^2 / 28
+        // (computed from the blueprint of PaoloStartShip, loaded and empty). Torque: from the game files.
+        void GyroTick()
+        {
+            _gyroPct = -1;
+            if (GyroAccel <= 0 || _mass <= 0 || _pit == null || _pit.Closed) return;
+            double nm = 0;
+            for (int i = 0; i < _gyros.Count; i++)
+            {
+                var g = _gyros[i];
+                if (g.Closed || !g.IsWorking) continue;
+                bool pro = g.BlockDefinition.SubtypeId.Contains("Prototech");
+                nm += g.CubeGrid.GridSizeEnum == MyCubeSize.Large ? (pro ? 201.6e6 : 33.6e6) : (pro ? 4.48e6 : 0.448e6);
+            }
+            if (nm <= 0) return;
+            var cg = Me.CubeGrid;
+            double len = ((cg.Max - cg.Min).AbsMax() + 1) * cg.GridSize;
+            double want = MathHelper.Clamp(GyroAccel * _mass * len * len / 28 / nm, 0.01, 1);
+            for (int i = 0; i < _gyros.Count; i++)
+            {
+                var g = _gyros[i];
+                if (g.Closed) continue;
+                if (Math.Abs(g.GyroPower - want) > want * 0.05) g.GyroPower = (float)want;   // small changes are skipped: every write goes over the network
+                if (g.IsWorking) _gyroPct = g.GyroPower;
+            }
+        }
+
         void FreeGyros()
         {
             if (!_hold) return;
@@ -509,6 +539,7 @@ namespace ScriptingClass
 
         double _batPct = -1, _batMWh, _batMax, _batNet, _solarMW, _useMW, _light;
         double _o2 = -1, _h2 = -1, _h2L /* L the thrusters can draw: no stockpiling tanks */, _iceKg, _algaeN, _iceT = -1e9;
+        double _foodN, _food;   // things to eat: pieces, how much they fill (1 = a whole empty stomach)
         double _o2Cap, _o2Free;   // L, working O2 tanks only: where the cabin oxygen can go
         double _mass, _speed, _stopM, _stopS, _stopH2, _trips = -1;
         bool _noBrake, _damp;
@@ -562,7 +593,7 @@ namespace ScriptingClass
 
         void CountItems()
         {
-            _iceKg = _algaeN = 0;
+            _iceKg = _algaeN = _foodN = _food = 0;
             for (int i = 0; i < _inv.Count; i++)
             {
                 var b = _inv[i];
@@ -576,9 +607,46 @@ namespace ScriptingClass
                         string s = _items[j].Type.SubtypeId;
                         if (s == "Ice") _iceKg += (double)_items[j].Amount;
                         else if (s == "Algae") _algaeN += (double)_items[j].Amount;
+                        else if (_items[j].Type.TypeId.EndsWith("ConsumableItem"))   // a seed pack has the same subtype as its fruit
+                        {
+                            double fd = Food(s);
+                            if (fd > 0) { _foodN += (double)_items[j].Amount; _food += fd * (double)_items[j].Amount; }
+                        }
                     }
                 }
             }
+        }
+
+        // How much of the stomach one piece fills (game files). 0 = not food, or it does harm: raw meat, expired slop.
+        static double Food(string s)
+        {
+            switch (s)
+            {
+                case "Fruit": case "Mushrooms": return 0.06;
+                case "Vegetables": return 0.051;
+                case "MammalMeatCooked": return 0.18;
+                case "InsectMeatCooked": return 0.141;
+                case "MealPack_ExpiredSlop": return 0;
+                case "MealPack_KelpCrisp": return 0.0801;
+                case "MealPack_Hardtack": return 0.15;
+                case "MealPack_FruitBar": return 0.18;
+                case "MealPack_GardenSlaw": return 0.219;
+                case "MealPack_RedPellets": return 0.231;
+                case "MealPack_Chili": case "MealPack_FoodPaste": return 0.3;
+                case "MealPack_Flatbread": return 0.339;
+                case "MealPack_Ramen": return 0.36;
+                case "MealPack_FruitPastry": return 0.399;
+                case "MealPack_VeggieBurger": return 0.459;
+                case "MealPack_GreenPellets": case "MealPack_Curry": return 0.48;
+                case "MealPack_Dumplings": return 0.51;
+                case "MealPack_SynthLoaf": return 0.54;
+                case "MealPack_Spaghetti": return 0.711;
+                case "MealPack_Lasagna": return 0.75;
+                case "MealPack_Burrito": return 0.891;
+                case "MealPack_FrontierStew": return 0.939;
+                case "MealPack_SearedSabiroid": case "MealPack_SteakDinner": return 0.999;
+            }
+            return s.StartsWith("MealPack_") ? 1.005 : 0;   // the packs found in the world, and new unknown ones
         }
 
         // The dampeners brake every axis of the ship on its own, with the thrusters of that side only.
@@ -699,23 +767,26 @@ namespace ScriptingClass
             return true;
         }
 
-        // What the first working vent sees in its room.
-        string Cabin(out Color c)
+        // What the first working vent sees in its room. few = the same for the small screen, o = oxygen level, -1 = not known.
+        string Cabin(out Color c, out string few, out double o)
         {
-            c = CGray;
+            c = CGray; o = -1;
             for (int i = 0; i < _vents.Count; i++)
             {
                 var a = _vents[i];
                 if (a.Closed) continue;
-                if (!DoorsShut()) { c = CYellow; return _toShut.Count > 0 ? "zamyka drzwi" : "drzwi otwarte"; }
+                if (!DoorsShut()) { c = CYellow; few = "drzwi"; return _toShut.Count > 0 ? "zamyka drzwi" : "drzwi otwarte"; }
                 if (!a.IsWorking) continue;
-                double o = a.GetOxygenLevel();
-                if (!a.CanPressurize) { c = CRed; return "nieszczelna"; }
-                if (!a.Depressurize) { c = Level(o, 0.3); return "tlen " + Pct(o); }
+                if (!a.CanPressurize) { c = CRed; few = "dziura"; return "nieszczelna"; }
+                o = a.GetOxygenLevel(); few = Pct(o);
+                if (!a.Depressurize) { c = Level(o, 0.3); return "tlen " + few; }
                 if (o < 0.01) return "bez tlenu";
                 c = CYellow;
-                return _o2Cap <= 0 ? "brak zbiornika" : _o2Free < _o2Cap * 0.001 ? "zbiornik pelny" : "odsysa " + Pct(o);   // no room in the tanks: the oxygen stays
+                if (_o2Cap <= 0) { few = "brak zb."; return "brak zbiornika"; }
+                if (_o2Free < _o2Cap * 0.001) { few = "pelny zb."; return "zbiornik pelny"; }   // no room in the tanks: the oxygen stays
+                return "odsysa " + few;
             }
+            few = "brak";
             return "brak went.";
         }
 
@@ -744,9 +815,11 @@ namespace ScriptingClass
             _sb.Append("Bateria ").Append(Pct(_batPct)).Append("  ").Append(Pw(_batNet, true)).Append("  ").Append(BatTime()).Append('\n');
             _sb.Append("Panele ").Append(Pw(_solarMW)).Append(", pobor ").Append(Pw(_useMW)).Append('\n');
             _sb.Append("O2 ").Append(Pct(_o2)).Append(", H2 ").Append(Pct(_h2)).Append(", lod ").Append(Kg(_iceKg)).Append('\n');
+            _sb.Append("Jedzenie ").Append(_foodN.ToString("0")).Append(" szt., sytosc ").Append(Pct(_food)).Append(", algi ").Append(_algaeN.ToString("0")).Append('\n');
             _sb.Append("Generator: ").Append(_genOn ? "wl, " : "wyl, ").Append(_genWhy).Append('\n');
-            Color cc;
-            _sb.Append("Kabina: ").Append(Cabin(out cc)).Append('\n');
+            if (_gyroPct > 0) _sb.Append("Zyroskop: moc ").Append(Pct(_gyroPct)).Append('\n');
+            Color cc; string few; double lv;
+            _sb.Append("Kabina: ").Append(Cabin(out cc, out few, out lv)).Append('\n');
             _sb.Append("Stop: ").Append(_noBrake ? "nie wyhamuje" : (StopUnsure ? "niepewne, " : "") + Dist(_stopM) + ", " + _stopS.ToString("0.0") + " s").Append(", masa ").Append(Kg(_mass)).Append('\n');
             _text = _sb.ToString();
         }
@@ -838,52 +911,84 @@ namespace ScriptingClass
             f.Dispose();
         }
 
+        // Small screens: no title, no labels, tiles with an icon and a big value.
         void HudGas(IMyTextSurface s)
         {
-            RectangleF v; float h;
-            var f = Frame(s, "ZAPASY", CCyan, 6, out v, out h);
-            Line(f, s, v, h, 0, "IconHydrogen", "", _h2, Level(_h2, H2Alarm), Pct(_h2));
-            Line(f, s, v, h, 1, "IconOxygen", "", _o2, Level(_o2, O2Alarm), Pct(_o2));
-            Line(f, s, v, h, 2, "MyObjectBuilder_Ore/Ice", "", -1, _iceKg > 0 ? CWhite : CRed, _iceKg > 0 ? Kg(_iceKg) : "brak");
-            Line(f, s, v, h, 3, "", "gener.", -1, _genOn ? CGreen : CGray, _genWhy);
-            Line(f, s, v, h, 4, "", "rozpedy", -1, CWhite, _trips < 0 ? "-" : "x" + Math.Floor(_trips).ToString("0"));
-            Color c;
-            string cab = Cabin(out c);
-            Line(f, s, v, h, 5, "", "kabina", -1, c, cab);
+            RectangleF v;
+            var f = Open(s, out v);
+            bool low = _genWhy == "slaba bateria";
+            Tile(f, s, v, 6, 0, "IconHydrogen", _h2, Level(_h2, H2Alarm), Pct(_h2));
+            Tile(f, s, v, 6, 1, "IconOxygen", _o2, Level(_o2, O2Alarm), Pct(_o2));
+            Tile(f, s, v, 6, 2, "MyObjectBuilder_Ore/Ice", -1, _iceKg > 0 ? CWhite : CRed, _iceKg > 0 ? Kg(_iceKg) : "brak");
+            Tile(f, s, v, 6, 3, "GEN", -1, _genOn ? CGreen : low ? CYellow : CGray, _genOn ? "wl" : low ? "bateria" : _genWhy == "brak" ? "brak" : "wyl");
+            Tile(f, s, v, 6, 4, "MyObjectBuilder_Component/Thrust", -1, _trips < 0 ? CGray : _trips < 1 ? CRed : _trips < 3 ? CYellow : CWhite, _trips < 0 ? "-" : "x" + Math.Floor(_trips).ToString("0"));
+            Color c; string few; double o;
+            Cabin(out c, out few, out o);
+            Tile(f, s, v, 6, 5, "CABIN", o, c, few);
             f.Dispose();
         }
 
+        // Tile n of 4 (2 x 2) or 6 (2 columns on an upright screen, 3 on a wide one). ratio >= 0 fills it like a tank.
+        void Tile(MySpriteDrawFrame f, IMyTextSurface s, RectangleF v, int all, int n, string icon, double ratio, Color c, string text)
+        {
+            int cols = all == 4 || v.Height > v.Width ? 2 : 3;
+            float w = v.Width / cols, h = v.Height / (all / cols), cx = v.X + w * (n % cols + 0.5f), y = v.Y + h * (n / cols);
+            float iw = w * 0.95f, ih = h * 0.95f, bot = y + h / 2 + ih / 2, ic = Math.Min(h * 0.48f, w * 0.6f), cy = y + h * 0.31f;
+            Box(f, "SquareSimple", cx, y + h / 2, iw, ih, CBarBg);
+            float fill = (float)MathHelper.Clamp(ratio, 0, 1) * ih;
+            if (fill > 0.5f) Box(f, "SquareSimple", cx, bot - fill / 2, iw, fill, new Color(c.R / 3, c.G / 3, c.B / 3));
+            if (icon == "CABIN")   // a hut
+            {
+                Box(f, "Triangle", cx, cy - ic * 0.25f, ic, ic * 0.42f, c);
+                Box(f, "SquareSimple", cx, cy + ic * 0.2f, ic * 0.74f, ic * 0.5f, c);
+                Box(f, "SquareSimple", cx, cy + ic * 0.27f, ic * 0.2f, ic * 0.36f, CBarBg);
+            }
+            else if (icon == "GEN")   // ice -> gas
+            {
+                Box(f, "MyObjectBuilder_Ore/Ice", cx - ic * 0.42f, cy, ic * 0.7f, ic * 0.7f, CWhite);
+                Box(f, "Triangle", cx + ic * 0.02f, cy, ic * 0.24f, ic * 0.2f, c, Math.PI / 2);
+                Box(f, "IconHydrogen", cx + ic * 0.45f, cy, ic * 0.66f, ic * 0.66f, CWhite);
+            }
+            else if (icon[0] == '*')   // made by the sun
+            {
+                Box(f, icon.Substring(1), cx + ic * 0.12f, cy + ic * 0.08f, ic * 0.84f, ic * 0.84f, CWhite);
+                SunIcon(f, cx - ic * 0.45f, cy - ic * 0.27f, ic * 0.46f, CSun);
+            }
+            else Box(f, icon, cx, cy, ic, ic, CWhite);
+            Txt(f, s, text, cx, y + h * 0.75f, iw * 0.94f, h * 0.42f, c, TextAlignment.CENTER);
+        }
+
+        // Top: what the farms make now (icon with a sun). Bottom: what is in stock.
         void HudFarm(IMyTextSurface s)
         {
-            RectangleF v; float h;
-            var f = Frame(s, "FARMY", CGreen, 4, out v, out h);
-            double o = -1;
+            RectangleF v;
+            var f = Open(s, out v);
+            double o = -1, rate = 0; int n = 0;
             for (int i = 0; i < _farms.Count; i++) if (!_farms[i].Closed) o = Math.Max(o, _farms[i].IsWorking ? _farms[i].GetOutput() : 0);
-            Line(f, s, v, h, 0, "IconOxygen", "", o, Level(o, 0.3), o < 0 ? "brak" : Pct(o));
-            double rate = 0, next = -1; int n = 0;
-            for (int i = 0; i < _algae.Count; i++)
-            {
-                if (_algaeB[i].Closed || !_algaeB[i].IsWorking) continue;
-                n++; rate += _algae[i].ItemsPerMinute;
-                double t = _algae[i].TimeRemainingUntilNextBatch;
-                if (_algae[i].ItemsPerMinute > 0 && (next < 0 || t < next)) next = t;
-            }
-            Line(f, s, v, h, 1, "", "algi", -1, n == 0 ? CGray : rate > 0 ? CGreen : CRed, n == 0 ? "brak" : rate > 0 ? (rate * 60).ToString("0.0") + "/h" : "stoi");
-            Line(f, s, v, h, 2, "", "nastepne", -1, CWhite, next < 0 ? "-" : next < 120 ? next.ToString("0") + " s" : Dur(next / 60));
-            Line(f, s, v, h, 3, "", "zapas alg", -1, CWhite, _algaeN.ToString("0"));
+            for (int i = 0; i < _algae.Count; i++) if (!_algaeB[i].Closed && _algaeB[i].IsWorking) { n++; rate += _algae[i].ItemsPerMinute * 60; }
+            Tile(f, s, v, 4, 0, "*IconOxygen", o, o < 0 ? CGray : Level(o, 0.3), o < 0 ? "brak" : Pct(o));
+            Tile(f, s, v, 4, 1, "*MyObjectBuilder_PhysicalObject/Algae", -1, n == 0 ? CGray : rate > 0 ? CGreen : CRed, n == 0 ? "brak" : rate > 0 ? rate.ToString(rate < 10 ? "0.0" : "0") + "/h" : "stoi");
+            Tile(f, s, v, 4, 2, "MyObjectBuilder_PhysicalObject/Algae", -1, CWhite, _algaeN.ToString("0"));
+            Tile(f, s, v, 4, 3, "MyObjectBuilder_ConsumableItem/MealPack_SteakDinner", -1, _food < 0.5 ? CRed : _food < 1.5 ? CYellow : CGreen, _foodN.ToString("0"));
             f.Dispose();
         }
 
         static Color Level(double r, double alarm) { return r < alarm ? CRed : r < alarm * 2 ? CYellow : CGreen; }
 
-        // Colored title strip + n equal rows below it.
-        MySpriteDrawFrame Frame(IMyTextSurface s, string title, Color bg, int rows, out RectangleF view, out float rowH)
+        MySpriteDrawFrame Open(IMyTextSurface s, out RectangleF view)
         {
             view = new RectangleF((s.TextureSize - s.SurfaceSize) / 2f, s.SurfaceSize);
             var f = s.DrawFrame();
             // SE bug: in multiplayer the client loses sprites that do not change. An empty sprite
             // every other 5 s shifts the list and makes the game send the whole screen again.
             if (_run / 30 % 2 == 1) f.Add(new MySprite());
+            return f;
+        }
+
+        // Colored title strip + n equal rows below it.
+        MySpriteDrawFrame Frame(IMyTextSurface s, string title, Color bg, int rows, out RectangleF view, out float rowH)
+        {
+            var f = Open(s, out view);
             float hh = view.Height * 0.18f;
             Box(f, "SquareSimple", view.Center.X, view.Y + hh / 2, view.Width * 0.98f, hh * 0.9f, bg);
             Txt(f, s, title, view.X + view.Width * 0.04f, view.Y + hh / 2, view.Width * 0.92f, hh * 0.8f, Color.Black, TextAlignment.LEFT);
