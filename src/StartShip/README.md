@@ -47,6 +47,12 @@ Kafelek wypełnia się jak zbiornik. Tło zapasu alg to postęp następnej algi:
 
 Skrypt zastępuje wbudowane aplikacje na tych ekranach (horyzont, zegar itd.). Ekran zwolnisz, ustawiając jego `Scr...` na `-1` w CONFIG.
 
+**Wolne ekrany** rysują się raz na 30 s (`SlowSec`), każdy rodzaj w innej sekundzie, żeby nie obciążać serwera. Kokpit przy pustym fotelu też, a gdy siedzisz, co sekundę. Nowy alarm od razu widać na PB i w kokpicie.
+
+**PB (duży ekran):** słońce, generator, ludzie, ucieczka, produkcja, czego brakuje i lista uszkodzonych albo niedokończonych bloków, najgorsze na górze (najwyżej 5). Czerwony = nie działa, żółty = działa, ale jest poniżej 99%. Pancerza i innych bloków bez terminala PB nie widzi. `PbScreen = false` wyłącza.
+
+**Kuchnia (Food Processor):** jedzenie w sztukach, sytość (100% = jeden pusty żołądek), algi z paskiem następnej, lód. W trybie oszczędnym kuchnia jest wyłączona, więc ekran gaśnie. `KitchenScreen = false` wyłącza.
+
 **Survival kit:** na dużym ekranie każdego survival kitu statku skrypt pokazuje `ZAPASY STATKU`: H2, O2, baterie, jedzenie i algi (pomysł i układ kolegi, liczby te same co w kokpicie). `H2 / STOCKPILE` = któryś zbiornik tylko się napełnia. `NIE DZIALA` = któryś zbiornik albo bateria jest wyłączona, uszkodzona lub bez prądu. Ekran kitu z `Ignore` w nazwie zostaje w spokoju, a `KitScreen = false` wyłącza całość.
 
 Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie tylko 1 silnik, a w przód i w tył 2.
@@ -89,6 +95,25 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 - Mieści się 6 butli H2 (`LargeHydrogenTankSmall`) i 33 O2. Panel PB pokazuje `Butle: 4 w zbiornikach, 0 poza`. "Poza" to wszystkie butle na statku, które nie są w zbiorniku. Przyczyna to np. brak miejsca, brak połączenia przenośnikami, pusty lub wyłączony zbiornik, wyłączony Auto-Refill, butla w innym bloku niż kontener, `Ignore` w nazwie albo `BottleControl = false`.
 - Zbiornik lub kontener z `Ignore` w nazwie zostaje w spokoju, a `BottleControl = false` wyłącza całość.
 
+## Reaktor (zapas mocy)
+
+- Włącza się sam, gdy panele dają mniej, niż statek zużywa, i baterie spadną poniżej 40% (`ReactorOn`). Liczą się tylko te, które mogą zasilać statek: włączone i nie na Recharge. Krótkie braki, np. przy obrocie, pokrywa bateria, żeby nie palić uranu.
+- Wyłącza się przy 70% baterii (`ReactorOff`) albo gdy panele wystarczają od minuty. W trakcie pracy zasila statek i ładuje baterie.
+- Baterie zostaw na Auto. Bez naładowanej, działającej baterii reaktor jest włączony stale (`brak baterii`), bo nagły cień zgasiłby statek razem z PB. To samo, gdy energii w bateriach jest na mniej niż 15 s (`bateria prawie pusta`). Panele i tak idą pierwsze, więc uran schodzi tylko na to, czego nie dadzą.
+- Uran bierze gra przenośnikiem (Use Conveyor w reaktorze). Panel PB pokazuje `Reaktor: wyl, panele starcza, 0 kW, uran 12.0 kg`, a ekran ENERGIA w kokpicie wiersz `reaktor`. `brak uranu` = nie ma go w samym reaktorze.
+- Działa też w trybie oszczędnym. Reaktor przełączony ręcznie skrypt cofa, chyba że ma `Ignore` w nazwie albo `ReactorControl = false` (panel PB pisze wtedy `sterowanie reczne`).
+
+## Zapas komponentów (assembler)
+
+- Gdy kolejka assemblera jest pusta, skrypt dokłada do 3 małych partii tego, czego najbardziej brakuje. Sprawdza co 10 s. Twoje zlecenia mają pierwszeństwo: dopóki coś jest w kolejce, skrypt nic nie dokłada.
+- **Cel zależy od ładowni:** komponenty mają zająć najwyżej 10% kontenerów (`StockShare`), ale nie więcej niż 5 zestawów (`StockSets`, ok. 22 t). Przy pełnych 5 zestawach to 500 Steel Plate i 100 Metal Grid. Zestaw to m.in. 100 Steel Plate, 60 Construction, 40 Interior Plate, 20 Metal Grid, 15 Motor. Skład zmienisz w `StockList`, 0 = nie robić. Thrust, Medical, Superconductor, Gravity Generator i Explosives są na 0. Reactor Components (cel 100 przy 5 zestawach) potrzebują srebra: 5 kg na sztukę, a srebro robi tylko duża Refinery.
+- **Dopasowanie do surowców:** jedna partia bierze najwyżej połowę sztabek danego metalu. Gdy na coś brakuje metalu, skrypt robi resztę i pokazuje w panelu PB `Brakuje: Cobalt (MetalGrid)`. Liczy tylko gotowe sztabki, nie rudę. Sztabki z survival kitu liczy, gdy trafią do kontenera (patrz Opróżnianie).
+- Liczy komponenty na całym statku, także w assemblerze. Zadokowanej koparki nie liczy.
+- Stoi, gdy kontenery są pełne w 90%, bateria jest poniżej 20% albo trwa tryb oszczędny (assembler jest wtedy wyłączony).
+- Skrypt nigdy nie usuwa niczego z kolejki. Gdy zlecenie nie rusza przez 2 minuty, panel PB pokazuje `assembler stoi na ...`: dowieź sztabki albo skasuj je sam. Do tego czasu ten assembler nie dostaje nowych partii.
+- **Opróżnianie:** raz na minutę skrypt przenosi gotowe produkty z assemblerów i rafinerii do kontenerów, a gdy wyjście jest pełne w połowie, w ciągu 10 s. Z survival kitu zabiera same sztabki: assembler może ich stamtąd nie dosięgać, więc zapas liczy je dopiero w kontenerze. Komponenty idą najpierw do kontenera z `Component` w nazwie, sztabki do takiego z `Ingot`, inaczej tam, gdzie jest najwięcej miejsca. Co się nie zmieści, idzie do następnego kontenera. Panel PB pokazuje `Zapchane: ...`, gdy coś mimo to zostaje w bloku, bo nie ma miejsca albo przenośnika. `UnloadControl = false` wyłącza.
+- Nic nie zleca survival kitowi i kuchni ani nie dotyka assemblera z `Ignore` w nazwie. Assemblerowi w trybie rozbierania, powtarzania albo współpracy nic nie zleca. `StockControl = false` wyłącza zlecanie produkcji. Opróżnianiem steruje osobno `UnloadControl`.
+
 ## Kabina
 
 - Siadasz w fotelu: drzwi się zamykają, za każdym razem. Do tego czasu wentylator jest wyłączony, tlen rusza dopiero, gdy wszystkie drzwi są naprawdę zamknięte. Zablokowane drzwi = brak tlenu, a skrypt dalej próbuje je zamknąć.
@@ -99,6 +124,6 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 
 ## Sprawdzone
 
-W symulatorze (prawdziwy skrypt, atrapa statku): szukanie słońca, cień, oddawanie sterów, hamowanie, generator, kabina, moc żyroskopu, jedzenie, butle, tryb oszczędny, ekran survival kitu, ucieczka (bloki AI jako atrapy), brak bloków.
+W symulatorze (prawdziwy skrypt, atrapa statku): szukanie słońca, cień, oddawanie sterów, hamowanie, generator, kabina, moc żyroskopu, jedzenie, butle, tryb oszczędny, ekran survival kitu, ucieczka (bloki AI jako atrapy), zapas komponentów, opróżnianie, reaktor, wolne ekrany, brak bloków.
 
-W grze: skrypt się kompiluje i działa, kabina (drzwi, tlen), obrót do słońca w trybie `gora`, `odwroc`, obrót z zadokowaną koparką, moc żyroskopu, ekrany z ikonkami, tankowanie butli, pasek postępu alg, tryb oszczędny z sensorem, ekran survival kitu i włączanie bloku AI Move w trybie oszczędnym też. Do sprawdzenia w grze: odczyt produkcji alg na godzinę, prawdziwa ucieczka przed wrogiem.
+W grze: skrypt się kompiluje i działa, kabina (drzwi, tlen), obrót do słońca w trybie `gora`, `odwroc`, obrót z zadokowaną koparką, moc żyroskopu, ekrany z ikonkami, tankowanie butli, pasek postępu alg, tryb oszczędny z sensorem, ekran survival kitu i włączanie bloku AI Move w trybie oszczędnym też. Do sprawdzenia w grze: odczyt produkcji alg na godzinę, prawdziwa ucieczka przed wrogiem, ekrany PB i kuchni, opróżnianie rafinerii, assemblera i survival kitu, uzupełnianie zapasu komponentów, reaktor.

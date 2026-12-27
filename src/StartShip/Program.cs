@@ -33,6 +33,8 @@ namespace ScriptingClass
         static readonly bool GenControl = true; // O2/H2 generator: on when a tank type is below GenOnPct and there is ice, off when full
         const double GenOnPct = 0.30, GenOffPct = 0.98;
         const double GenMinBat = 0.15;         // battery below this: generator off, unless O2 is below O2Alarm
+        static readonly bool ReactorControl = true; // reactors: on when the solar panels give less than the ship uses and the batteries are below ReactorOn, off at ReactorOff or when the panels are enough again
+        const double ReactorOn = 0.40, ReactorOff = 0.70;
         const double H2Alarm = 0.15, O2Alarm = 0.15, BatAlarm = 0.20;
         const double StopReserve = 1.5;        // alarm when H2 is below the need for a full stop x this
         static readonly bool CabinControl = true; // pilot sits down: doors close, then air vents fill the cabin; stands up: vents pump the oxygen out
@@ -42,10 +44,19 @@ namespace ScriptingClass
         const double AwayDelay = 30;           // s without anybody before that
         static readonly bool AwayFlee = true;  // nobody aboard: AI Move blocks on, so that the AI Defensive block can fly the ship away from enemies; off when somebody comes back
         const double SensorMargin = 2.5;       // m: Recompile and refresh set the range of the sensor to the whole ship plus this
+        static readonly bool StockControl = true; // assemblers with an empty queue make the components that are missing most, as far as the ingots go
+        // One set of components. The ship keeps as many sets as fit into StockShare of its cargo containers, StockSets at most (one set = 2.4 m3, 4.5 t, so 22 t at most). 0 or removed = not made.
+        const string StockList = "SteelPlate=100, InteriorPlate=40, Construction=60, SmallTube=20, LargeTube=10, MetalGrid=20, Motor=15, Computer=30, Display=5, BulletproofGlass=10, Girder=10, PowerCell=10, SolarCell=8, Detector=2, RadioCommunication=2, Thrust=0, Medical=0, Superconductor=0, Reactor=20, GravityGenerator=0, Explosives=0";
+        static readonly bool UnloadControl = true; // products of refineries and assemblers, and ingots made by survival kits, go to the containers, so that they never fill up: once a minute, from half full every 10 s
+        const double StockSets = 5, StockShare = 0.10;
         // Cockpit screen for each view, -1 = none (OpenCockpitLarge: 0 middle, 1 top left, 2 top right, 3 bottom left, 4 bottom right)
         const int ScrFlight = 0, ScrEnergy = 1, ScrSun = 2, ScrGas = 4, ScrFarm = 3;
-        static readonly bool KitScreen = true; // supplies of the ship on the big screen of every survival kit
-        const string IgnoreTag = "Ignore";     // generators, gyros, doors, air vents, tanks, sensors, machines, lights, AI Move blocks, survival kit screens and the bottles of containers with this in the name are left alone
+        // Slow screens, drawn once per SlowSec to spare the server; a new alarm shows at once. The cockpit is slow too while nobody sits in it.
+        static readonly bool PbScreen = true;      // big screen of this programmable block: state of the ship and its damaged blocks
+        static readonly bool KitchenScreen = true; // food processor: the pantry
+        static readonly bool KitScreen = true;     // survival kit: supplies of the ship
+        const int SlowSec = 30;
+        const string IgnoreTag = "Ignore";     // generators, reactors, gyros, doors, air vents, tanks, sensors, machines, lights, AI Move blocks, survival kit screens and the bottles of containers with this in the name are left alone
         // ----------------------
 
         enum Sm { Resume, Probe, Go, Hold, Wait }
@@ -57,6 +68,7 @@ namespace ScriptingClass
         readonly List<IMyThrust> _thr = new List<IMyThrust>();
         readonly List<IMyBatteryBlock> _bats = new List<IMyBatteryBlock>();
         readonly List<IMyPowerProducer> _prod = new List<IMyPowerProducer>();   // every producer but batteries
+        readonly List<IMyReactor> _reacs = new List<IMyReactor>();
         readonly List<IMyGasTank> _tanks = new List<IMyGasTank>();
         readonly List<IMyGasGenerator> _gens = new List<IMyGasGenerator>();
         readonly List<IMyLandingGear> _gears = new List<IMyLandingGear>();
@@ -69,8 +81,11 @@ namespace ScriptingClass
         readonly HashSet<IMyCubeGrid> _grids = new HashSet<IMyCubeGrid>();   // the ship with everything on its pistons, rotors and hinges
         readonly List<IMySensorBlock> _sens = new List<IMySensorBlock>();
         readonly List<IMyFunctionalBlock> _idle = new List<IMyFunctionalBlock>();   // not needed when nobody is aboard
+        readonly List<IMyAssembler> _asms = new List<IMyAssembler>();   // without the survival kit and the food processor
+        readonly List<IMyRefinery> _refs = new List<IMyRefinery>();
         readonly List<IMyFlightMovementBlock> _moves = new List<IMyFlightMovementBlock>();
         readonly List<IMyDefensiveCombatBlock> _defs = new List<IMyDefensiveCombatBlock>();
+        readonly List<IMyTerminalBlock> _kitchens = new List<IMyTerminalBlock>();
         readonly List<IMyTerminalBlock> _kits = new List<IMyTerminalBlock>();
         readonly List<IMyTerminalBlock> _inv = new List<IMyTerminalBlock>();
         readonly List<IMyTerminalBlock> _tmp = new List<IMyTerminalBlock>();
@@ -133,7 +148,7 @@ namespace ScriptingClass
             if (_on) AimTick();
             if (CabinControl) CabinTick();
 
-            if (slow) { Measure(); GyroTick(); GenTick(); Alarms(); Draw(); BuildText(); }
+            if (slow) { AlgaeTick(); Measure(); ReactorTick(); GyroTick(); GenTick(); Alarms(); Draw(); BuildText(); }
             else if (arg.Length > 0) BuildText();   // answer at once: a second "gora" would switch it off again
             Echo(_text);
             Echo("Runtime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
@@ -165,8 +180,8 @@ namespace ScriptingClass
         void Refresh()
         {
             _lookT = _time; _dockT = -1e9; _missing = ""; _pit = null; _iceT = -1e9;
-            _ctrl.Clear(); _panels.Clear(); _gyros.Clear(); _thr.Clear(); _bats.Clear(); _prod.Clear(); _tanks.Clear(); _gens.Clear();
-            _gears.Clear(); _cons.Clear(); _doors.Clear(); _vents.Clear(); _farms.Clear(); _algae.Clear(); _algaeB.Clear(); _algLeft.Clear(); _algFrom.Clear(); _sens.Clear(); _idle.Clear(); _kits.Clear(); _moves.Clear(); _defs.Clear(); _grids.Clear(); _grids.Add(Me.CubeGrid); _inv.Clear(); _tmp.Clear();
+            _ctrl.Clear(); _panels.Clear(); _gyros.Clear(); _thr.Clear(); _bats.Clear(); _prod.Clear(); _reacs.Clear(); _tanks.Clear(); _gens.Clear();
+            _gears.Clear(); _cons.Clear(); _doors.Clear(); _vents.Clear(); _farms.Clear(); _algae.Clear(); _algaeB.Clear(); _algLeft.Clear(); _algFrom.Clear(); _sens.Clear(); _idle.Clear(); _kits.Clear(); _kitchens.Clear(); _redraw = true; _moves.Clear(); _defs.Clear(); _asms.Clear(); _refs.Clear(); _grids.Clear(); _grids.Add(Me.CubeGrid); _inv.Clear(); _tmp.Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
             int best = -1;
             for (int i = 0; i < _tmp.Count; i++)
@@ -178,7 +193,14 @@ namespace ScriptingClass
                 if (b.HasInventory) _inv.Add(b);
                 var se = b as IMySensorBlock; if (se != null) { if (mine) _sens.Add(se); continue; }
                 if ((b.BlockDefinition.TypeIdString + b.BlockDefinition.SubtypeId).Contains("SurvivalKit")) { if (mine) _kits.Add(b); continue; }   // an assembler too, but never switched off
-                if (b is IMyAssembler || b is IMyRefinery || b is IMyLightingBlock || b is IMyOreDetector || b is IMyTextPanel) { _idle.Add((IMyFunctionalBlock)b); continue; }
+                if (b is IMyAssembler || b is IMyRefinery || b is IMyLightingBlock || b is IMyOreDetector || b is IMyTextPanel)
+                {
+                    _idle.Add((IMyFunctionalBlock)b);
+                    var rf = b as IMyRefinery; if (rf != null) _refs.Add(rf);
+                    var am = b as IMyAssembler;
+                    if (b.BlockDefinition.SubtypeId.Contains("FoodProcessor")) _kitchens.Add(b); else if (am != null) _asms.Add(am);
+                    continue;
+                }
                 var mv = b as IMyFlightMovementBlock; if (mv != null) { _moves.Add(mv); continue; }
                 var df = b as IMyDefensiveCombatBlock; if (df != null) { _defs.Add(df); continue; }
                 var c = b as IMyShipController;
@@ -192,7 +214,7 @@ namespace ScriptingClass
                 }
                 var pn = b as IMySolarPanel; if (pn != null) _panels.Add(pn);
                 var bat = b as IMyBatteryBlock; if (bat != null) { _bats.Add(bat); continue; }
-                var pr = b as IMyPowerProducer; if (pr != null) { _prod.Add(pr); continue; }
+                var pr = b as IMyPowerProducer; if (pr != null) { _prod.Add(pr); var re = b as IMyReactor; if (re != null) _reacs.Add(re); continue; }
                 var gy = b as IMyGyro; if (gy != null) { if (mine) _gyros.Add(gy); continue; }
                 var th = b as IMyThrust; if (th != null) { _thr.Add(th); continue; }
                 var tk = b as IMyGasTank; if (tk != null) { _tanks.Add(tk); continue; }
@@ -234,7 +256,7 @@ namespace ScriptingClass
 
         IMySolarPanel Panel()
         {
-            for (int i = 0; i < _panels.Count; i++) if (!_panels[i].Closed && _panels[i].IsFunctional) return _panels[i];
+            for (int i = 0; i < _panels.Count; i++) if (Ours(_panels[i]) && _panels[i].IsFunctional) return _panels[i];
             return null;
         }
 
@@ -245,7 +267,7 @@ namespace ScriptingClass
             for (int i = 0; i < _panels.Count; i++)
             {
                 var p = _panels[i];
-                if (p.Closed || !p.IsFunctional || Math.Abs(Vector3D.Dot(p.WorldMatrix.Forward, n)) < 0.99) continue;
+                if (!Ours(p) || !p.IsFunctional || Math.Abs(Vector3D.Dot(p.WorldMatrix.Forward, n)) < 0.99) continue;
                 r = Math.Max(r, p.MaxOutput / RatedMW(p));
             }
             return r;
@@ -580,6 +602,7 @@ namespace ScriptingClass
         bool _noBrake, _damp;
         double _h2All, _o2All;   // L in all the tanks
         int _batSt, _h2St, _o2St;   // the worst block of each kind: 0 fine, 1 stockpiling, 2 not working
+        long _batSet;   // which batteries were counted
         readonly Queue<double> _eT = new Queue<double>(), _eE = new Queue<double>();
         readonly double[] _force = new double[6], _flow = new double[6];   // N, L/s: thrust to the right, left, up, down, back, forward
 
@@ -594,25 +617,28 @@ namespace ScriptingClass
 
         void Measure()
         {
-            double stored = 0, bin = 0, bout = 0; _batMax = 0; _batSt = _h2St = _o2St = 0;
+            double stored = 0, bin = 0, bout = 0; long set = 0; _batMax = 0; _batSt = _h2St = _o2St = 0;
             for (int i = 0; i < _bats.Count; i++)
             {
                 var b = _bats[i];
-                if (!b.Closed && !b.IsWorking) _batSt = 2;
-                if (b.Closed || !b.IsFunctional) continue;
+                if (!Ours(b)) continue;
+                if (!b.IsWorking) _batSt = 2;
+                if (!b.IsFunctional) continue;
+                set = set * 31 + b.EntityId;
                 stored += b.CurrentStoredPower; _batMax += b.MaxStoredPower; bin += b.CurrentInput; bout += b.CurrentOutput;
             }
             // Real balance = change of the stored energy over the last 30 s; until then input x 0.8 - output.
             _batNet = bin * 0.8 - bout;
+            if (set != _batSet) { _batSet = set; _eT.Clear(); _eE.Clear(); }   // a battery came or went: its energy was not used up
             _eT.Enqueue(_time); _eE.Enqueue(stored);
             while (_eT.Count > 31) { _eT.Dequeue(); _eE.Dequeue(); }
             if (_eT.Count >= 6 && _time - _eT.Peek() > 4) _batNet = (stored - _eE.Peek()) * 3600 / (_time - _eT.Peek());
             _batMWh = stored; _batPct = _batMax > 0 ? stored / _batMax : -1;
             _useMW = bout - bin;
-            for (int i = 0; i < _prod.Count; i++) if (!_prod[i].Closed) _useMW += _prod[i].CurrentOutput;
+            for (int i = 0; i < _prod.Count; i++) if (Ours(_prod[i])) _useMW += _prod[i].CurrentOutput;
             _useMW = Math.Max(0, _useMW);
             _solarMW = 0;
-            for (int i = 0; i < _panels.Count; i++) if (!_panels[i].Closed) _solarMW += _panels[i].MaxOutput;
+            for (int i = 0; i < _panels.Count; i++) if (Ours(_panels[i])) _solarMW += _panels[i].MaxOutput;
             var pn = Panel();
             _light = pn != null ? Light(pn.WorldMatrix.Forward) : 0;
 
@@ -629,7 +655,7 @@ namespace ScriptingClass
                 else { co += t.Capacity; fo += t.Capacity * t.FilledRatio; if (t.IsWorking) { _o2Cap += t.Capacity; _o2Free += t.Capacity * (1 - t.FilledRatio); } }
             }
             _o2 = co > 0 ? fo / co : -1; _h2 = ch > 0 ? fh / ch : -1; _o2All = fo; _h2All = fh;
-            if (_time - _iceT >= 10) { _iceT = _time; CountItems(true); }
+            if (_time - _iceT >= 10) { _iceT = _time; UnloadTick(); CountItems(true); CargoTick(); StockTick(); }   // in this order: what was moved counts at once
             else if (_algNew) CountItems(false);
             _algNew = false;
             StopTick();
@@ -638,10 +664,12 @@ namespace ScriptingClass
         void CountItems(bool moveBottles)
         {
             _iceKg = _algaeN = _foodN = _food = _botIn = _botOut = 0;
+            _have.Clear(); _ingots.Clear();
             for (int i = 0; i < _inv.Count; i++)
             {
                 var b = _inv[i];
-                if (b.Closed) continue;
+                if (!Ours(b)) continue;
+                bool asm = b is IMyAssembler, feeds = !asm || _asms.Contains((IMyAssembler)b);   // ingots in the survival kit are not counted: the assemblers may not reach them. UnloadTick takes them out
                 for (int k = 0; k < b.InventoryCount; k++)
                 {
                     _items.Clear();
@@ -658,6 +686,8 @@ namespace ScriptingClass
                             _botOut += n;
                             if (moveBottles && BottleControl && b is IMyCargoContainer && !b.CustomName.Contains(IgnoreTag)) { _botInv.Add(b.GetInventory(k)); _bots.Add(_items[j]); }
                         }
+                        else if (_items[j].Type.TypeId.EndsWith("_Component")) Add(_have, s, (double)_items[j].Amount);
+                        else if (_items[j].Type.TypeId.EndsWith("_Ingot")) { if (feeds) Add(_ingots, s, (double)_items[j].Amount); }
                         else if (_items[j].Type.TypeId.EndsWith("ConsumableItem"))   // a seed pack has the same subtype as its fruit
                         {
                             double fd = Food(s);
@@ -696,6 +726,231 @@ namespace ScriptingClass
                 to = v; most = t.FilledRatio;
             }
             return to != null && from.TransferItemTo(to, it);
+        }
+
+        // =====================================================================
+        // Components: an assembler with nothing to do gets small batches of what is missing most,
+        // so the ingots are shared out fairly. Its queue filled by hand always goes first; nothing is ever removed from a queue.
+        // =====================================================================
+
+        class Recipe { public string Name; public MyDefinitionId Bp; public double Set; public string[] Ing; public double[] Kg; public bool Tried; }
+
+        // Name, blueprint, volume of a piece (L), ingots (kg): game files. The PB cannot read recipes.
+        // A server with a better assembler efficiency needs fewer ingots, then this is on the safe side.
+        const string Recipes = "SteelPlate SteelPlate 3 Iron 21|InteriorPlate InteriorPlate 5 Iron 3|Construction ConstructionComponent 2 Iron 8|SmallTube SmallTube 2 Iron 5|LargeTube LargeTube 38 Iron 30"
+            + "|MetalGrid MetalGrid 15 Iron 12 Nickel 5 Cobalt 3|Motor MotorComponent 8 Iron 20 Nickel 5|Computer ComputerComponent 1 Iron 0.5 Silicon 0.2|Display Display 6 Iron 1 Silicon 5|BulletproofGlass BulletproofGlass 8 Silicon 15"
+            + "|Girder GirderComponent 2 Iron 6|PowerCell PowerCell 40 Iron 10 Silicon 1 Nickel 2|SolarCell SolarCell 12 Nickel 3 Silicon 6|Detector DetectorComponent 6 Iron 5 Nickel 15|RadioCommunication RadioCommunicationComponent 70 Iron 8 Silicon 1"
+            + "|Thrust ThrustComponent 10 Iron 30 Cobalt 10 Gold 1 Platinum 0.4|Medical MedicalComponent 160 Iron 60 Nickel 70 Silver 20|Superconductor Superconductor 8 Iron 10 Gold 2|Reactor ReactorComponent 8 Stone 20 Iron 15 Silver 5"
+            + "|GravityGenerator GravityGeneratorComponent 200 Iron 600 Cobalt 220 Silver 5 Gold 10|Explosives ExplosivesComponent 1 Silicon 0.5 Magnesium 2";
+
+        readonly List<Recipe> _recipes = new List<Recipe>();
+        double _setM3;
+        double _cargoMax, _cargoUsed;   // m3, cargo containers only
+        readonly Dictionary<string, double> _have = new Dictionary<string, double>(), _ingots = new Dictionary<string, double>();
+        readonly List<MyProductionItem> _queue = new List<MyProductionItem>();
+        readonly Dictionary<long, string> _asmWas = new Dictionary<long, string>();   // to notice an assembler that stands still
+        readonly Dictionary<long, double> _asmT = new Dictionary<long, double>();
+        string _stockMsg = "", _lack = "";
+
+        static void Add(Dictionary<string, double> d, string k, double v) { double o; d.TryGetValue(k, out o); d[k] = o + v; }
+        static double Get(Dictionary<string, double> d, string k) { double o; d.TryGetValue(k, out o); return o; }
+        static double Num(string s) { double v; double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v); return v; }
+
+        void ReadRecipes()
+        {
+            var want = new Dictionary<string, double>();
+            foreach (var e in StockList.Split(',')) { var q = e.Split('='); if (q.Length == 2) want[q[0].Trim()] = Num(q[1]); }
+            foreach (var line in Recipes.Split('|'))
+            {
+                var q = line.Split(' ');
+                MyDefinitionId id;
+                if (!MyDefinitionId.TryParse("MyObjectBuilder_BlueprintDefinition/" + q[1], out id)) continue;
+                int n = (q.Length - 3) / 2;
+                var c = new Recipe { Name = q[0], Bp = id, Set = Math.Max(0, Get(want, q[0])), Ing = new string[n], Kg = new double[n] };
+                for (int i = 0; i < n; i++) { c.Ing[i] = q[3 + i * 2]; c.Kg[i] = Num(q[4 + i * 2]); }
+                _recipes.Add(c);
+                _setM3 += c.Set * Num(q[2]) / 1000;
+            }
+        }
+
+        // Right after CountItems.
+        void StockTick()
+        {
+            _stockMsg = _lack = "";
+            if (!StockControl || _asms.Count == 0) return;
+            if (_recipes.Count == 0) ReadRecipes();
+            if (_setM3 <= 0) return;
+            double sets = Math.Min(StockSets, _cargoMax * StockShare / _setM3);
+            string why = _cargoUsed >= _cargoMax * 0.9 ? "ladownie pelne" : _batPct >= 0 && _batPct < BatAlarm ? "slaba bateria" : "";
+            for (int i = 0; i < _recipes.Count; i++) _recipes[i].Tried = false;
+            for (int i = 0; i < _asms.Count; i++)   // what is already queued counts as made
+            {
+                if (!Ours(_asms[i])) continue;
+                _queue.Clear(); _asms[i].GetQueue(_queue);
+                for (int q = 0; q < _queue.Count && _asms[i].Mode == MyAssemblerMode.Assembly; q++)
+                {
+                    var c = Find(_queue[q].BlueprintId);
+                    if (c == null) continue;
+                    Add(_have, c.Name, (double)_queue[q].Amount);   // and its ingots are taken
+                    for (int k = 0; k < c.Ing.Length; k++) Add(_ingots, c.Ing[k], -c.Kg[k] * (double)_queue[q].Amount);
+                }
+            }
+            bool idle = false, works = false;
+            for (int i = 0; i < _asms.Count; i++)
+            {
+                var a = _asms[i];
+                bool on = Ours(a) && a.IsWorking && !a.CustomName.Contains(IgnoreTag) && a.Mode == MyAssemblerMode.Assembly;
+                if (!on || a.Repeating || a.CooperativeMode) { _asmWas.Remove(a.EntityId); continue; }
+                works = true;
+                _queue.Clear(); a.GetQueue(_queue);
+                if (_queue.Count == 0)
+                {
+                    _asmWas.Remove(a.EntityId);
+                    if (why.Length > 0) { idle = true; continue; }
+                    Plan(a, sets);
+                    a.GetQueue(_queue);
+                }
+                if (_queue.Count > 0) Stuck(a);
+                if (_queue.Count == 0) idle = true;
+                else if (_stockMsg.Length == 0) { var c = Find(_queue[0].BlueprintId); _stockMsg = (c != null ? c.Name : _queue[0].BlueprintId.SubtypeName) + " x" + ((double)_queue[0].Amount).ToString("0"); }
+            }
+            double low = 1; string first = "";
+            for (int i = 0; i < _recipes.Count; i++)
+            {
+                double f = Fill(_recipes[i], sets);
+                if (f < low) { low = f; first = _recipes[i].Name; }
+            }
+            if (_stockMsg.Length == 0) _stockMsg = !works ? "assembler nie pracuje" : why.Length > 0 ? "stoi, " + why : idle && _lack.Length > 0 ? "stoi, brak surowca" : low >= Enough ? "zapas pelny" : "stoi, assembler nie umie zrobic reszty";
+            if (first.Length > 0) _stockMsg += ", najmniej: " + first + " " + Pct(low);
+        }
+
+        const double Enough = 0.95;   // of the target: no batch for every single plate used
+
+        Recipe Find(MyDefinitionId id)
+        {
+            for (int i = 0; i < _recipes.Count; i++) if (_recipes[i].Bp == id) return _recipes[i];
+            return null;
+        }
+
+        double Fill(Recipe c, double sets) { double t = Math.Floor(c.Set * sets); return t < 1 ? 1 : Get(_have, c.Name) / t; }
+
+        // Up to 3 batches, always of the component with the lowest stock. A batch: a quarter of the target, half of the ingots at most.
+        void Plan(IMyAssembler a, double sets)
+        {
+            for (int k = 0; k < 3; )
+            {
+                Recipe c = null; double low = Enough;
+                for (int i = 0; i < _recipes.Count; i++)
+                {
+                    var q = _recipes[i];
+                    if (q.Tried) continue;
+                    double f = Fill(q, sets);
+                    if (f < low && a.CanUseBlueprint(q.Bp)) { low = f; c = q; }
+                }
+                if (c == null) return;
+                c.Tried = true;
+                double t = Math.Floor(c.Set * sets), n = Math.Min(Math.Ceiling(t / 4), Math.Ceiling(t - Get(_have, c.Name)));
+                string lack = "";
+                for (int i = 0; i < c.Ing.Length; i++)
+                {
+                    double can = Math.Floor(Get(_ingots, c.Ing[i]) / 2 / c.Kg[i]);
+                    if (can < 1) lack = c.Ing[i];
+                    n = Math.Min(n, can);
+                }
+                if (n < 1) { if (!_lack.Contains(lack)) _lack += (_lack.Length > 0 ? ", " : "") + lack + " (" + c.Name + ")"; continue; }
+                a.AddQueueItem(c.Bp, n);
+                Add(_have, c.Name, n);
+                for (int i = 0; i < c.Ing.Length; i++) Add(_ingots, c.Ing[i], -c.Kg[i] * n);
+                k++;
+            }
+        }
+
+        // No progress for 2 minutes, e.g. ingots out of reach of the conveyors. Only reports it: the game merges equal
+        // items, so the script cannot tell its own pieces from those the player added, and must not remove them.
+        void Stuck(IMyAssembler a)
+        {
+            var q = _queue[0];
+            string now = q.ItemId + " " + q.Amount + " " + a.CurrentProgress, was;
+            if (!_asmWas.TryGetValue(a.EntityId, out was) || was != now) { _asmWas[a.EntityId] = now; _asmT[a.EntityId] = _time; return; }
+            if (_time - _asmT[a.EntityId] < 120) return;
+            var c = Find(q.BlueprintId);
+            _stockMsg = "assembler stoi na " + (c != null ? c.Name : q.BlueprintId.SubtypeName) + ", sprawdz sztabki i kolejke";
+        }
+
+        // After the transfers.
+        void CargoTick()
+        {
+            _cargoMax = _cargoUsed = 0;
+            for (int i = 0; i < _inv.Count; i++)
+            {
+                var b = _inv[i] as IMyCargoContainer;
+                if (b == null || !Ours(b)) continue;
+                _cargoMax += (double)b.GetInventory(0).MaxVolume; _cargoUsed += (double)b.GetInventory(0).CurrentVolume;
+            }
+        }
+
+        readonly HashSet<long> _jammed = new HashSet<long>();   // something was left at the last try
+        readonly HashSet<IMyInventory> _tried = new HashSet<IMyInventory>();
+        int _unloads;
+        string _jam = "";   // names of those blocks: no room or no conveyor
+
+        void UnloadTick()
+        {
+            _jam = "";
+            if (!UnloadControl) return;
+            bool minute = _unloads++ % 6 == 0;
+            for (int i = 0; i < _refs.Count; i++) if (Ours(_refs[i])) Unload(_refs[i], _refs[i].OutputInventory, minute);
+            for (int i = 0; i < _kits.Count; i++)
+            {
+                var a = _kits[i] as IMyAssembler;
+                if (a != null && Ours(a) && a.Mode == MyAssemblerMode.Assembly) Unload(a, a.OutputInventory, minute, true);
+            }
+            for (int i = 0; i < _asms.Count; i++)   // when it takes things apart, they wait in the output
+                if (Ours(_asms[i]) && _asms[i].Mode == MyAssemblerMode.Assembly) Unload(_asms[i], _asms[i].OutputInventory, minute);
+        }
+
+        // Only the ingots of a survival kit: things made in it by hand wait for the player.
+        // To the container with the most room; one with "Component" / "Ingot" in the name goes first for its kind.
+        void Unload(IMyTerminalBlock from, IMyInventory o, bool minute, bool ingots = false)
+        {
+            if (o == null || from.CustomName.Contains(IgnoreTag)) return;
+            _items.Clear(); o.GetItems(_items);
+            if (ingots) for (int j = _items.Count - 1; j >= 0; j--) if (!_items[j].Type.TypeId.EndsWith("_Ingot")) _items.RemoveAt(j);
+            if (_items.Count == 0) { _jammed.Remove(from.EntityId); return; }
+            if (minute || (double)o.CurrentVolume >= (double)o.MaxVolume * 0.5)
+            {
+                bool left = false;
+                for (int j = _items.Count - 1; j >= 0; j--) if (!Move(o, _items[j])) left = true;
+                if (left) _jammed.Add(from.EntityId); else _jammed.Remove(from.EntityId);
+            }
+            if (_jammed.Contains(from.EntityId)) _jam += (_jam.Length > 0 ? ", " : "") + from.CustomName;
+        }
+
+        // The game moves as much as fits, the rest goes to the next container. False = something stays.
+        bool Move(IMyInventory o, MyInventoryItem it)
+        {
+            string kind = it.Type.TypeId.EndsWith("_Ingot") ? "Ingot" : "Component";
+            _tried.Clear();
+            while (true)
+            {
+                VRage.MyFixedPoint bit = (VRage.MyFixedPoint)Math.Min(kind == "Ingot" ? 0.01 : 1, (double)it.Amount);   // ingots can be split
+                IMyInventory to = null; double most = 0;
+                for (int i = 0; i < _inv.Count; i++)
+                {
+                    var b = _inv[i] as IMyCargoContainer;
+                    if (b == null || !Ours(b) || b.CustomName.Contains(IgnoreTag)) continue;
+                    var v = b.GetInventory(0);
+                    double free = (double)(v.MaxVolume - v.CurrentVolume) + (b.CustomName.Contains(kind) ? 1e6 : 0);
+                    if (free <= most || _tried.Contains(v) || !v.CanItemsBeAdded(bit, it.Type) || !o.CanTransferItemTo(v, it.Type)) continue;
+                    to = v; most = free;
+                }
+                if (to == null) return false;
+                _tried.Add(to);
+                o.TransferItemTo(to, it);
+                var rest = o.GetItemByID(it.ItemId);
+                if (rest == null) return true;
+                it = rest.Value;
+            }
         }
 
         // How much of the stomach one piece fills (game files). 0 = not food, or it does harm: raw meat, expired slop.
@@ -777,6 +1032,46 @@ namespace ScriptingClass
 
         bool _genOn, _genKnown, _genSave;
         string _genWhy = "";
+
+        bool _reOn, _reKnown;
+        double _reMW, _reU, _reT, _reSunT;   // output, kg of uranium inside, last time: without a reason to switch, the panels gave too little
+        string _reWhy = "";
+
+        // The batteries take the short dips, the reactor comes in when they run low. While on it feeds the ship and charges the
+        // batteries too, so they stay on Auto: on Recharge an empty reactor would black out the ship, this block included.
+        string Uran() { return _reU > 0 && _reU < 0.1 ? "<0.1 kg" : _reU.ToString("0.0") + " kg"; }
+
+        void ReactorTick()
+        {
+            bool any = false, lit = false;
+            _reMW = _reU = 0;
+            for (int i = 0; i < _reacs.Count; i++)
+            {
+                var r = _reacs[i];
+                if (!Ours(r) || !r.IsFunctional || r.CustomName.Contains(IgnoreTag)) continue;
+                any = true; if (r.Enabled) lit = true;
+                _reMW += r.CurrentOutput;
+                _items.Clear(); r.GetInventory(0).GetItems(_items);
+                for (int j = 0; j < _items.Count; j++) if (_items[j].Type.SubtypeId == "Uranium") _reU += (double)_items[j].Amount;
+            }
+            if (!any) { _reKnown = false; _reWhy = ""; return; }
+            if (!ReactorControl) { _reOn = lit; _reWhy = "sterowanie reczne"; return; }
+            if (!_reKnown) { _reKnown = true; _reOn = lit; _reT = _reSunT = _time; }
+            double st = 0, mx = 0;   // only the batteries that can feed the ship
+            for (int i = 0; i < _bats.Count; i++)
+                if (Ours(_bats[i]) && _bats[i].IsWorking && _bats[i].ChargeMode != ChargeMode.Recharge) { st += _bats[i].CurrentStoredPower; mx += _bats[i].MaxStoredPower; }
+            double lvl = mx > 0 ? st / mx : 0;
+            bool few = _useMW > _solarMW;
+            if (few) _reSunT = _time;
+            if (_reOn ? lvl < ReactorOff : !few || lvl >= ReactorOn) _reT = _time;
+            bool thin = st * 3600 <= _useMW * 15;   // energy for less than 15 s
+            if (thin) { if (!_reOn) _reT = _reSunT = _time; _reOn = true; }   // nothing would hold the ship, this block included, in a sudden shadow; the panels still go first
+            else if (_reOn) { if (_time - _reT >= 5 || _time - _reSunT >= 60) { _reOn = false; _reT = _time; } }
+            else if (_time - _reT >= 5) { _reOn = true; _reT = _reSunT = _time; }
+            _reWhy = _reU <= 0 ? "brak uranu" : lvl <= 0 ? "brak baterii" : thin ? "bateria prawie pusta" : _reOn ? "pracuje" : !few ? "panele starcza" : "czeka, bateria <" + Pct(ReactorOn);
+            for (int i = 0; i < _reacs.Count; i++)   // also undoes a reactor switched by hand
+                if (Ours(_reacs[i]) && !_reacs[i].CustomName.Contains(IgnoreTag) && _reacs[i].Enabled != _reOn) _reacs[i].Enabled = _reOn;
+        }
 
         void GenTick()
         {
@@ -866,7 +1161,7 @@ namespace ScriptingClass
 
         void Sleep()
         {
-            _away = true; _offIds.Clear();
+            _away = true; _offIds.Clear(); _asmWas.Clear();
             for (int i = 0; i < _idle.Count; i++)
             {
                 var b = _idle[i];
@@ -1043,8 +1338,12 @@ namespace ScriptingClass
             if (_cmd.Length > 0) _sb.Append("Polecenie: ").Append(_cmd).Append('\n');
             _sb.Append("Bateria ").Append(Pct(_batPct)).Append("  ").Append(Pw(_batNet, true)).Append("  ").Append(BatTime()).Append('\n');
             _sb.Append("Panele ").Append(Pw(_solarMW)).Append(", pobor ").Append(Pw(_useMW)).Append('\n');
+            if (_reWhy.Length > 0) _sb.Append("Reaktor: ").Append(_reOn ? "wl, " : "wyl, ").Append(_reWhy).Append(", ").Append(Pw(_reMW)).Append(", uran ").Append(Uran()).Append('\n');
             _sb.Append("O2 ").Append(Pct(_o2)).Append(", H2 ").Append(Pct(_h2)).Append(", lod ").Append(Kg(_iceKg)).Append('\n');
             _sb.Append("Jedzenie ").Append(_foodN.ToString("0")).Append(" szt., sytosc ").Append(Pct(_food)).Append(", algi ").Append(_algaeN.ToString("0")).Append('\n');
+            if (_stockMsg.Length > 0) _sb.Append("Produkcja: ").Append(_stockMsg).Append('\n');
+            if (_jam.Length > 0) _sb.Append("Zapchane: ").Append(_jam).Append('\n');
+            if (_lack.Length > 0) _sb.Append("Brakuje: ").Append(_lack).Append('\n');
             if (_botIn + _botOut > 0) _sb.Append("Butle: ").Append(_botIn.ToString("0")).Append(" w zbiornikach, ").Append(_botOut.ToString("0")).Append(" poza\n");
             if (_sens.Count > 0) _sb.Append("Ludzie: sensor ").Append(_nSens).Append(", fotele ").Append(_nSeat).Append(_away ? ", oszczedzanie, wylaczone " + _offIds.Count : "").Append('\n');
             if (AwayFlee && _moves.Count > 0) _sb.Append("Ucieczka: ").Append(FleeState()).Append('\n');
@@ -1081,15 +1380,125 @@ namespace ScriptingClass
             return s;
         }
 
+        int _tick;
+        int _phase;   // odd = the empty sprite, see Open
+        readonly int[] _slow = new int[4];   // drawings of each slow screen
+        bool _redraw = true;   // all of them now
+        string _alarmWas = "";
+
+        readonly Dictionary<string, double> _shown = new Dictionary<string, double>();   // when each alarm was last on the screen
+        string _cur = "";
+        double _curT;
+        bool _came;   // an alarm has just appeared
+
+        // All of them when one has just appeared (it may be gone in a second) and when the seat is empty (the screen will not change
+        // for a while). Otherwise one by one, 2 s each, next is always the one not seen for the longest time.
+        string Alarm()
+        {
+            if (_came || !_pit.IsUnderControl) return string.Join(", ", _alarms);
+            string next = ""; double seen = double.MaxValue;
+            for (int i = 0; i < _alarms.Count; i++)
+            {
+                double t;
+                if (!_shown.TryGetValue(_alarms[i], out t)) t = -1e9;
+                if (_alarms[i] != _cur && t < seen) { seen = t; next = _alarms[i]; }
+            }
+            if (next.Length > 0 && (!_alarms.Contains(_cur) || _time - _curT > 1.9)) { _cur = next; _curT = _time; }
+            _shown[_cur] = _time;
+            return _cur;
+        }
+
+        // The slow screens take turns, one kind in a second.
         void Draw()
         {
-            var s = Screen(_pit, ScrFlight); if (s != null) HudFlight(s);
-            s = Screen(_pit, ScrEnergy); if (s != null) HudEnergy(s);
-            s = Screen(_pit, ScrSun); if (s != null) HudSun(s);
-            s = Screen(_pit, ScrGas); if (s != null) HudGas(s);
-            s = Screen(_pit, ScrFarm); if (s != null) HudFarm(s);
-            for (int i = 0; KitScreen && i < _kits.Count; i++)
-                if (!_kits[i].Closed && _kits[i].IsFunctional && _kits[i].IsSameConstructAs(Me) && !_kits[i].CustomName.Contains(IgnoreTag)) { s = Screen(_kits[i], 0); if (s != null) HudKit(s); }   // 1 is the keyboard
+            string al = string.Join(",", _alarms);
+            bool all = _redraw, news = all || al != _alarmWas, sits = _pit != null && !_pit.Closed && _pit.IsUnderControl;
+            _came = false;
+            for (int i = 0; i < _alarms.Count; i++) if (!("," + _alarmWas + ",").Contains("," + _alarms[i] + ",")) _came = true;
+            _redraw = false; _alarmWas = al;
+            int turn = _tick++ % SlowSec;
+            IMyTextSurface s;
+            if (sits || news || turn == 0)
+            {
+                _phase = sits ? _run / 30 : ++_slow[0];
+                s = Screen(_pit, ScrFlight); if (s != null) HudFlight(s);
+                s = Screen(_pit, ScrEnergy); if (s != null) HudEnergy(s);
+                s = Screen(_pit, ScrSun); if (s != null) HudSun(s);
+                s = Screen(_pit, ScrGas); if (s != null) HudGas(s);
+                s = Screen(_pit, ScrFarm); if (s != null) HudFarm(s);
+            }
+            // Screen 1 of these blocks is the keyboard.
+            if (PbScreen && (news || turn == 1) && !Me.CustomName.Contains(IgnoreTag)) { _phase = ++_slow[1]; s = Screen(Me, 0); if (s != null) HudPb(s); }
+            if (KitchenScreen && (all || turn == 2))
+            {
+                _phase = ++_slow[2];
+                for (int i = 0; i < _kitchens.Count; i++) if (MayDraw(_kitchens[i])) { s = Screen(_kitchens[i], 0); if (s != null) HudKitchen(s); }
+            }
+            if (KitScreen && (all || turn == 3))
+            {
+                _phase = ++_slow[3];
+                for (int i = 0; i < _kits.Count; i++) if (MayDraw(_kits[i])) { s = Screen(_kits[i], 0); if (s != null) HudKit(s); }
+            }
+        }
+
+        bool MayDraw(IMyTerminalBlock b) { return Ours(b) && b.IsFunctional && !b.CustomName.Contains(IgnoreTag); }
+
+        void HudKitchen(IMyTextSurface s)
+        {
+            RectangleF v;
+            var f = Open(s, out v);
+            Color c = _food < 0.5 ? CRed : _food < 1.5 ? CYellow : CGreen;
+            Tile(f, s, v, 4, 0, "MyObjectBuilder_ConsumableItem/MealPack_SteakDinner", -1, c, _foodN.ToString("0") + " szt.");
+            Tile(f, s, v, 4, 1, "MyObjectBuilder_ConsumableItem/MealPack_Burrito", _food / 3, c, Pct(_food));
+            Tile(f, s, v, 4, 2, "MyObjectBuilder_PhysicalObject/Algae", _algPct, CWhite, _algaeN.ToString("0"), true);
+            Tile(f, s, v, 4, 3, "MyObjectBuilder_Ore/Ice", -1, _iceKg > 0 ? CWhite : CRed, _iceKg > 0 ? Kg(_iceKg) : "brak");
+            f.Dispose();
+        }
+
+        readonly List<KeyValuePair<double, IMyTerminalBlock>> _hurt = new List<KeyValuePair<double, IMyTerminalBlock>>();   // damaged or unfinished, worst first
+
+        // Blocks with a terminal only: the PB cannot see armor.
+        void Damage()
+        {
+            _hurt.Clear();
+            for (int i = 0; i < _tmp.Count; i++)
+            {
+                var b = _tmp[i];
+                if (!Ours(b) || b.CubeGrid == null) continue;
+                var sl = b.CubeGrid.GetCubeBlock(b.Position);
+                if (sl == null || sl.MaxIntegrity <= 0) continue;
+                double left = (sl.BuildIntegrity - sl.CurrentDamage) / sl.MaxIntegrity;
+                if (left < 0.99) _hurt.Add(new KeyValuePair<double, IMyTerminalBlock>(left, b));
+            }
+            _hurt.Sort((x, y) => x.Key.CompareTo(y.Key));
+        }
+
+        void HudPb(IMyTextSurface s)
+        {
+            RectangleF v; float h;
+            Damage();
+            bool al = _alarms.Count > 0;
+            var f = Frame(s, al ? string.Join(", ", _alarms) : "STAN STATKU", al ? CRed : CCyan, 12, out v, out h);
+            string fl = _moves.Count > 0 && AwayFlee ? FleeState() : "brak AI Move", pr = _stockMsg.Length > 0 ? _stockMsg : "wyl";
+            int cut = pr.IndexOf(", ");
+            Line(f, s, v, h, 0, "SUN", "", -1, _on ? CWhite : CGray, _on ? _sunMsg : "wyl");
+            Line(f, s, v, h, 1, "IconHydrogen", "generator", -1, _genOn ? CGreen : CWhite, _genWhy);
+            Line(f, s, v, h, 2, "", "ludzie", -1, CWhite, (_nSens + _nSeat > 0 ? "sensor " + _nSens + ", fotel " + _nSeat : "nikogo") + (_away ? " / ECO" : ""));
+            Line(f, s, v, h, 3, "", "ucieczka", -1, fl.StartsWith("nie") ? CYellow : fl == "LECI" ? CRed : CGreen, fl.StartsWith("czeka") ? "w eco" : fl);
+            Line(f, s, v, h, 4, "", "produkcja", -1, CWhite, cut > 0 && !pr.StartsWith("stoi") ? pr.Substring(0, cut) : pr);
+            if (_jam.Length > 0) Line(f, s, v, h, 5, "", "zapchane", -1, CRed, _jam);
+            else Line(f, s, v, h, 5, "", "brakuje", -1, _lack.Length > 0 ? CYellow : CGray, _lack.Length > 0 ? _lack : "-");
+            Box(f, "SquareSimple", v.Center.X, v.Y + h * 6, v.Width * 0.94f, 2, CGray);
+            Line(f, s, v, h, 6, "", "uszkodzone", -1, _hurt.Count > 0 ? CYellow : CGreen, _hurt.Count > 0 ? _hurt.Count.ToString() : "nic");
+            for (int i = 0; i < 5 && i < _hurt.Count; i++)
+            {
+                var b = _hurt[i].Value;
+                Color c = b.IsFunctional ? CYellow : CRed;   // red = does not work
+                float cy = v.Y + h * (7.5f + i);
+                Txt(f, s, b.CustomName, v.X + v.Width * 0.03f, cy, v.Width * 0.72f, h * 0.62f, c, TextAlignment.LEFT);
+                Txt(f, s, Pct(_hurt[i].Key), v.Right - v.Width * 0.03f, cy, v.Width * 0.18f, h * 0.62f, c, TextAlignment.RIGHT);
+            }
+            f.Dispose();
         }
 
         // Survival kit: supplies to read while standing at it. Idea and layout by a friend of Paolo (SEAI).
@@ -1124,7 +1533,7 @@ namespace ScriptingClass
         {
             RectangleF v; float h;
             bool al = _alarms.Count > 0;
-            var f = Frame(s, al ? _alarms[(int)(_time / 2) % _alarms.Count] : "LOT", al ? CRed : CCyan, 4, out v, out h);
+            var f = Frame(s, al ? Alarm() : "LOT", al ? CRed : CCyan, 4, out v, out h);
             Line(f, s, v, h, 0, "", "predkosc", -1, CWhite, _speed.ToString("0.0") + " m/s");
             Color c = _noBrake || StopShort ? CRed : StopUnsure ? CYellow : CGreen;
             Line(f, s, v, h, 1, "", "hamowanie", -1, c, _noBrake ? "BRAK CIAGU" : (StopUnsure ? "? " : "") + Dist(_stopM) + "  " + _stopS.ToString("0.0") + " s");
@@ -1137,12 +1546,13 @@ namespace ScriptingClass
         void HudEnergy(IMyTextSurface s)
         {
             RectangleF v; float h;
-            var f = Frame(s, "ENERGIA", CGreen, 4, out v, out h);
+            var f = Frame(s, "ENERGIA", CGreen, _reWhy.Length > 0 ? 5 : 4, out v, out h);
             Line(f, s, v, h, 0, "IconEnergy", "", _batPct, Level(_batPct, BatAlarm), Pct(_batPct));
             double sc = Math.Max(Math.Max(_solarMW, _useMW), 0.001);
             Line(f, s, v, h, 1, "SUN", "", _solarMW / sc, CSun, Pw(_solarMW));
             Line(f, s, v, h, 2, "", "pobor", _useMW / sc, _useMW > _solarMW ? CYellow : CGreen, Pw(_useMW));
             Line(f, s, v, h, 3, "", _batNet >= 0 ? "laduje" : "spada", -1, _batNet >= 0 ? CGreen : CYellow, BatTime());
+            if (_reWhy.Length > 0) Line(f, s, v, h, 4, "", "reaktor", -1, _reU <= 0 ? CRed : _reOn ? CYellow : CGray, _reU <= 0 ? "brak uranu" : _reOn ? Pw(_reMW) : "wyl, " + Uran());
             f.Dispose();
         }
 
@@ -1253,7 +1663,6 @@ namespace ScriptingClass
         {
             RectangleF v;
             var f = Open(s, out v);
-            AlgaeTick();
             double o = -1, rate = 0; int n = 0;
             for (int i = 0; i < _farms.Count; i++) if (!_farms[i].Closed) o = Math.Max(o, _farms[i].IsWorking ? _farms[i].GetOutput() : 0);
             for (int i = 0; i < _algae.Count; i++) if (!_algaeB[i].Closed && _algaeB[i].IsWorking) { n++; rate += _algae[i].ItemsPerMinute * 60; }
@@ -1271,8 +1680,8 @@ namespace ScriptingClass
             view = new RectangleF((s.TextureSize - s.SurfaceSize) / 2f, s.SurfaceSize);
             var f = s.DrawFrame();
             // SE bug: in multiplayer the client loses sprites that do not change. An empty sprite
-            // every other 5 s shifts the list and makes the game send the whole screen again.
-            if (_run / 30 % 2 == 1) f.Add(new MySprite());
+            // every other 5 s (slow screens: every other drawing) shifts the list and makes the game send the whole screen again.
+            if (_phase % 2 == 1) f.Add(new MySprite());
             return f;
         }
 

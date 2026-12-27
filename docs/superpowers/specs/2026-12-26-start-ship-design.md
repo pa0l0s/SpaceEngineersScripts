@@ -13,6 +13,10 @@ Zatwierdzony przez Pawła: wariant "z przeżyciem", generator na automacie.
 - **Tryb oszczędny (na prośbę Pawła):** gdy sensor i fotele są puste, assemblery, rafinerie i inne zbędne bloki stoją, a góra statku idzie do słońca. Survival kit zawsze działa. Po powrocie skrypt włącza tylko to, co sam wyłączył.
 - **Ucieczka (na prośbę Pawła):** w trybie oszczędnym skrypt włącza blok AI Move, a blok AI Defensive decyduje o ucieczce. Na czas lotu skrypt oddaje żyroskop. Po powrocie człowieka Move się wyłącza.
 - **Ekran survival kitu (pomysł kolegi):** H2, O2, prąd, jedzenie i algi z danych, które skrypt już ma.
+- **Zapas komponentów (na prośbę Pawła, uproszczony AutoManagr):** cel liczony z pojemności kontenerów, partie z tego, na co są sztabki, najpierw to, czego brakuje najbardziej. Kolejka gracza ma pierwszeństwo.
+- **Wolne ekrany (na prośbę Pawła):** PB, kuchnia, survival kit i pusty kokpit rysują się co 30 s, żeby nie obciążać serwera. Alarm od razu.
+- **Opróżnianie (na prośbę Pawła):** produkty rafinerii i assemblerów idą do kontenerów, żeby się nie zapchały.
+- **Reaktor (na prośbę Pawła):** zapas mocy, gdy panele nie pokrywają poboru. Próg baterii 40% / 70% to moja decyzja, żeby oszczędzać uran.
 - **Poza zakresem:** sterowanie silnikami, własny autopilot, tryb postoju i lista uszkodzeń (ewentualnie po teście w grze). SunChaser bez zmian.
 - **Ograniczenia:** C# 6, małe obciążenie serwera (pomiary i ekrany 1x/s), ruch pilota natychmiast zwalnia żyroskop.
 
