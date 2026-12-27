@@ -36,6 +36,20 @@ Skrypt sam włącza obrazki na głównym ekranie PB. Dokładny powód (np. dlacz
 | słupki: zielone / żółte / przekreślone | słyszy port / port zajęty albo bez prądu / nie słyszy portu |
 | bateria z piorunem | ładuje się |
 
+## Światła
+
+Dron pokazuje stan wszystkimi swoimi Interior Light. Skrypt sam je znajduje i ustawia kolor. Reflektorów nie rusza. Lampkę z `Ignore` w nazwie pomija.
+
+| Światło | Znaczenie |
+|---|---|
+| zielone | pracuje: leci albo spawa |
+| zielone, wolno miga | statek gotowy |
+| niebieskie | w porcie (ładuje, odpoczywa) albo stoi |
+| żółte, miga | czeka i ruszy sam: baza nie ma komponentów, port zajęty, brak sygnału, stacja nie daje bloku |
+| czerwone, szybko miga | potrzebna pomoc: awaria, uszkodzony silnik, gyro, connector albo spawarka, błąd skryptu |
+
+Żółte zapala się po ok. 5 s czekania. Dokładny powód jest w panelu PB i w dzienniku.
+
 Ruch klawiszem albo myszą podczas sterowania przez Remote Control też przejmuje stery. Rekompilacja w locie kończy się powrotem do portu.
 
 ## Zachowanie
@@ -53,8 +67,9 @@ Ruch klawiszem albo myszą podczas sterowania przez Remote Control też przejmuj
 ## Budowa
 
 - **Ładunek:** do 10 t (`MaxCargoKg`) na bloki, które są następne w planie. Blok, który się nie mieści, robi w kilku kursach. Niepotrzebne rzeczy oddaje do bazy.
-- **Czego baza nie ma, na to czeka** i pisze, np. `baza nie ma: Medical 3`. Produkcji nie zleca, robi to StartShip.
+- **Czego baza nie ma, na to czeka** i pisze, np. `baza nie ma: Medical 3`. StartShip pilnuje stałego zapasu, a dron zleca to, czego brakuje ponad ten zapas. Oba liczą to, co już jest w kolejkach, więc nic się nie dubluje.
 - **Stacja musi stać daleko od bazy.** Jeśli jest za blisko, dron poda, ile metrów brakuje, i nie wystartuje.
+- Gdy w bazie brakuje komponentów, zleca je montowni bazy: tylko tyle, ile brakuje ponad zapas i to, co już jest w kolejkach. Pomija montownie z `Ignore` w nazwie, z włączonym powtarzaniem, w trybie współpracy albo rozbiórki. Powód czekania mówi, czy montownia pracuje, stoi, czy nie umie zrobić części. Wyłączysz to przez `OrderParts = false` w konfiguracji.
 - Podlatuje tylko wolną drogą, spawarką do przodu, 0,5 m przed blok. Rusza do pracy przy baterii 60%, wraca przy 35%.
 - Pancerz uznaje za gotowy, gdy przez 3-5 s (zależnie od liczby płyt) nie ubył żaden komponent, bo gra nie podaje jego stanu. Bloki z terminalem potwierdza stacja.
 - Gdy blok się nie daje, próbuje z innej strony. Gdy nie da się z żadnej, zgłasza go do ręcznego spawania.

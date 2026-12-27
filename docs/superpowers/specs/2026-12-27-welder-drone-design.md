@@ -150,3 +150,4 @@ Format wiadomości, wielkości porcji na przebieg, dokładna odległość spawar
 - Wiertło podchodzone od przodu nie dało się dokończyć w grze (34 s i zmiana strony). Głowica to osobna część, gotowy model kończy się 2,45 m przed końcem komórek. Stacja pomija tę stronę.
 - Pomiar z gry: wiertło (30 s w pliku gry) spawa się 5-6 s, kontener (15 s) 4 s. Zwykły blok pancerza (8 s) powinien więc zająć ok. 1,5 s.
 - Środek bloku bez `Center` w pliku gry to `(Size-1)/2` (MyCubeBlockDefinition.Init), dla dwóch komórek pierwsza z nich. Lista brała drugą i stacja uznała generator O2/H2 za inny blok. Stacja porównuje teraz `Min` i `Max` bloku, nie `Position`.
+- Na życzenie Pawła: dron pokazuje stan przez Interior Light (zielone praca, żółte czeka, czerwone potrzebna pomoc, niebieskie port) i zleca brakujące komponenty montowni bazy.

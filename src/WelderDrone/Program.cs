@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using Sandbox.ModAPI.Ingame;
+using SpaceEngineers.Game.ModAPI.Ingame;
 using VRage;
+using VRage.Game;
 using VRage.Game.GUI.TextPanel;
 using VRage.Game.ModAPI.Ingame;
 using VRageMath;
@@ -35,6 +37,7 @@ namespace ScriptingClass
         const double ConnectorFace = 0.5;      // m from the centre of the drone's connector to its face
 
         const double MaxCargoKg = 10000;       // kg of components taken along
+        static readonly bool OrderParts = true; // orders missing components from the assemblers of the mother ship
         const double WorkCharge = 0.60;        // battery level needed to go to work
         const double WeldGap = 0.5;            // m between the tip of the welder and the block
         const double WeldSettle = 2.5, PlateTime = 0.1;   // s without a component used until armour is finished: at least, and more for each plate
@@ -53,6 +56,7 @@ namespace ScriptingClass
         readonly List<IMyBatteryBlock> _bats = new List<IMyBatteryBlock>();
         readonly List<IMyRadioAntenna> _ants = new List<IMyRadioAntenna>();
         readonly List<IMyBeacon> _beacons = new List<IMyBeacon>();
+        readonly List<IMyInteriorLight> _lights = new List<IMyInteriorLight>();
         readonly List<IMyShipWelder> _welders = new List<IMyShipWelder>();
         IMyRemoteControl _rc;
         IMyShipConnector _con;
@@ -176,7 +180,7 @@ namespace ScriptingClass
         {
             // An error stops the script: it must not leave thrusters and gyros overridden.
             try { Run(argument); }
-            catch (Exception e) { Release(true); Log("BLAD SKRYPTU: " + e); WriteLog(); throw; }
+            catch (Exception e) { Release(true); Light(Mood.Broken); Log("BLAD SKRYPTU: " + e); WriteLog(); throw; }
         }
 
         void Run(string argument)
@@ -215,7 +219,7 @@ namespace ScriptingClass
                 if (_seats.Count > 0 && !way && (here == 0 || here == _portId))
                     IGC.SendBroadcastMessage(Channel + ".dron", new MyTuple<long, long, long, int>(_con.EntityId, _pair, SeatNo(_tellSeat++ % _seats.Count), 8));
             }
-            if (sec) Tell();
+            if (sec) { Tell(); Light(Feel()); }
             Echo(_panel);                // every run: the game clears the panel before each one
             // By the port it runs every tick: the position of a moving port comes by radio and must not be old.
             Runtime.UpdateFrequency = _st == St.Docked && !_wantOut && !_auto ? UpdateFrequency.Update100
@@ -429,7 +433,7 @@ namespace ScriptingClass
         void Scan()
         {
             _scanT = _t;
-            _thr.Clear(); _gyros.Clear(); _bats.Clear(); _ants.Clear(); _beacons.Clear(); _welders.Clear();
+            _thr.Clear(); _gyros.Clear(); _bats.Clear(); _ants.Clear(); _beacons.Clear(); _welders.Clear(); _lights.Clear();
             _rc = null; _con = null;
             GridTerminalSystem.GetBlocks(_all);
             for (int i = 0; i < _all.Count; i++)
@@ -442,6 +446,7 @@ namespace ScriptingClass
                 else if (b is IMyRadioAntenna) _ants.Add((IMyRadioAntenna)b);
                 else if (b is IMyBeacon) _beacons.Add((IMyBeacon)b);
                 else if (b is IMyShipWelder) _welders.Add((IMyShipWelder)b);
+                else if (b is IMyInteriorLight) { if (!b.CustomName.Contains("Ignore")) _lights.Add((IMyInteriorLight)b); }
                 else if (b is IMyRemoteControl) _rc = (IMyRemoteControl)b;
                 else if (b is IMyShipConnector) _con = (IMyShipConnector)b;
             }
@@ -1178,7 +1183,7 @@ namespace ScriptingClass
 
         void Inventories()
         {
-            _own.Clear(); _base.Clear(); _hold = null;
+            _own.Clear(); _base.Clear(); _makers.Clear(); _hold = null;
             var other = Attached ? _con.OtherConnector : null;
             GridTerminalSystem.GetBlocks(_tmp);
             for (int i = 0; i < _tmp.Count; i++)
@@ -1196,7 +1201,7 @@ namespace ScriptingClass
                 else if (other != null && b.IsSameConstructAs(other))
                 {
                     if (b is IMyCargoContainer || b is IMyShipConnector) _base.Insert(0, b.GetInventory(0));
-                    else if (b is IMyAssembler) _base.Add(((IMyAssembler)b).OutputInventory);
+                    else if (b is IMyAssembler) { _base.Add(((IMyAssembler)b).OutputInventory); _makers.Add((IMyAssembler)b); }
                 }
             }
         }
@@ -1235,34 +1240,73 @@ namespace ScriptingClass
             if (_t - _loadS > 2) _loadB = _t;
             _loadS = _t;
             // One missing kind a run. Parts that come one by one from the assemblers do not keep it here.
-            bool path = true, late = ok && _t - _loadB > 12;
+            bool path = true, late = ok && _t - _loadB > 12, order = OrderParts && _t - _orderT > 3;
+            if (order) _made = "";
             _short = "";
             foreach (var w in _want)
             {
                 int lack = w.Value - Have(w.Key);
                 if (late || lack <= 0) continue;
                 var type = Item(w.Key);
+                int stock = 0;
                 for (int j = 0; j < _base.Count; j++)
                 {
                     int there = (int)_base[j].GetItemAmount(type);
                     if (there <= 0) continue;
+                    stock += there;
                     if (!_base[j].CanTransferItemTo(_hold, type)) { path = false; continue; }
                     var item = _base[j].FindItem(type);
                     if (item.HasValue && _base[j].TransferItemTo(_hold, item.Value, Math.Min(lack, (int)item.Value.Amount))) { _loadT = _t; _why = "laduje komponenty"; return; }
                 }
+                if (order && lack > stock) Order(w.Key, lack - stock);
             }
+            if (order) _orderT = _t;
             for (int i = 0; i < must.Count; i++)
             {
                 int lack = must[i].Count - Have(must[i].Part);
                 if (lack > 0) { _short += (_short.Length > 0 ? ", " : "") + must[i].Part + " " + lack; }
             }
-            if (!ok) { _why = (path ? "baza nie ma: " : "przenosnik nie przepuszcza: ") + _short; return; }
+            if (!ok) { _lackT = _t; _why = (path ? "baza nie ma: " : "przenosnik nie przepuszcza: ") + _short + (path ? _made : ""); return; }
             // The rest may come in a moment from the assemblers, but nobody waits long for it.
             if (!late && _t - _loadT < 2) { _why = "laduje komponenty"; return; }
             string bad = NotReady();
             if (bad == null && _charge < WorkCharge) bad = "bateria sie laduje";
             if (bad != null) { _why = bad; return; }
             _why = ""; _wantOut = true;
+        }
+
+        readonly List<IMyAssembler> _makers = new List<IMyAssembler>();
+        readonly List<MyProductionItem> _queue = new List<MyProductionItem>();
+        double _orderT = -99;
+        string _made = "";                              // what the assemblers do about the missing parts
+
+        // Orders only what is not in any queue yet, whoever put it there.
+        void Order(string part, int count)
+        {
+            IMyAssembler best = null; MyDefinitionId id = new MyDefinitionId(); int least = 0; bool busy = false;
+            // The recipe has the name of the part, for some of them with "Component" behind it.
+            for (int k = 0; k < 2 && best == null; k++)
+            {
+                if (!MyDefinitionId.TryParse("MyObjectBuilder_BlueprintDefinition/" + part + (k == 1 ? "Component" : ""), out id)) continue;
+                for (int i = 0; i < _makers.Count; i++)
+                {
+                    var a = _makers[i];
+                    if (!Ok(a) || a.Mode != MyAssemblerMode.Assembly || !a.CanUseBlueprint(id)) continue;
+                    a.GetQueue(_queue);
+                    for (int j = 0; j < _queue.Count; j++) if (_queue[j].BlueprintId == id) { count -= (int)Math.Ceiling((double)_queue[j].Amount); busy |= a.IsProducing; }
+                    // One that repeats its queue would make them for ever, one that only helps gets its work from another one.
+                    if (!a.IsWorking || a.Repeating || a.CooperativeMode || a.CustomName.Contains("Ignore")) continue;
+                    if (best == null || _queue.Count < least) { best = a; least = _queue.Count; }
+                }
+            }
+            if (count > 0 && best != null)
+            {
+                best.AddQueueItem(id, (MyFixedPoint)count);
+                Log("ZLECAM " + part + " " + count + " w " + best.CustomName);
+                busy = true;
+            }
+            string s = count > 0 && best == null ? ", nie ma wolnej montowni do " + part : busy ? ", zlecone montowni" : ", montownia stoi (brak sztabek albo pradu?)";
+            if (_made.Length == 0 || _made == ", zlecone montowni") _made = s;
         }
 
         void Fill(List<Need> list, ref double kg, ref double m3)
@@ -1392,6 +1436,50 @@ namespace ScriptingClass
             for (int i = 0; i < _ants.Count; i++) if (Ok(_ants[i]) && _ants[i].HudText != hud) _ants[i].HudText = hud;
         }
 
+        // ---------- interior lights ----------
+
+        // Green: works. Green, slowly on and off: the ship is finished. Blue: in the port or resting.
+        // Yellow, on and off: waits for something and goes on by itself when it comes. Red, fast: somebody has to help.
+        enum Mood { None, Work, Ready, Rest, Wait, Broken }
+        Mood _mood;
+        int _lit;
+        double _lackT = -99, _easyT, _hardT = -99;       // parts missing in the base; last time without and with something to wait for
+
+        bool Broken { get { return _missing.Length > 0 || !Ok(_rc) || !Ok(_con) || _gyroOk == 0 || _weak || _thrOk < _thrAtStart; } }
+
+        Mood Feel()
+        {
+            if (_st == St.Dead || Broken || !Welder()) return Mood.Broken;
+            bool wait;
+            if (_st == St.Docked)
+            {
+                // Loading and charging are no trouble, unless the base gives no power.
+                bool easy = _why.Length == 0 || _why == "laduje komponenty" || _why == "bateria sie laduje" && _net > 0.0005;
+                wait = _t - _lackT < 4 || (_auto || _wantOut) && !easy;
+            }
+            else wait = Flying && (_st == St.Wait ? _why.Length > 0 : _halt || _back || _charge < HomeCharge);
+            // A few seconds of waiting are normal, and the light must not jump to and fro.
+            if (wait) _hardT = _t; else _easyT = _t;
+            if (_t - _easyT > 5 || _mood == Mood.Wait && _t - _hardT < 4) return Mood.Wait;
+            return Flying ? Mood.Work : _st == St.Docked && _ready ? Mood.Ready : Mood.Rest;
+        }
+
+        // Only when something changed: every setting goes over the network.
+        void Light(Mood m)
+        {
+            if (m == _mood && _lights.Count == _lit) return;
+            _mood = m; _lit = _lights.Count;
+            for (int i = 0; i < _lights.Count; i++)
+            {
+                var l = _lights[i];
+                if (!Ok(l)) continue;
+                l.Enabled = true;
+                l.Color = m == Mood.Broken ? Red : m == Mood.Wait ? Yellow : m == Mood.Rest ? Blue : Green;
+                l.BlinkIntervalSeconds = m == Mood.Broken ? 0.5f : m == Mood.Wait ? 1.5f : m == Mood.Ready ? 3 : 0;
+                l.BlinkLength = 50;
+            }
+        }
+
         // ---------- screen of the programmable block: tiny, so pictures and one number ----------
 
         IMyTextSurface _scr;
@@ -1404,7 +1492,7 @@ namespace ScriptingClass
         void Draw()
         {
             if (_scr == null) return;
-            bool broken = _missing.Length > 0 || !Ok(_rc) || !Ok(_con) || _gyroOk == 0 || _weak || _thrOk < _thrAtStart;
+            bool broken = Broken;
             bool load = _st == St.Docked && _net > 0.0005, leave = _st == St.Undock || _st == St.Dock && _back;
             int sig = !Fresh ? 0 : Open && !Barred ? 2 : 1;
             float built = _st == St.Build && _count > 0 ? (_count - _left) / (float)_count : 0;
