@@ -364,8 +364,9 @@ namespace ScriptingClass
         string NotReady()
         {
             return _missing.Length > 0 ? "brakuje: " + _missing : !Ok(_rc) ? "Remote Control uszkodzony" : _power <= 0 ? "baterie wylaczone" : _gyroOk == 0 ? "gyro uszkodzone" : _thrOk < _thrAtStart || _weak ? "uszkodzony silnik"
-                : _charge < ReadyCharge ? "bateria sie laduje" : null;
+                : _charge < ReadyCharge ? Charging : null;
         }
+        const string Charging = "bateria sie laduje";
 
         // ---------- port ----------
 
@@ -945,7 +946,7 @@ namespace ScriptingClass
         double _deep, _atDeep;                          // m further in once it stands: the model of a camera or a turret begins far behind the edge of its cells
         bool _ready;                                    // the ship is finished
         bool _shift, _turn = true;                      // the station lets one drone build at a time; it is this one
-        double _shiftT = -99;
+        double _shiftT = -99, _dutyT = -99;
         readonly List<Need> _need = new List<Need>(), _next = new List<Need>();
         Ph _ph;
         int _at = -1, _serial;                          // block it flies to or works on
@@ -981,7 +982,8 @@ namespace ScriptingClass
                 if (f.Length < (ship ? 11 : 9) || f[0] != "W1" || ship && f[10] != _pair.ToString()) continue;      // only its own base
                 j.Grid = d.Item1; j.F = f; j.T = _t; j.New = true;
                 j.Shift = f.Length > 9; j.Mine = !j.Shift || f[9] == Me.EntityId.ToString(); j.Job = f[7].Split(';').Length > 6;
-                bool free = j.Shift && f[9] == "0" && j.Job;
+                // The ship wants a drone of the owner of the block.
+                bool free = j.Shift && f[9] == "0" && j.Job && (f.Length < 12 || f[11] == "0" || f[11] == Me.OwnerId.ToString());
                 if (free && !j.Free) j.FreeT = _t;
                 j.Free = free;
                 if (ship) continue;
@@ -1057,6 +1059,13 @@ namespace ScriptingClass
         // Asks the station or the ship for its turn. Not while it charges: then another drone may build.
         void AskTurn()
         {
+            // On duty: blocks of its owner wait for it. 12 = could come now.
+            if (_auto && _pair != 0 && _t - _dutyT > 20)
+            {
+                _dutyT = _t;
+                string no = NotReady();
+                if (Welder() && (no == null || no == Charging) && _st != St.Idle && _st != St.Dead) Say(true, -1, no == null && _st != St.Home && _st != St.Dock && (_st != St.Docked || _charge >= WorkCharge) ? 12 : 11);
+            }
             if (!_shift || !_auto || _ready || _fix && !_repair.Job || _st == St.Home || _st == St.Dock || _st == St.Docked && _charge < WorkCharge || _t - _shiftT < 5) return;
             _shiftT = _t;
             Say(_fix, -1, 10);
@@ -1095,7 +1104,8 @@ namespace ScriptingClass
 
         void Say(bool ship, int block, int what)
         {
-            if (ship) IGC.SendBroadcastMessage(Channel + ".fixed", new MyTuple<long, int, int, int>(_pair, block, what, _serial));
+            if (ship) IGC.SendBroadcastMessage(Channel + ".fixed", what < 10 ? new MyTuple<long, int, int, int>(_pair, block, what, _serial)
+                : new MyTuple<long, int, int, int>(_pair, (int)(Me.OwnerId >> 32), what, (int)Me.OwnerId));      // whose drone it is
             else IGC.SendBroadcastMessage(Channel + ".weld", new MyTuple<int, int, int>(block, what, _serial));
         }
 

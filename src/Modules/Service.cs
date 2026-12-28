@@ -42,7 +42,7 @@ namespace ScriptingClass
         }
 
         // A block of the list. Its cells are those of the ship once _fxZero is added.
-        class Made { public string Type, Sub, Recipe; public Vector3I Pos, Min, Max, Front, Up; public int[] Near; public int S; }     // S: see FixLook
+        class Made { public string Type, Sub, Recipe; public Vector3I Pos, Min, Max, Front, Up; public int[] Near; public int S; public long Owner; }     // S: see FixLook
 
         static readonly Vector3I[] FixDirs = { new Vector3I(1, 0, 0), new Vector3I(-1, 0, 0), new Vector3I(0, 1, 0), new Vector3I(0, -1, 0), new Vector3I(0, 0, 1), new Vector3I(0, 0, -1) };
 
@@ -74,6 +74,10 @@ namespace ScriptingClass
         long _fxWho;                           // programmable block of the drone that repairs, 0 = none
         double _fxWhoT, _fxWorkT = -1e9, _fxSentT = -1e9;
         int _fxSerial;
+        // The drones on duty. A damaged block goes to a drone of its owner, when there is one; otherwise to the first that is free.
+        class Crew { public long Owner; public double T; public bool Ready; }
+        readonly Dictionary<long, Crew> _fxCrew = new Dictionary<long, Crew>();
+        Hurt _fxAlt; Vector3I _fxAltCell; int _fxAltDir;       // has a way, but its drone cannot come now
         string _fxHand = "", _fxHandNew = "";  // no way for the drone
         int _fxHands, _fxHandsNew;
 
@@ -90,7 +94,8 @@ namespace ScriptingClass
         }
 
         // From the drone: the ship it means, block, what, number of the report. What as in WelderDroneBase.Listen:
-        // 1 = at work there, 2 = finished, 3 = cannot do it from this side, 4 = the ship has no parts for it, 9 = forget the marks, 10 = wants to work.
+        // 1 = at work there, 2 = finished, 3 = cannot do it from this side, 4 = the ship has no parts for it, 9 = forget the marks, 10 = wants to work,
+        // 11 = is on duty, but charges or is damaged on the way, 12 = is on duty and could come. From 10 up block and number are the two halves of the owner of the drone.
         void FixListen()
         {
             if (_fxIn == null) _fxIn = IGC.RegisterBroadcastListener(DroneChannel + ".fixed");
@@ -102,6 +107,13 @@ namespace ScriptingClass
                 var d = (MyTuple<long, int, int, int>)m.Data;
                 if (d.Item1 != Me.EntityId) continue;
                 if (d.Item3 == 9) { _fxBan.Clear(); _fxLater.Clear(); continue; }
+                if (d.Item3 > 9)
+                {
+                    if (!_fxCrew.ContainsKey(m.Source)) _fxCrew[m.Source] = new Crew();
+                    _fxCrew[m.Source].Owner = (long)d.Item2 << 32 | (uint)d.Item4; _fxCrew[m.Source].T = _time; _fxCrew[m.Source].Ready = d.Item3 != 11;
+                    // After a recompile it first hears which drones there are; one that is at work goes on.
+                    if (d.Item3 > 10 || m.Source != _fxWho && (_time < 25 || _fxJob != null && !FixMay(_fxJob, m.Source))) continue;
+                }
                 // One drone at a time: the first that asks, until it is silent. One that is already at work comes first.
                 if (m.Source != _fxWho && (_fxWho == 0 || _time - _fxWhoT > 60 || d.Item3 == 1 && _time - _fxWorkT > 10)) { _fxWho = m.Source; _fxWayT = -1e9; }
                 if (m.Source != _fxWho) continue;
@@ -116,6 +128,23 @@ namespace ScriptingClass
                 else if (d.Item3 == 4) { _fxLater[_fxJob.Id] = _time + RepairPartsSec; FixDrop(); }
                 else if (d.Item3 == 2) FixDrop();
             }
+        }
+
+        // Whose drone has to repair it, 0 = any. The game makes a new block the property of the drone that welds it.
+        long FixOwner(Hurt h)
+        {
+            long o = h.B != null ? h.B.OwnerId : h.Type.EndsWith("_CubeBlock") ? 0 : _fxMade[h.I].Owner != 0 ? _fxMade[h.I].Owner : Me.OwnerId;
+            foreach (var c in _fxCrew.Values) if (c.Owner == o && _time - c.T < 60) return o;
+            return 0;
+        }
+
+        // drone 0: is there one that could come now?
+        bool FixMay(Hurt h, long drone)
+        {
+            long o = FixOwner(h);
+            if (o == 0) return true;
+            foreach (var c in _fxCrew) if (c.Value.Owner == o && (drone == 0 ? c.Value.Ready && _time - c.Value.T < 60 : c.Key == drone)) return true;
+            return false;
         }
 
         static int FixId(Hurt h) { return (int)(h.Id & 0x7fffffff); }
@@ -200,7 +229,7 @@ namespace ScriptingClass
             _fxList.Sort((x, y) => x.Rank != y.Rank ? x.Rank.CompareTo(y.Rank) : x.Left.CompareTo(y.Left));
             // What failed may work later: something in the way is gone.
             if (_fxList.Count == 0 || _time - _fxBanT > 1800) { _fxBan.Clear(); _fxBanT = _time; }
-            _fxTry = 0; _fxSide = 0; _fxHandNew = ""; _fxHandsNew = 0;
+            _fxAlt = null; _fxTry = 0; _fxSide = 0; _fxHandNew = ""; _fxHandsNew = 0;
             // The rest of the script gets to know the new blocks.
             if (_fxGrown) { _fxGrown = false; Refresh(); }
         }
@@ -350,7 +379,9 @@ namespace ScriptingClass
                 if (_fxSeen && was == 0 && m.S == 1) _fxOpen.Add(_fxAtMade);
                 if (m.S != 1) _fxOpen.Remove(_fxAtMade);
                 if (m.S != 2 && !(m.S == 3 && was != 3)) continue;
-                bool known = _tmp.IndexOf(_pit.CubeGrid.GetCubeBlock(m.Pos + _fxZero).FatBlock as IMyTerminalBlock) >= 0;
+                var fat = _pit.CubeGrid.GetCubeBlock(m.Pos + _fxZero).FatBlock;
+                bool known = _tmp.IndexOf(fat as IMyTerminalBlock) >= 0;
+                if (m.S == 3 && fat != null && m.Owner == 0) m.Owner = fat.OwnerId;
                 if (m.S == 3) { if (!known) _fxGrown = true; }
                 else if (!known) FixAdd(_fxAtMade, -1);
             }
@@ -380,7 +411,12 @@ namespace ScriptingClass
         // One side of one block a run. Two rounds: the sides where the drone has room, then holes one block deep, where only the welder fits in.
         void FixPick()
         {
-            if (_fxTry >= _fxList.Count) { _fxTry = -1; _fxHand = _fxHandNew; _fxHands = _fxHandsNew; return; }
+            if (_fxTry >= _fxList.Count)
+            {
+                // The drone that works now has no more blocks of its own: now one for another drone.
+                if (_fxJob == null && _fxAlt != null && FixMay(_fxAlt, 0)) { _fxWho = 0; FixGive(_fxAlt, _fxAltDir, _fxAltCell); }
+                _fxTry = -1; _fxHand = _fxHandNew; _fxHands = _fxHandsNew; return;
+            }
             var b = _fxList[_fxTry];
             Vector3I c;
             double until;
@@ -388,13 +424,19 @@ namespace ScriptingClass
             bool mine = _fxJob != null && b.Id == _fxJob.Id;                // it has its way
             if (!mine && FixWay(b, _fxSide % 6, _fxSide > 5, out c))
             {
-                if (_fxJob == null) { _fxJob = b; _fxDir = _fxSide % 6; _fxCell = c; _fxWayT = _time; _fxDoneT = -1; }
+                if (_fxJob == null)
+                {
+                    if (FixMay(b, _fxWho)) FixGive(b, _fxSide % 6, c);
+                    else if (_fxAlt == null || !FixMay(_fxAlt, 0)) { _fxAlt = b; _fxAltDir = _fxSide % 6; _fxAltCell = c; }
+                }
                 mine = true;
             }
             if (!mine && ++_fxSide < 12) return;
             if (!mine) { FixHand(b, ""); return; }
             _fxSide = 0; _fxTry++;
         }
+
+        void FixGive(Hurt b, int dir, Vector3I cell) { _fxJob = b; _fxDir = dir; _fxCell = cell; _fxWayT = _time; _fxDoneT = -1; }
 
         void FixHand(Hurt b, string why)
         {
@@ -534,7 +576,7 @@ namespace ScriptingClass
                 var t = FixSlim(_fxList[i]);
                 if (t != null || _fxList[i].I >= 0) { if (n++ > 0) sb.Append(';'); FixParts(sb, t, _fxList[i]); }
             }
-            sb.Append('|').Append(_fxWho).Append('|').Append(Me.EntityId);
+            sb.Append('|').Append(_fxWho).Append('|').Append(Me.EntityId).Append('|').Append(_fxJob != null ? FixOwner(_fxJob) : 0);
             IGC.SendBroadcastMessage(DroneChannel + ".fix", new MyTuple<MatrixD, string>(g.WorldMatrix, sb.ToString()));
         }
 
@@ -556,6 +598,7 @@ namespace ScriptingClass
             if (!RepairAsk || !DronePort) return "";
             string t = _fxList.Count == 0 ? "" : "Naprawa: do zespawania " + _fxList.Count, no = FixNo();
             if (_fxJob != null) t += "\n  " + _fxJob.Name + (_time - _fxWorkT < 10 ? ", dron spawa" : no.Length > 0 ? ", czeka: " + no : FixTurns() ? ", statek sie obraca" : _fxWho != 0 && _time - _fxWhoT < 60 ? ", dron w drodze albo laduje czesci" : ", czeka na drona (komenda start w dronie)");
+            else if (_fxAlt != null && _fxList.Count > 0) t += "\n  " + _fxAlt.Name + ", czeka na drona wlasciciela";
             if (Rebuild && _fxErr.Length > 0) t += "\nOdbudowa: " + _fxErr;
             else if (_fxGone > 0 || _fxNoBuild.Length > 0 && _fxNoBuild == _fxOdd && _fxOdd != Checks) t += "\nZniszczone: " + _fxGone + (_fxNoBuild.Length > 0 ? ", " + _fxNoBuild : _fxJob == null && _fxSeen && _fxHands == 0 && _fxList.Count == 0 ? ", nie maja sie na czym trzymac" : "");
             if (_fxHands > 0) t += "\nDo naprawy recznie: " + _fxHand + (_fxHands > 4 ? " i " + (_fxHands - 4) + " wiecej" : "");

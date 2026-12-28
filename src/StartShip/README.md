@@ -122,6 +122,15 @@ Statek sam znajduje swoje uszkodzone bloki i prosi drona z `src/WelderDrone` o n
 - **Uszkodzonego pancerza, który jeszcze stoi, gra nie pokazuje skryptowi.** Ten naprawiasz sam.
 - `RepairAsk = false` wyłącza całość.
 
+### Drony kilku właścicieli
+
+- Uszkodzony blok naprawia dron tego gracza, do którego blok należy.
+- Gdy właściciel nie ma drona na dyżurze (komenda `start`) albo jego dron milczy od minuty, leci pierwszy wolny.
+- Dron kolegi się ładuje: jego bloki czekają, a Twój dron robi w tym czasie swoje. Panel: `Nazwa bloku, czeka na drona wlasciciela`.
+- Właściciel drona to właściciel jego PB. Wszystkie drony i statek muszą mieć nowe skrypty.
+- Zniszczony blok odbudowuje dron poprzedniego właściciela, o ile skrypt widział ten blok od ostatniego Recompile. Inaczej dron właściciela PB statku. Nowy blok należy do właściciela drona, który go postawił.
+- Pancerz nie ma właściciela, więc leci pierwszy wolny.
+
 ### Odbudowa zniszczonych bloków
 
 Dron stawia od nowa bloki, których już nie ma, także pancerz. Potrzebuje projektora na statku.
