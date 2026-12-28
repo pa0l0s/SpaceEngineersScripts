@@ -1755,8 +1755,8 @@ namespace ScriptingClass
                     if (!Ok(a) || a.Mode != MyAssemblerMode.Assembly || !a.CanUseBlueprint(id)) continue;
                     a.GetQueue(_queue);
                     for (int j = 0; j < _queue.Count; j++) if (_queue[j].BlueprintId == id) { count -= (int)Math.Ceiling((double)_queue[j].Amount); busy |= a.IsProducing; }
-                    // One that repeats its queue would make them for ever, one that only helps gets its work from another one.
-                    if (!a.IsWorking || a.Repeating || a.CooperativeMode || a.CustomName.Contains("Ignore")) continue;
+                    // One that repeats its queue would make them for ever, one that only helps gets its work from another one. The survival kit is there for the stone only.
+                    if (!a.IsWorking || a.Repeating || a.CooperativeMode || a.CustomName.Contains("Ignore") || a.BlockDefinition.TypeIdString.Contains("SurvivalKit")) continue;
                     if (best == null || _queue.Count < least) { best = a; least = _queue.Count; }
                 }
             }
