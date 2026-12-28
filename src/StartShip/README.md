@@ -111,9 +111,20 @@ Nic nie ustawiasz: baza sama daje każdemu dronowi z `src/WelderDrone` jego wła
 - Każdy dron ma na panelu PB swoją linię `Port dla <nazwa grida>:` z connectorem i powodem, jeśli czeka. Zanim pierwszy raz zadokuje, nazywa się tam po prostu `drona`.
 - Antena dostaje co najmniej 2 km zasięgu (`DroneRange`) na starcie i przy Recompile, chyba że ma `Ignore` w nazwie. Kanał (`DroneChannel`) musi być taki sam jak `Channel` w skrypcie drona. `DronePort = false` wyłącza port drona.
 
+### Naprawa statku przez drona
+
+Statek sam znajduje swoje uszkodzone bloki i prosi drona z `src/WelderDrone` o naprawę. Kod jest w `src/Modules/Service.cs`, w grze to dalej jeden skrypt i jeden PB.
+
+- Sprawdza bloki co 10 s, po kawałku. Kolejność: zasilanie, silniki i żyroskopy, connectory, anteny, reszta. Zadrapania poniżej 1% pomija, tak jak bloki z `Ignore` w nazwie.
+- Dron przylatuje tylko, gdy statek stoi. Gdy ruszysz albo siądziesz za sterami i zaczniesz lecieć, dron cofa się i wraca do portu.
+- Podczas naprawy statek nie obraca się do słońca, a inne statki czekają z dokowaniem.
+- Panel PB: `Naprawa: uszkodzone 3`, pod spodem blok i co robi dron. `Do naprawy recznie: ...` = dron nie ma tam jak wlecieć (blok w środku, zasłonięty przez zadokowany statek, na rotorze albo tłoku) albo brakuje części. Bez części próbuje znowu co 5 min.
+- **Pancerza i bloków całkiem zniszczonych gra nie pokazuje skryptowi.** Te naprawiasz sam.
+- `RepairAsk = false` wyłącza całość.
+
 ### Porty dla innych statków
 
-Baza podaje wolny port każdemu Twojemu statkowi, którego skrypt pyta na kanale `PaoloDock` (razem z dronami najwyżej 12). Opis dla autora takiego skryptu: [docs/dock-protocol.md](../../docs/dock-protocol.md).
+Baza podaje wolny port każdemu statkowi Twojemu albo z Twojej frakcji, którego skrypt pyta na kanale `PaoloDock` (razem z dronami najwyżej 12). Gotowy moduł radia dla takiego statku: `src/Modules/DockRadio.cs`, instrukcja dla agenta albo autora skryptu: [docs/dock-protocol.md](../../docs/dock-protocol.md).
 
 - Zasady wyboru są te same co dla drona, tylko baza sprawdza wylot na szerokość i długość danego statku.
 - Port, który ma dron, nie jest dawany innym, dopóki baza słyszy drona. Dwa drony i koparka to trzy connectory.

@@ -34,6 +34,7 @@ python tools/pbmin.py src/<Project>/Program.cs
 - The PB accepts at most 100,000 characters, so large scripts (StartShip is about 140 KB of source) depend on this step. A longer result is saved but not copied, and the tool exits with an error.
 - **Modules:** a script can be a `partial class Program` in several files. Add the other file to the script's `.csproj` (`<Compile Include="..\Modules\Service.cs" />`) and give it the same copy markers. `pbmin.py` then joins it to the script, with its `CONFIG` block below the main one. The game still gets one script for one PB.
 - To check the minified version compiles: copy the project to a scratch folder, replace the code between the markers with the `.min.cs` content, and build it the same way.
+- `src/Modules/DockRadio.cs` is the module for ships that dock to PaoloStartShip: the base gives every friendly ship that asks a free connector. How to use it: `docs/dock-protocol.md`.
 
 ## Blueprint maps
 

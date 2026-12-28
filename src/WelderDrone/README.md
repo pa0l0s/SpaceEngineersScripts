@@ -86,6 +86,16 @@ Ruch klawiszem albo myszą podczas sterowania przez Remote Control też przejmuj
 - Gdy blok się nie daje, próbuje z innej strony. Gdy nie da się z żadnej, zgłasza go do ręcznego spawania.
 - Po Recompile w trakcie pracy najpierw cofa się prosto do tyłu, potem buduje dalej.
 
+## Naprawa bazy
+
+Baza (`src/StartShip`) sama zgłasza dronowi uszkodzone bloki. Dajesz tylko `start`: dron naprawia, buduje, a gdy nie ma nic do roboty, czeka w porcie (`dyzur`).
+
+- Naprawa idzie przed budową. Zaczęty blok budowy dron najpierw kończy.
+- Przy kilku dronach naprawia jeden, pierwszy ten, który nie buduje.
+- Gdy baza ruszy, zacznie się obracać albo zamilknie na 5 s, dron wycofuje się prosto od bloku i wraca do portu.
+- Złom z naprawy zostawia w bazie.
+- `dock` i `stop` kończą dyżur.
+
 ## Dziennik w Custom Data
 
 Dron zapisuje w Custom Data swojego bloku programowalnego ostatnie 80 zdarzeń: komendy, zmiany stanu, powody powrotu i błędy skryptu. Zapis przetrwa Recompile. Własny tekst trzymaj nad linią `=== DZIENNIK DRONA ===`, skrypt go nie rusza.

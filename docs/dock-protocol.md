@@ -4,6 +4,31 @@ Instrukcja dla agenta, który pisze skrypt statku dokującego (koparka, cysterna
 
 Cel: statek pyta bazę o wolny connector i dostaje jego pozycję. Gracz niczego nie taguje i **nie dokuje ręcznie, żeby sparować statki**.
 
+Każdy statek tego samego właściciela albo frakcji, który zapyta, dostaje własny port. Statku bez skryptu baza nie zna: to statek odzywa się pierwszy. Naraz baza obsługuje 12 statków i dronów, miejsce zwalnia się po 10 min ciszy.
+
+## Najkrócej: gotowy moduł radia
+
+`src/Modules/DockRadio.cs` załatwia całą rozmowę z bazą. Twój skrypt ma tylko lecieć. Nie pisz radia od nowa.
+
+1. W `.csproj` statku, obok `Program.cs`: `<Compile Include="..\Modules\DockRadio.cs" />`. Klasa w `Program.cs`: `public partial class Program : MyGridProgram`. `tools/pbmin.py` sam sklei oba pliki.
+2. W `Program()`: `DockRadioLoad(...)` z tekstem zapisanym w `Storage`, potem `DockRadioStart(connector)`. W `Save()` zapisz `DockRadioSave()`.
+3. W każdym `Main()`, jeden raz: `DockRadioTick(chce, wKorytarzu, tenSamObrot)`. Działa przy `Update10`, w locie w korytarzu też wystarcza.
+4. Leć według pól niżej, w kolejności z rozdziałów `Dokowanie` i `Odlot`.
+
+| Z modułu | Znaczenie |
+|---|---|
+| `DockHasPort` | znam port i słyszę bazę. Gdy `false`, pozostałych pól nie używaj |
+| `DockGo` | zgoda, port sprawny, korytarz wolny: możesz wejść w korytarz albo odpiąć się. Gaśnie po 3 s ciszy, wtedy się cofnij |
+| `DockPortNow()` | czoło portu w tej chwili, `Forward` = na zewnątrz. Ruch bazy między wiadomościami jest już doliczony |
+| `DockSpeed`, `DockBall`, `DockBallR` | prędkość portu; kula bazy, którą omijasz |
+| `DockRadioText()` | jedna linia na panel. Statkowi latanemu ręcznie wystarczy ona sama: pokazuje odległość do portu i `ZGODA` |
+
+Moduł sam włącza anteny statku i ustawia im 2000 m, także przy Recompile (`DockRadioRange = 0` wyłącza). Czyta `IGC.UnicastListener`: jeśli skrypt sam z niego korzysta, przekazuj mu wiadomości przez `DockRadioHear(m)` przed wywołaniem `DockRadioTick`.
+
+Reszta opisuje sam protokół: potrzebna, gdy moduł nie pasuje, oraz do lotu.
+
+## Zasady
+
 Zmieniaj tylko skrypt swojego statku. Baza (`src/StartShip/Program.cs`, metody `Dock...` i `Drone...`) już to obsługuje. Kanału `PaoloWelder` nie używaj, jest dla dronów spawających. Wzór lotu i dokowania: `src/WelderDrone/Program.cs` (`Listen`, `Corridor`, `StandDist`, `Magnet`). Ograniczenia kompilatora gry (C# 6) i komendy budowania są w `CLAUDE.md`.
 
 ## Pytanie: statek -> baza
@@ -21,6 +46,7 @@ Zmieniaj tylko skrypt swojego statku. Baza (`src/StartShip/Program.cs`, metody `
 | Item5 | połowa szerokości statku w m, mierzona od osi connectora do najdalszego bloku na boki, przy dowolnym obrocie |
 | Item6 | długość statku w m, od czoła connectora do tyłu |
 
+- Flagi `8` i `16` są zajęte przez drony spawające, nie używaj ich.
 - Flagi `1` nie wysyłaj, gdy tylko stoisz w porcie. Lata jeden statek naraz, więc blokujesz innych.
 - Zgodę dostaniesz dopiero, gdy Item2 i Item3 są z odpowiedzi tej bazy. Pierwsza odpowiedź tylko je podaje.
 - Flagę `4` wysyłaj tylko, gdy naprawdę pamiętasz obrót. Baza pomija wtedy bloki stojące obok wylotu.
@@ -70,7 +96,7 @@ W korytarzu trzymaj się portu, do którego wchodzisz, nawet gdy przyjdzie id in
 - Antena włączona, `EnableBroadcasting = true`, zasięg 2000 m, ustawiane na starcie i przy Recompile.
 - Oba PB muszą mieć tego samego właściciela albo frakcję, inaczej gra nie dostarczy wiadomości.
 - Baza nie widzi statków, które tylko latają albo stoją obok. Zgoda nie znaczy, że droga jest wolna od nich.
-- Zgody nie ma, gdy gracz steruje bazą, bazą leci blok AI albo kolej ma inny statek. Kolej bez wejścia w korytarz przepada po 2 min.
+- Zgody nie ma, gdy gracz steruje bazą, bazą leci blok AI, kolej ma inny statek albo dron właśnie naprawia bazę. Kolej bez wejścia w korytarz przepada po 2 min.
 - Panel PB bazy pokazuje `Port dla <statek>: ...` z powodem czekania.
 
 ## Gotowe, gdy

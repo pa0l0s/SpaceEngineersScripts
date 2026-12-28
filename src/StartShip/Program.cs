@@ -12,7 +12,7 @@ using VRageMath;
 
 namespace ScriptingClass
 {
-    public class Program : MyGridProgram
+    public partial class Program : MyGridProgram
     {
         /// Copy code from here
 
@@ -158,6 +158,7 @@ namespace ScriptingClass
             bool slow = _run % 6 == 0 || _text.Length == 0;
             if (slow) { AwayTick(); FleeTick(); }   // before AimTick: it may change the sun mode
             if (DronePort || DockPort) DockTick();
+            ServiceTick();                          // src/Modules/Service.cs
             if (_on) AimTick();
             if (CabinControl) CabinTick();
 
@@ -165,6 +166,7 @@ namespace ScriptingClass
             else if (arg.Length > 0) BuildText();   // answer at once: a second "gora" would switch it off again
             Echo(_text);
             if (DronePort || DockPort) Echo(DockText());
+            string fix = FixText(); if (fix.Length > 0) Echo(fix);
             Echo("Runtime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
         }
 
@@ -1331,7 +1333,7 @@ namespace ScriptingClass
         // The ship must not turn: somebody asks, or is in front of a port, even one that is gone.
         bool DroneStays()
         {
-            for (int i = 0; i < _docks.Count; i++) if (DockAsks(_docks[i]) || DockWay(_docks[i])) return true;
+            for (int i = 0; i < _docks.Count; i++) if (DockAsks(_docks[i]) || DockWay(_docks[i]) || DockFix(_docks[i])) return true;
             return false;
         }
 
@@ -1544,7 +1546,7 @@ namespace ScriptingClass
             public bool Drone;                 // a welder drone: talks on DroneChannel
             public double Half, Len;           // m: half of the width across the connector, length behind it
             public IMyShipConnector P;         // given to it
-            public double Heard, Since, Ask = -1e9, Way = -1e9, Sent = -1e9, Check = -1e9, ScanT = -1e9;
+            public double Heard, Since, Ask = -1e9, Way = -1e9, Fix = -1e9, Sent = -1e9, Check = -1e9, ScanT = -1e9;
             public int Scan = -1;
             public bool Shut;
             public IMyShipConnector Spare;     // free, but kept for a drone that is away
@@ -1561,6 +1563,7 @@ namespace ScriptingClass
 
         bool DockAsks(Dock s) { return s.P != null && _time - s.Ask < 5; }
         bool DockWay(Dock s) { return _time - s.Way < 5; }
+        bool DockFix(Dock s) { return _time - s.Fix < 5; }     // a drone that flies close to this ship to repair it
 
         void DockTick()
         {
@@ -1594,7 +1597,13 @@ namespace ScriptingClass
                 if (s.P == null || s.P.Closed) { IGC.SendUnicastMessage(s.Src, (s.Drone ? DroneChannel : DockChannel) + ".port", NoPort()); continue; }
                 bool docked = DroneHost(s.Con) != null, works = s.P.IsWorking && (docked || DroneFits(s.P) && !DockTaken(s.P, s)), ok = false;
                 s.No = !DockAsks(s) ? "" : BaseNo(s.P);
-                if (DockAsks(s) && s.No.Length == 0)
+                if (DockFix(s))
+                {
+                    // It holds the turn all the time: nobody docks while it is beside the ship.
+                    s.No = BaseNo(s.P);
+                    if (s.No.Length == 0) { DockTurn(s.Con, true); if (_turn == s.Con) ok = true; else s.No = "inny statek dokuje"; }
+                }
+                else if (DockAsks(s) && s.No.Length == 0)
                 {
                     // In front of the port it needs the consent also to back out: B0..B1 tell it where it is blocked.
                     if (!works) s.No = "port nie nadaje sie";
@@ -1606,7 +1615,7 @@ namespace ScriptingClass
             }
         }
 
-        // f: 1 = wants to dock or leave, 2 = is in front of the port, 4 = has stood there; 8 alone = known is one of the ports where it has stood.
+        // f: 1 = wants to dock or leave, 2 = is in front of the port, 4 = has stood there, 16 = repairs this ship; 8 alone = known is one of the ports where it has stood.
         void DockHear(bool drone, long src, long con, long home, long known, int f, double half, double len)
         {
             bool mine = home == Me.EntityId;
@@ -1632,6 +1641,7 @@ namespace ScriptingClass
             // It does not know any more how it was turned there: then the blocks beside the lane count again.
             else if ((f & 1) != 0 && host == null && s.Been.Remove(known)) s.Check = -1e9;
             s.Way = mine && (f & 2) != 0 ? _time : -1e9;
+            s.Fix = mine && (f & 16) != 0 ? _time : -1e9;
             if (mine && (f & 1) != 0 && s.P != null && s.P.EntityId == known) { if (_time - s.Ask > 5) s.Since = _time; s.Ask = _time; }
             else s.Ask = -1e9;
         }
@@ -1724,7 +1734,7 @@ namespace ScriptingClass
                 t += (i > 0 ? "\n" : "") + "Port dla " + s.Name + ": ";
                 if (_time - s.Heard > 60) t += "milczy od " + ((_time - s.Heard) / 60).ToString("0") + " min";
                 else if (s.P == null || s.P.Closed) t += "brak wolnego" + s.Why;
-                else t += s.P.CustomName + (DroneHost(s.Con) != null ? ", w porcie" : s.Shut ? ", WYLOT ZASLONIETY" + s.Why : "") + (!DockAsks(s) ? "" : s.No.Length > 0 ? ", czeka: " + s.No : ", ma zgode");
+                else t += s.P.CustomName + (DroneHost(s.Con) != null ? ", w porcie" : s.Shut ? ", WYLOT ZASLONIETY" + s.Why : "") + (DockFix(s) ? s.No.Length > 0 ? ", naprawa czeka: " + s.No : ", naprawia statek" : !DockAsks(s) ? "" : s.No.Length > 0 ? ", czeka: " + s.No : ", ma zgode");
             }
             if (DronePort && !drone) t += (t.Length > 0 ? "\n" : "") + "Port drona: nie slysze drona na " + DroneChannel + ": sprawdz, czy ma nowy skrypt, dziala, ma antene i tego samego wlasciciela";
             return t;
