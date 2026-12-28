@@ -940,6 +940,8 @@ namespace ScriptingClass
         Vector3D _site;                                 // what it works on: sphere around the station and the whole ship to be built, or around the ship to be repaired
         Vector3I _lo, _hi, _cell, _side;                // cells taken now; the block to weld and the side it is reached from
         int _left, _count, _block = -1, _state, _level;   // _state as in WelderDroneBase: 0 missing, 1 armour that stands, 2 unfinished, 3 done
+        const double FlatDeep = WeldGap + BallIn + 1.2;         // m in from the usual place: the middle of the cell
+        double _flatT, _holdT;
         double _deep, _atDeep;                          // m further in once it stands: the model of a camera or a turret begins far behind the edge of its cells
         bool _ready;                                    // the ship is finished
         bool _shift, _turn = true;                      // the station lets one drone build at a time; it is this one
@@ -1229,7 +1231,7 @@ namespace ScriptingClass
 
                 case Ph.Work:
                     Aim(f, _up);
-                    Drive(f * (_atDeep > 0 ? MathHelper.Clamp(-d, -0.4, 0.4) : MathHelper.Clamp(-d * 0.6, -0.15, 0.15)) + side + sv - _v);
+                    Drive(f * (_atDeep > 0 || _creep > WeldGap ? MathHelper.Clamp(-d, -0.4, 0.4) : MathHelper.Clamp(-d * 0.6, -0.15, 0.15)) + side + sv - _v);
                     Weld(true);
                     Report(_at, 1, true);
                     if (_home.Length > 0) { Phase(Ph.Out); break; }
@@ -1281,9 +1283,19 @@ namespace ScriptingClass
             bool some = _need.Count == 0;
             for (int i = 0; i < _need.Count && !some; i++) some = Have(_need[i].Part) > 0;
             if (!some) { _home = "po komponenty"; return; }
-            // Its model may fill only a part of the cell: closer, but the tip stays outside the cell.
-            if (_atDeep == 0) _creep = Math.Min(WeldGap - 0.05, _creep + 0.1 * _dt);
-            if (idle > 12) Leave(3);
+            // Its model may fill only a part of the cell (a magnetic plate, a screen, a lamp at the far side): slowly in, until the middle
+            // of the cell is the middle of the working sphere, which then reaches all of it. A model in the way of the drone
+            // is welded long before the drone touches it, and then this stops.
+            if (_atDeep == 0 && _creep < FlatDeep)
+            {
+                if (_creep > WeldGap - 0.1 && _missOff > 0.05 && idle < 40) return;      // straight above the hole first
+                _flatT = _t;
+                // Something holds it up: the block is there, but cannot be welded.
+                if (_missD < 0.35) { _creep = Math.Min(FlatDeep, _creep + 0.2 * _dt); _holdT = _t; }
+                else if (_t - _holdT > 2) Leave(3);
+                return;
+            }
+            if (idle > 12 && _t - _flatT > 4) Leave(3);
         }
 
         // The station still gives the block that is behind it: it may have missed the last report. Said again wherever the drone is, also in the port.

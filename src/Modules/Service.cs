@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using Sandbox.ModAPI.Ingame;
+using Sandbox.ModAPI.Interfaces;
 using VRage;
 using VRage.Game.ModAPI.Ingame;
 using VRageMath;
@@ -16,18 +17,32 @@ namespace ScriptingClass
         // Service: finds the damaged blocks of this ship and asks a welder drone (src/WelderDrone) to repair them.
         // Joined to the script of the ship by tools/pbmin.py. The drone gets the same frames as from the
         // building station (src/WelderDroneBase), on another channel.
-        // The game shows a script only blocks with a terminal: damaged armour and blocks that are gone it cannot see.
+        // The game shows a script only blocks with a terminal: damaged armour that still stands it cannot see.
+        // Blocks that are gone come back with a projector on this ship: its blueprint loaded there, and the list of it
+        // (tools/bplist.py) in the Custom Data of this programmable block. The script moves the projection into place itself.
         // =====================================================================
 
         // ------- CONFIG -------
         static readonly bool RepairAsk = true;     // asks the drone to repair this ship; Ignore in the name keeps a block out
+        static readonly bool Rebuild = true;       // puts back destroyed blocks, when there is a projector and the list
         const double RepairBelow = 0.99;           // share of the integrity below which a block needs repair
         const double RepairScanSec = 10;           // s between two checks of the ship
         const double RepairPartsSec = 300;         // s until a block for which there were no parts is tried again
+        const double RepairWaitSec = 180;          // s that another ship waits for its port until the drone makes way
         const int RepairPerRun = 15;               // blocks checked in one run
         // ----------------------
 
-        class Hurt { public IMyTerminalBlock B; public int Rank; public double Left; }
+        // A block to weld. B: a damaged one; or I: number in the list of the ship, for one that is gone or just put back.
+        class Hurt
+        {
+            public IMyTerminalBlock B; public int I = -1, Rank; public double Left;
+            public Vector3I Min, Max, Pos, Front, Up;
+            public string Type, Sub, Name;
+            public long Id { get { return B != null ? B.EntityId : I; } }
+        }
+
+        // A block of the list. Its cells are those of the ship once _fxZero is added.
+        class Made { public string Type, Sub, Recipe; public Vector3I Pos, Min, Max, Front, Up; public int[] Near; public int S; }     // S: see FixLook
 
         static readonly Vector3I[] FixDirs = { new Vector3I(1, 0, 0), new Vector3I(-1, 0, 0), new Vector3I(0, 1, 0), new Vector3I(0, -1, 0), new Vector3I(0, 0, 1), new Vector3I(0, 0, -1) };
 
@@ -39,7 +54,21 @@ namespace ScriptingClass
         readonly HashSet<IMyCubeGrid> _fxOther = new HashSet<IMyCubeGrid>();   // everything beside the main grid that the drone could hit
         int _fxAt = -1, _fxTry = -1, _fxSide;  // next block to check, -1 = none; next one to find a way to, and from which side
         double _fxScanT = -1e9, _fxBanT, _fxWayT, _fxDoneT = -1;
-        IMyTerminalBlock _fxJob;               // given to the drone
+        Hurt _fxJob;                           // given to the drone
+        readonly List<Made> _fxMade = new List<Made>();
+        readonly HashSet<int> _fxOpen = new HashSet<int>();    // armour begun and not reported as finished: the game does not tell
+        Vector3I _fxZero;                      // cell of the ship where the list begins
+        bool _fxRead, _fxFits, _fxSeen, _fxGrown;              // list read; it matches the ship; checked once; a new block works that Refresh has not seen
+        int _fxAtMade = -1, _fxGone, _fxGoneNew;               // next one to check; how many are gone
+        IMyProjector _fxProj;
+        // The game does not show a script what the projector projects, only how many blocks it misses: that has to be as many as the
+        // script finds missing. Another blueprint with the same number of blocks does not agree.
+        const string Checks = "sprawdzam projekcje";
+        string _fxOdd = Checks;                // "" = they agree
+        int _fxLeft;                           // missing for the projector when the check began
+        double _fxSameT;                       // when they agreed last
+        int _fxWrong;                          // another block stands there: missing for the projector too
+        string _fxErr = "", _fxNoBuild = "";   // the list is bad; why nothing is put back
         Vector3I _fxCell;
         int _fxDir;                            // of FixDirs, from the block to the drone
         long _fxWho;                           // programmable block of the drone that repairs, 0 = none
@@ -54,6 +83,7 @@ namespace ScriptingClass
             FixListen();
             FixJob();
             if (_fxAt >= 0) FixScan();
+            else if (_fxAtMade >= 0) FixMade();
             else if (_fxTry >= 0) FixPick();
             else if (_time - _fxScanT > RepairScanSec) { _fxAt = 0; _fxNew.Clear(); _fxScanT = _time; }
             FixSend();
@@ -81,38 +111,50 @@ namespace ScriptingClass
                 if (d.Item4 == _fxSerial) continue;        // said again
                 _fxSerial = d.Item4;
                 if (_fxJob == null || d.Item2 != FixId(_fxJob)) continue;
+                if (_fxJob.I >= 0) { if (d.Item3 == 1) _fxOpen.Add(_fxJob.I); else if (d.Item3 == 2) _fxOpen.Remove(_fxJob.I); }
                 if (d.Item3 == 3) FixBan();
-                else if (d.Item3 == 4) { _fxLater[_fxJob.EntityId] = _time + RepairPartsSec; FixDrop(); }
+                else if (d.Item3 == 4) { _fxLater[_fxJob.Id] = _time + RepairPartsSec; FixDrop(); }
                 else if (d.Item3 == 2) FixDrop();
             }
         }
 
-        static int FixId(IMyTerminalBlock b) { return (int)(b.EntityId & 0x7fffffff); }
+        static int FixId(Hurt h) { return (int)(h.Id & 0x7fffffff); }
 
         void FixBan()
         {
             int was;
-            _fxBan.TryGetValue(_fxJob.EntityId, out was);
-            _fxBan[_fxJob.EntityId] = was | 1 << _fxDir;
+            _fxBan.TryGetValue(_fxJob.Id, out was);
+            _fxBan[_fxJob.Id] = was | 1 << _fxDir;
             FixDrop();
         }
 
         // The next job comes from a fresh check.
-        void FixDrop() { _fxJob = null; _fxDoneT = -1; _fxTry = _fxAt = -1; _fxScanT = -1e9; }
+        void FixDrop() { _fxJob = null; _fxDoneT = -1; _fxTry = _fxAt = _fxAtMade = -1; _fxScanT = -1e9; }
 
-        IMySlimBlock FixSlim(IMyTerminalBlock b)
+        // null = gone, or armour.
+        IMySlimBlock FixSlim(Hurt h)
         {
-            if (!Ours(b) || b.CubeGrid == null) return null;
-            return b.CubeGrid.GetCubeBlock(b.Position);
+            if (h.B == null) return _pit == null || _pit.Closed ? null : _pit.CubeGrid.GetCubeBlock(h.Pos);
+            if (!Ours(h.B) || h.B.CubeGrid == null) return null;
+            return h.B.CubeGrid.GetCubeBlock(h.B.Position);
+        }
+
+        // Of the drone, as in WelderDroneBase: 0 = gone, 1 = armour, 2 = unfinished, 3 = finished; 4 = something else is there.
+        int FixState(Hurt h)
+        {
+            if (h.I >= 0) return FixLook(_fxMade[h.I]);
+            var s = FixSlim(h);
+            return s == null ? 4 : s.IsFullIntegrity ? 3 : 2;
         }
 
         // Watches the block that is being repaired.
         void FixJob()
         {
             if (_fxJob == null) return;
-            var s = FixSlim(_fxJob);
-            if (s == null) { FixDrop(); return; }
-            if (s.IsFullIntegrity)
+            int s = FixState(_fxJob);
+            // Reported as welded up, or nothing to hang on any more.
+            if (s == 4 || s == 1 && !_fxOpen.Contains(_fxJob.I) && _time - _fxWorkT > 10 || s == 0 && (_fxNoBuild.Length > 0 || !FixHangs(_fxMade[_fxJob.I]))) { FixDrop(); return; }
+            if (s == 3)
             {
                 // The drone sees it in the frames and says so; it may also be gone.
                 if (_fxDoneT < 0) _fxDoneT = _time;
@@ -137,26 +179,213 @@ namespace ScriptingClass
                 if (s == null || s.MaxIntegrity <= 0) continue;
                 double left = (s.BuildIntegrity - s.CurrentDamage) / s.MaxIntegrity;
                 if (left >= RepairBelow) continue;
-                _fxNew.Add(new Hurt { B = b, Left = left, Rank = b is IMyPowerProducer ? 0 : b is IMyThrust || b is IMyGyro ? 1 : b is IMyShipConnector ? 2 : b is IMyRadioAntenna ? 3 : 4 });
+                var o = b.Orientation; string type = b.BlockDefinition.TypeIdString;
+                _fxNew.Add(new Hurt { B = b, Left = left, Rank = FixRank(type) * 2, Min = b.Min, Max = b.Max, Pos = b.Position, Front = Base6Directions.GetIntVector(o.Forward), Up = Base6Directions.GetIntVector(o.Up), Type = type, Sub = b.BlockDefinition.SubtypeId ?? "", Name = b.CustomName });
             }
             if (_fxAt < _tmp.Count) return;
             _fxAt = -1;
+            FixPlan();
+            if (_fxFits) { _fxAtMade = _fxGoneNew = _fxWrong = 0; } else FixSorted();
+        }
+
+        static int FixRank(string type)
+        {
+            return type.EndsWith("_BatteryBlock") || type.EndsWith("Panel") && type.Contains("Solar") || type.EndsWith("_Reactor") || type.EndsWith("Engine") || type.EndsWith("Turbine") ? 0
+                : type.EndsWith("_Thrust") || type.EndsWith("_Gyro") ? 1 : type.EndsWith("_ShipConnector") ? 2 : type.EndsWith("_RadioAntenna") ? 3 : type.EndsWith("_CubeBlock") ? 5 : 4;
+        }
+
+        void FixSorted()
+        {
             var was = _fxList; _fxList = _fxNew; _fxNew = was;
             _fxList.Sort((x, y) => x.Rank != y.Rank ? x.Rank.CompareTo(y.Rank) : x.Left.CompareTo(y.Left));
             // What failed may work later: something in the way is gone.
             if (_fxList.Count == 0 || _time - _fxBanT > 1800) { _fxBan.Clear(); _fxBanT = _time; }
             _fxTry = 0; _fxSide = 0; _fxHandNew = ""; _fxHandsNew = 0;
+            // The rest of the script gets to know the new blocks.
+            if (_fxGrown) { _fxGrown = false; Refresh(); }
         }
+
+        // ---------- blocks that are gone ----------
+
+        // The list, the projector and the place of the projection. Says in _fxNoBuild why nothing can be put back.
+        void FixPlan()
+        {
+            _fxFits = false; _fxGone = Rebuild && _fxSeen ? _fxGone : 0;
+            if (!Rebuild || _pit == null || _pit.Closed) return;
+            if (!_fxRead) { _fxRead = true; try { FixRead(); } catch (Exception) { _fxErr = "lista w Custom Data uszkodzona, wklej ja jeszcze raz"; } }
+            if (_fxErr.Length > 0) _fxMade.Clear();
+            if (_fxMade.Count == 0) return;
+            var g = _pit.CubeGrid;
+            if (!_fxSeen && !FixZero(g)) { _fxErr = "lista w Custom Data jest innego statku"; return; }
+            var was = _fxProj;
+            _fxFits = true; _fxProj = null;
+            IMyProjector any = null;
+            for (int i = 0; i < _tmp.Count; i++)
+            {
+                var p = _tmp[i] as IMyProjector;
+                if (p == null || !Ours(p) || p.CubeGrid != g || p.CustomName.Contains(IgnoreTag)) continue;
+                any = p;
+                if (!p.Enabled) p.Enabled = true;
+                if (p.IsWorking && p.IsProjecting && p.TotalBlocks == _fxMade.Count) { _fxProj = p; break; }
+            }
+            if (_fxProj != was) _fxOdd = Checks;
+            _fxNoBuild = _fxProj != null ? _fxOdd : any == null ? "brak projektora na statku" : !any.IsWorking ? "projektor nie dziala" : !any.IsProjecting ? "wczytaj blueprint statku do projektora"
+                : "projektor ma " + any.TotalBlocks + " blokow, lista " + _fxMade.Count + ": to nie ten sam blueprint";
+            if (_fxProj != null) { FixAlign(); _fxLeft = _fxProj.RemainingBlocks; }
+        }
+
+        void FixRead()
+        {
+            var lines = (Me.CustomData ?? "").Split('\n');
+            string[] parts = null; var kinds = new List<string[]>(); int count = -1, end = -2;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                var f = lines[i].Trim().Split('|');
+                if (f[0] == "WDL1") { count = int.Parse(f[3]); if (f[2] != "Large") count = -3; }
+                else if (count == -1) continue;            // other text before it
+                else if (f[0] == "C") parts = f[1].Split(',');
+                else if (f[0] == "T")
+                {
+                    var q = f[2].Split(','); string t = "";
+                    for (int j = 0; j < q.Length; j++) { var c = q[j].Split('*'); t += (j > 0 ? "," : "") + parts[int.Parse(c[0])] + "*" + c[1]; }
+                    int cut = f[1].IndexOf('/');
+                    kinds.Add(new[] { "MyObjectBuilder_" + f[1].Substring(0, cut), f[1].Substring(cut + 1), t });
+                }
+                else if (f[0] == "B")
+                {
+                    var q = f[1].Split(';'); var k = kinds[int.Parse(q[0])]; var w = q[4].Split(' ');
+                    var n = q[5].Length > 0 ? q[5].Split(',') : new string[0]; var near = new int[n.Length];
+                    for (int j = 0; j < n.Length; j++) near[j] = int.Parse(n[j]);
+                    _fxMade.Add(new Made { Type = k[0], Sub = k[1], Recipe = k[2], Pos = FixVec(q[1]), Min = FixVec(q[2]), Max = FixVec(q[3]), Front = FixWord(w[0]), Up = FixWord(w[1]), Near = near, S = 3 });
+                }
+                else if (f[0] == "E") end = int.Parse(f[1]);
+            }
+            if (count == -1) return;                       // no list, nothing to put back
+            for (int i = 0; i < _fxMade.Count; i++) for (int j = 0; j < _fxMade[i].Near.Length; j++) if (_fxMade[i].Near[j] >= _fxMade.Count) count = -3;
+            if (count != end || count != _fxMade.Count) _fxErr = "lista w Custom Data ucieta albo zla, wklej ja jeszcze raz";
+        }
+
+        static Vector3I FixVec(string s) { var a = s.Split(','); return new Vector3I(int.Parse(a[0]), int.Parse(a[1]), int.Parse(a[2])); }
+        static Vector3I FixWord(string s) { return Base6Directions.GetIntVector((Base6Directions.Direction)Enum.Parse(typeof(Base6Directions.Direction), s)); }
+
+        // A blueprint keeps the axes of the ship, only the beginning is another: the one on which most blocks agree.
+        bool FixZero(IMyCubeGrid g)
+        {
+            var votes = new Dictionary<Vector3I, int>();
+            int best = 0, all = 0;
+            for (int i = 0; i < _tmp.Count; i++)
+            {
+                var b = _tmp[i];
+                if (!Ours(b) || b.CubeGrid != g) continue;
+                all++;
+                string type = b.BlockDefinition.TypeIdString, sub = b.BlockDefinition.SubtypeId ?? "";
+                Vector3I front = Base6Directions.GetIntVector(b.Orientation.Forward);
+                for (int j = 0; j < _fxMade.Count; j++)
+                {
+                    var m = _fxMade[j];
+                    if (m.Sub != sub || m.Type != type || m.Front != front || m.Max - m.Min != b.Max - b.Min) continue;
+                    int n; Vector3I z = b.Min - m.Min;
+                    votes.TryGetValue(z, out n); votes[z] = ++n;
+                    if (n > best) { best = n; _fxZero = z; }
+                }
+            }
+            return best >= 3 && best * 2 > all;
+        }
+
+        // The projection goes exactly over the ship.
+        void FixAlign()
+        {
+            var o = _fxProj.Orientation;
+            Vector3I x = -Base6Directions.GetIntVector(o.Left), y = Base6Directions.GetIntVector(o.Up), z = -Base6Directions.GetIntVector(o.Forward), v = _fxProj.Position - _fxZero;
+            Vector3I off = new Vector3I(FixDot(v, x), FixDot(v, y), FixDot(v, z)), rot = Vector3I.Zero;
+            // Turned back by the way the projector stands: the axes of the ship as the projector sees them.
+            bool found = false;
+            for (int k = 0; k < 64 && !found; k++)
+            {
+                rot = new Vector3I(k % 4 - 1, k / 4 % 4 - 1, k / 16 - 1);
+                var q = Quaternion.CreateFromYawPitchRoll(rot.X * MathHelper.PiOver2, rot.Y * MathHelper.PiOver2, rot.Z * MathHelper.PiOver2);
+                found = true;
+                for (int a = 0; a < 6 && found; a += 2)
+                    found = Vector3I.Round(Vector3.Transform((Vector3)FixDirs[a], q)) == new Vector3I(FixDot(FixDirs[a], x), FixDot(FixDirs[a], y), FixDot(FixDirs[a], z));
+            }
+            if (!found || off == _fxProj.ProjectionOffset && rot == _fxProj.ProjectionRotation) return;
+            if (_fxProj.GetProperty("KeepProjection") != null) _fxProj.SetValueBool("KeepProjection", true);     // otherwise it is gone with the last block
+            _fxProj.ProjectionOffset = off; _fxProj.ProjectionRotation = rot; _fxProj.UpdateOffsetAndRotation();
+            _fxNoBuild = _fxOdd = Checks;
+        }
+
+        static int FixDot(Vector3I a, Vector3I b) { return a.X * b.X + a.Y * b.Y + a.Z * b.Z; }
+
+        int FixLook(Made m)
+        {
+            var g = _pit.CubeGrid;
+            if (!g.CubeExists(m.Pos + _fxZero))
+            {
+                Vector3I v;
+                for (v.X = m.Min.X; v.X <= m.Max.X; v.X++) for (v.Y = m.Min.Y; v.Y <= m.Max.Y; v.Y++) for (v.Z = m.Min.Z; v.Z <= m.Max.Z; v.Z++) if (g.CubeExists(v + _fxZero)) return 4;
+                return 0;
+            }
+            var s = g.GetCubeBlock(m.Pos + _fxZero);
+            if (s == null) return 1;
+            var b = s.FatBlock;
+            if (b == null || b.Min != m.Min + _fxZero || b.Max != m.Max + _fxZero || s.BlockDefinition.TypeIdString != m.Type || (s.BlockDefinition.SubtypeName ?? "") != m.Sub) return 4;
+            return s.IsFullIntegrity ? 3 : 2;
+        }
+
+        bool FixHangs(Made m)
+        {
+            for (int j = 0; j < m.Near.Length; j++) { int s = _fxMade[m.Near[j]].S; if (s > 0 && s < 4) return true; }
+            return false;
+        }
+
+        void FixMade()
+        {
+            for (int n = 0; n < RepairPerRun && _fxAtMade < _fxMade.Count; n++, _fxAtMade++)
+            {
+                var m = _fxMade[_fxAtMade];
+                int was = m.S;
+                m.S = FixLook(m);
+                if (m.S == 0) _fxGoneNew++; else if (m.S == 4) _fxWrong++;
+                // The welder reaches the neighbours too: armour that turned up may be a bare frame.
+                if (_fxSeen && was == 0 && m.S == 1) _fxOpen.Add(_fxAtMade);
+                if (m.S != 1) _fxOpen.Remove(_fxAtMade);
+                if (m.S != 2 && !(m.S == 3 && was != 3)) continue;
+                bool known = _tmp.IndexOf(_pit.CubeGrid.GetCubeBlock(m.Pos + _fxZero).FatBlock as IMyTerminalBlock) >= 0;
+                if (m.S == 3) { if (!known) _fxGrown = true; }
+                else if (!known) FixAdd(_fxAtMade, -1);
+            }
+            if (_fxAtMade < _fxMade.Count) return;
+            _fxAtMade = -1; _fxSeen = true; _fxGone = _fxGoneNew;
+            // The projector counts every now and then, not at once: only a number that stood still counts, and an error only when it stays.
+            if (_fxProj != null && !_fxProj.Closed && _fxProj.RemainingBlocks == _fxLeft)
+            {
+                if (_fxLeft == _fxGone + _fxWrong) { _fxOdd = ""; _fxSameT = _time; }
+                else if (_time - _fxSameT > 25) _fxOdd = "projektorowi brakuje " + _fxLeft + " blokow, skryptowi " + (_fxGone + _fxWrong) + ": w projektorze i na liscie musi byc ten sam blueprint";
+                _fxNoBuild = _fxOdd;
+            }
+            foreach (int i in _fxOpen) FixAdd(i, -1);
+            if (_fxNoBuild.Length == 0) for (int i = 0; i < _fxMade.Count; i++) if (_fxMade[i].S == 0 && FixHangs(_fxMade[i])) FixAdd(i, FixRank(_fxMade[i].Type) * 2 + 1);
+            FixSorted();
+        }
+
+        // Rank -1: what is begun is finished first.
+        void FixAdd(int i, int rank)
+        {
+            var m = _fxMade[i];
+            _fxNew.Add(new Hurt { I = i, Rank = rank, Left = i, Min = m.Min + _fxZero, Max = m.Max + _fxZero, Pos = m.Pos + _fxZero, Front = m.Front, Up = m.Up, Type = m.Type, Sub = m.Sub, Name = m.Sub.Length > 0 ? m.Sub : m.Type.Substring(16) });
+        }
+
+        // ---------- the way ----------
 
         // One side of one block a run. Two rounds: the sides where the drone has room, then holes one block deep, where only the welder fits in.
         void FixPick()
         {
             if (_fxTry >= _fxList.Count) { _fxTry = -1; _fxHand = _fxHandNew; _fxHands = _fxHandsNew; return; }
-            var b = _fxList[_fxTry].B;
+            var b = _fxList[_fxTry];
             Vector3I c;
             double until;
-            if (b != _fxJob && _fxLater.TryGetValue(b.EntityId, out until) && _time < until) { FixHand(b, " (brak czesci)"); return; }
-            bool mine = b == _fxJob;                // it has its way
+            if (_fxLater.TryGetValue(b.Id, out until) && _time < until) { FixHand(b, " (brak czesci)"); return; }
+            bool mine = _fxJob != null && b.Id == _fxJob.Id;                // it has its way
             if (!mine && FixWay(b, _fxSide % 6, _fxSide > 5, out c))
             {
                 if (_fxJob == null) { _fxJob = b; _fxDir = _fxSide % 6; _fxCell = c; _fxWayT = _time; _fxDoneT = -1; }
@@ -167,30 +396,31 @@ namespace ScriptingClass
             _fxSide = 0; _fxTry++;
         }
 
-        void FixHand(IMyTerminalBlock b, string why)
+        void FixHand(Hurt b, string why)
         {
-            if (++_fxHandsNew < 5) _fxHandNew += (_fxHandsNew > 1 ? ", " : "") + b.CustomName + why;
+            if (++_fxHandsNew < 5) _fxHandNew += (_fxHandsNew > 1 ? ", " : "") + b.Name + why;
             _fxSide = 0; _fxTry++;
         }
 
         // Is there a free way for the drone from this side? cell: the one to weld.
-        bool FixWay(IMyTerminalBlock b, int d, bool hole, out Vector3I cell)
+        bool FixWay(Hurt b, int d, bool hole, out Vector3I cell)
         {
             cell = Vector3I.Zero;
-            var g = b.Closed ? null : b.CubeGrid;
-            if (g == null || !Ours(b) || _pit == null || _pit.Closed || g != _pit.CubeGrid || g.GridSizeEnum != VRage.Game.MyCubeSize.Large) return false;
+            if (_pit == null || _pit.Closed) return false;
+            var g = _pit.CubeGrid;
+            if (b.B != null && (!Ours(b.B) || b.B.CubeGrid != g) || g.GridSizeEnum != VRage.Game.MyCubeSize.Large) return false;
             int ban;
-            if (_fxBan.TryGetValue(b.EntityId, out ban) && (ban >> d & 1) != 0) return false;
-            Vector3I dir = FixDirs[d], front = Base6Directions.GetIntVector(b.Orientation.Forward);
-            string type = b.BlockDefinition.TypeIdString;
+            if (_fxBan.TryGetValue(b.Id, out ban) && (ban >> d & 1) != 0) return false;
+            Vector3I dir = FixDirs[d];
+            string type = b.Type;
             // Not into the flame of a thruster; the head of a drill is a separate part.
-            if (dir == front && (b is IMyThrust || type.EndsWith("_Drill"))) return false;
+            if (dir == b.Front && (type.EndsWith("_Thrust") || type.EndsWith("_Drill"))) return false;
             int deep = FixDeep(b);
             if (deep > 0)
             {
                 bool cam = type.EndsWith("_CameraBlock");
-                if (dir != (cam ? front : Base6Directions.GetIntVector(b.Orientation.Up))) return false;
-                cell = cam ? b.Position : (b.Min + b.Max) / 2 + dir;
+                if (dir != (cam ? b.Front : b.Up)) return false;
+                cell = cam ? b.Pos : (b.Min + b.Max) / 2 + dir;
                 return FixFree(g, cell, d, hole);
             }
             // The middle of the side first, the corners last.
@@ -203,9 +433,9 @@ namespace ScriptingClass
         }
 
         // How much deeper the drone has to go, in 10 cm: the same as in WelderDroneBase.Deep.
-        static int FixDeep(IMyTerminalBlock b)
+        static int FixDeep(Hurt b)
         {
-            string type = b.BlockDefinition.TypeIdString, sub = b.BlockDefinition.SubtypeId ?? "";
+            string type = b.Type, sub = b.Sub;
             if (type.EndsWith("_CameraBlock")) return 21;
             if (b.Max - b.Min != new Vector3I(2)) return 0;
             return type.EndsWith("_LargeGatlingTurret") ? sub == "" ? 31 : 23 : type.EndsWith("_LargeMissileTurret") && sub == "" ? 23 : 0;
@@ -249,7 +479,18 @@ namespace ScriptingClass
         string FixNo()
         {
             if (_pit == null || _pit.Closed || !_pit.IsFunctional) return "brak sprawnego kokpitu";
-            return PilotInput() ? "sterujesz statkiem" : Fleeing() ? "leci blok AI" : _pit.GetShipSpeed() > 0.5 ? "statek sie rusza" : "";
+            return PilotInput() ? "sterujesz statkiem" : Fleeing() ? "leci blok AI" : _pit.GetShipSpeed() > 0.5 ? "statek sie rusza" : FixGuest() ? "przepuszczam statek do portu" : "";
+        }
+
+        // The drone holds the turn of the port while it repairs. After 3 min another ship may dock or leave first.
+        bool FixGuest()
+        {
+            for (int i = 0; i < _docks.Count; i++)
+            {
+                var s = _docks[i];
+                if (!s.Drone && DockAsks(s) && (s.No == OtherDocks && _time - s.Since > RepairWaitSec || _turn == s.Con)) return true;
+            }
+            return false;
         }
 
         // The text is that of WelderDroneBase.Send, with this programmable block at the end.
@@ -260,7 +501,7 @@ namespace ScriptingClass
             var g = _pit.CubeGrid;
             string no = FixNo();
             var sb = new StringBuilder("W1|");
-            sb.Append(_fxList.Count).Append('|').Append(_tmp.Count).Append("|0|").Append(no).Append('|');
+            sb.Append(Math.Max(_fxList.Count, _fxGone)).Append('|').Append(_tmp.Count).Append("|0|").Append(no).Append('|');
             Vector3I lo = g.Min, hi = g.Max;
             if (_fxJob != null)
             {
@@ -275,12 +516,13 @@ namespace ScriptingClass
             }
             FixPut(sb, lo).Append(','); FixPut(sb, hi).Append('|');
             FixPut(sb, lo).Append(','); FixPut(sb, hi).Append('|');
-            var s = _fxJob != null && no.Length == 0 ? FixSlim(_fxJob) : null;
-            if (s != null)
+            int st = _fxJob != null && no.Length == 0 ? FixState(_fxJob) : 4;
+            if (st < 4)
             {
-                sb.Append(FixId(_fxJob)).Append(';'); FixPut(sb, _fxCell).Append(';'); FixPut(sb, FixDirs[_fxDir]).Append(';').Append(s.IsFullIntegrity ? 3 : 2).Append(';');
-                sb.Append((int)((s.BuildIntegrity - s.CurrentDamage) / s.MaxIntegrity * 1000)).Append(';').Append(_fxJob.CustomName.Replace('|', ' ').Replace(';', ' ')).Append(';');
-                FixParts(sb, s);
+                sb.Append(FixId(_fxJob)).Append(';'); FixPut(sb, _fxCell).Append(';'); FixPut(sb, FixDirs[_fxDir]).Append(';').Append(st).Append(';');
+                var s = st > 1 ? FixSlim(_fxJob) : null;
+                sb.Append(s != null ? (int)((s.BuildIntegrity - s.CurrentDamage) / s.MaxIntegrity * 1000) : 0).Append(';').Append(_fxJob.Name.Replace('|', ' ').Replace(';', ' ')).Append(';');
+                FixParts(sb, s, _fxJob);
                 int deep = FixDeep(_fxJob);
                 if (deep > 0) sb.Append(';').Append(deep);
             }
@@ -288,9 +530,9 @@ namespace ScriptingClass
             // Parts for the next blocks.
             for (int i = 0, n = 0; i < _fxList.Count && n < 10; i++)
             {
-                if (_fxList[i].B == _fxJob) continue;
-                var t = FixSlim(_fxList[i].B);
-                if (t != null) { if (n++ > 0) sb.Append(';'); FixParts(sb, t); }
+                if (_fxJob != null && _fxList[i].Id == _fxJob.Id) continue;
+                var t = FixSlim(_fxList[i]);
+                if (t != null || _fxList[i].I >= 0) { if (n++ > 0) sb.Append(';'); FixParts(sb, t, _fxList[i]); }
             }
             sb.Append('|').Append(_fxWho).Append('|').Append(Me.EntityId);
             IGC.SendBroadcastMessage(DroneChannel + ".fix", new MyTuple<MatrixD, string>(g.WorldMatrix, sb.ToString()));
@@ -298,8 +540,9 @@ namespace ScriptingClass
 
         static StringBuilder FixPut(StringBuilder sb, Vector3I v) { return sb.Append(v.X).Append(',').Append(v.Y).Append(',').Append(v.Z); }
 
-        void FixParts(StringBuilder sb, IMySlimBlock s)
+        void FixParts(StringBuilder sb, IMySlimBlock s, Hurt h)
         {
+            if (s == null) { if (h.I >= 0) sb.Append(_fxMade[h.I].Recipe); return; }
             _fxNeed.Clear(); s.GetMissingComponents(_fxNeed);
             bool first = true;
             foreach (var k in _fxNeed) if (k.Value > 0) { sb.Append(first ? "" : ",").Append(k.Key).Append('*').Append(k.Value); first = false; }
@@ -311,8 +554,10 @@ namespace ScriptingClass
         string FixText()
         {
             if (!RepairAsk || !DronePort) return "";
-            string t = _fxList.Count == 0 ? "" : "Naprawa: uszkodzone " + _fxList.Count, no = FixNo();
-            if (_fxJob != null) t += "\n  " + (_fxJob.Closed ? "?" : _fxJob.CustomName) + (_time - _fxWorkT < 10 ? ", dron spawa" : no.Length > 0 ? ", czeka: " + no : FixTurns() ? ", statek sie obraca" : _fxWho != 0 && _time - _fxWhoT < 60 ? ", dron w drodze albo laduje czesci" : ", czeka na drona (komenda start w dronie)");
+            string t = _fxList.Count == 0 ? "" : "Naprawa: do zespawania " + _fxList.Count, no = FixNo();
+            if (_fxJob != null) t += "\n  " + _fxJob.Name + (_time - _fxWorkT < 10 ? ", dron spawa" : no.Length > 0 ? ", czeka: " + no : FixTurns() ? ", statek sie obraca" : _fxWho != 0 && _time - _fxWhoT < 60 ? ", dron w drodze albo laduje czesci" : ", czeka na drona (komenda start w dronie)");
+            if (Rebuild && _fxErr.Length > 0) t += "\nOdbudowa: " + _fxErr;
+            else if (_fxGone > 0 || _fxNoBuild.Length > 0 && _fxNoBuild == _fxOdd && _fxOdd != Checks) t += "\nZniszczone: " + _fxGone + (_fxNoBuild.Length > 0 ? ", " + _fxNoBuild : _fxJob == null && _fxSeen && _fxHands == 0 && _fxList.Count == 0 ? ", nie maja sie na czym trzymac" : "");
             if (_fxHands > 0) t += "\nDo naprawy recznie: " + _fxHand + (_fxHands > 4 ? " i " + (_fxHands - 4) + " wiecej" : "");
             return t.TrimStart('\n');
         }

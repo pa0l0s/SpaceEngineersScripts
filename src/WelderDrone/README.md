@@ -90,6 +90,8 @@ Ruch klawiszem albo myszą podczas sterowania przez Remote Control też przejmuj
 
 Baza (`src/StartShip`) sama zgłasza dronowi uszkodzone bloki. Dajesz tylko `start`: dron naprawia, buduje, a gdy nie ma nic do roboty, czeka w porcie (`dyzur`).
 
+- Płaskie bloki (płyta magnetyczna, LCD, lampa, przycisk) leżą w głębi kratki. Gdy spawanie nie idzie, dron powoli wsuwa się do jej środka.
+- Zniszczone bloki stawia od nowa, gdy statek ma projektor: patrz README bazy.
 - Naprawa idzie przed budową. Zaczęty blok budowy dron najpierw kończy.
 - Przy kilku dronach naprawia jeden, pierwszy ten, który nie buduje.
 - Gdy baza ruszy, zacznie się obracać albo zamilknie na 5 s, dron wycofuje się prosto od bloku i wraca do portu.

@@ -5,8 +5,8 @@ drops comments, line breaks and spaces that C# does not need (string and
 char literals are kept as they are). Comments inside the "// ------- CONFIG -------" block
 stay, so the settings remain explained in game. The result goes to the
 clipboard (Windows) and to <script>.min.cs next to the source file.
-Fields named _like_this get short names (_a, _b, ... most used first);
---no-rename keeps them.
+Fields named _like_this and the methods of the script get short names (_a, _b,
+... most used first); --no-rename keeps them.
 
 Modules: a script may be a "partial class Program" in several files. Every
 other file that the .csproj next to the script compiles and that has the same
@@ -128,12 +128,46 @@ def code_parts(kind, t):
     return []
 
 
+METHOD = re.compile(r"([\w>\]])\s+([A-Za-z]\w*)\s*\(|([>\]])([A-Za-z]\w*)\s*\(")
+WORD = re.compile(r"\w+$")
+NOT_TYPES = {"return", "new", "else", "in", "out", "ref", "throw", "case", "await", "is", "as", "do", "public", "private", "protected",
+             "internal", "static"}
+# The game calls these, or they implement something of the framework.
+KEEP = {"Program", "Main", "Save", "ToString", "Equals", "GetHashCode", "Compare", "CompareTo", "Dispose", "GetEnumerator", "MoveNext",
+        "Reset"}
+
+
+def script_methods(spans):
+    """Methods that the script declares and never calls as obj.Name (that could be a member of the API)."""
+    code = "".join(t if kind == "code" else '""' for kind, t in spans)
+    found = set()
+    for m in METHOD.finditer(code):
+        name = m.group(2) or m.group(4)
+        before = WORD.search(code, 0, m.end(1)) if m.group(2) else None
+        if name in KEEP or name.startswith("_") or before and before.group(0) in NOT_TYPES:
+            continue
+        # override: the name belongs to the base class; public: it may implement an interface.
+        start = max(code.rfind(ch, 0, m.start()) for ch in ";{}") + 1
+        if re.search(r"\b(override|public)\b", code[start:m.end()]):
+            continue
+        i, depth = m.end(), 1
+        while i < len(code) and depth:
+            depth += {"(": 1, ")": -1}.get(code[i], 0)
+            i += 1
+        if re.match(r"\s*(\{|=>)", code[i:i + 40]):
+            found.add(name)
+    inside = " ".join(p for kind, t in spans for p in code_parts(kind, t))
+    return {n for n in found if not re.search(r"\.\s*%s\b" % n, inside)}
+
+
 def rename_fields(src):
     spans = list(code_spans(src))
+    methods = script_methods(spans)
+    field = re.compile("|".join([FIELD.pattern] + [r"(?<![\w.])%s(?!\w)" % n for n in sorted(methods)]))
     count, dotted = collections.Counter(), set()
     for kind, t in spans:
         for part in code_parts(kind, t):
-            count.update(FIELD.findall(part))
+            count.update(field.findall(part))
             dotted.update(DOTTED.findall(part))
     # A name reached as obj._x may be a member of another class (or the API): keep it,
     # and never hand its spelling to another field.
@@ -141,7 +175,7 @@ def rename_fields(src):
     new = {}
     for old, _ in count.most_common():
         new[old] = old if old in dotted else next(names)
-    sub = lambda t: FIELD.sub(lambda m: new[m.group(0)], t)
+    sub = lambda t: field.sub(lambda m: new[m.group(0)], t)
     out = []
     for kind, t in spans:
         if kind == "code":

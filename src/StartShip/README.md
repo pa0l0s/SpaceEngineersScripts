@@ -117,15 +117,32 @@ Statek sam znajduje swoje uszkodzone bloki i prosi drona z `src/WelderDrone` o n
 
 - Sprawdza bloki co 10 s, po kawałku. Kolejność: zasilanie, silniki i żyroskopy, connectory, anteny, reszta. Zadrapania poniżej 1% pomija, tak jak bloki z `Ignore` w nazwie.
 - Dron przylatuje tylko, gdy statek stoi. Gdy ruszysz albo siądziesz za sterami i zaczniesz lecieć, dron cofa się i wraca do portu.
-- Podczas naprawy statek nie obraca się do słońca, a inne statki czekają z dokowaniem.
-- Panel PB: `Naprawa: uszkodzone 3`, pod spodem blok i co robi dron. `Do naprawy recznie: ...` = dron nie ma tam jak wlecieć (blok w środku, zasłonięty przez zadokowany statek, na rotorze albo tłoku) albo brakuje części. Bez części próbuje znowu co 5 min.
-- **Pancerza i bloków całkiem zniszczonych gra nie pokazuje skryptowi.** Te naprawiasz sam.
+- Podczas naprawy statek nie obraca się do słońca, a inne statki czekają z dokowaniem. Gdy któryś czeka 3 minuty (`RepairWaitSec`), dron robi przerwę i go wpuszcza.
+- Panel PB: `Naprawa: do zespawania 3`, pod spodem blok i co robi dron. `Do naprawy recznie: ...` = dron nie ma tam jak wlecieć (blok w środku, zasłonięty przez zadokowany statek, na rotorze albo tłoku) albo brakuje części. Bez części próbuje znowu co 5 min.
+- **Uszkodzonego pancerza, który jeszcze stoi, gra nie pokazuje skryptowi.** Ten naprawiasz sam.
 - `RepairAsk = false` wyłącza całość.
+
+### Odbudowa zniszczonych bloków
+
+Dron stawia od nowa bloki, których już nie ma, także pancerz. Potrzebuje projektora na statku.
+
+1. Postaw projektor na głównym gridzie statku (tym z kokpitem). Odepnij zadokowane statki i zapisz blueprint sprawnego statku (Ctrl+B).
+2. Wczytaj ten blueprint do projektora. Przesunięcie i obrót skrypt ustawi sam.
+3. `python tools/bplist.py "<nazwa blueprintu>"` i wklej schowek do Custom Data **PB statku**. Recompile.
+
+- Panel PB: `Zniszczone: 4` i powód, jeśli dron nie może budować. Pusto = wszystko stoi.
+- Najpierw kończy zaczęte bloki, potem według ważności jak przy naprawie. Pancerz na końcu.
+- Blok zdjęty celowo też wróci. Po przebudowie statku zrób nowy blueprint i nową listę albo ustaw `Rebuild = false`.
+- Projektora i PB dron nie odbuduje, gdy zginą: bez nich nie ma projekcji ani skryptu. Osobnych gridów na rotorach i tłokach też nie.
+- Po Recompile w trakcie spawania pancerza jedna płyta może zostać niedospawana, bo gra nie mówi, czy pancerz jest gotowy.
 
 ### Porty dla innych statków
 
 Baza podaje wolny port każdemu statkowi Twojemu albo z Twojej frakcji, którego skrypt pyta na kanale `PaoloDock` (razem z dronami najwyżej 12). Gotowy moduł radia dla takiego statku: `src/Modules/DockRadio.cs`, instrukcja dla agenta albo autora skryptu: [docs/dock-protocol.md](../../docs/dock-protocol.md).
 
+- Koparka `Minerek` z [SEAI](https://github.com/Zbig281/SEAI) używa tego samego protokołu: działa z tą bazą bez zmian, `DockChannel` po obu stronach to `PaoloDock`.
+- `DockCheckClearance = false`: innym statkom skrypt nie odmawia portu przez zasłonięty wylot, bo zgrubny obrys odrzucał też dobre porty. Prześwit sprawdzasz sam. Drony spawające mają tę kontrolę zawsze.
+- **Ekran portów:** panel LCD z `[SEAI] DOK` w nazwie, na tym samym gridzie co PB. Pokazuje, kto stoi w porcie, kto podchodzi, kto czeka i dlaczego. Nowy panel skrypt znajduje w ciągu 10 s. Gaśnie razem z innymi, gdy nikogo nie ma na statku. Autor: Zbig281 ([SEAI](https://github.com/Zbig281/SEAI)), moduł `src/Modules/DockLcd.cs`.
 - Zasady wyboru są te same co dla drona, tylko baza sprawdza wylot na szerokość i długość danego statku.
 - Port, który ma dron, nie jest dawany innym, dopóki baza słyszy drona. Dwa drony i koparka to trzy connectory.
 - Dokuje albo odlatuje jeden statek naraz, pozostałe czekają. Kto przez 2 min nie wejdzie w korytarz, traci kolej.

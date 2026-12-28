@@ -54,6 +54,7 @@ namespace ScriptingClass
         const string DroneChannel = "PaoloWelder";   // the same text as Channel in the script of the drone
         static readonly bool DockPort = true;  // other ships: each one that asks on DockChannel gets a free connector too (docs/dock-protocol.md)
         const string DockChannel = "PaoloDock";
+        static readonly bool DockCheckClearance = false; // true: other ships get no port whose way out is blocked. The check is rough and refused good ports; the welder drones are always checked
         const float DroneRange = 2000;         // m, the antenna gets at least this range when there is a port for the drone
         static readonly bool StockControl = true; // assemblers with an empty queue make the components that are missing most, as far as the ingots go
         // One set of components. The ship keeps as many sets as fit into StockShare of its cargo containers, StockSets at most (one set = 2.4 m3, 4.5 t, so 22 t at most). 0 or removed = not made.
@@ -165,7 +166,7 @@ namespace ScriptingClass
             if (slow) { AlgaeTick(); Measure(); ReactorTick(); EcoTick(); GyroCheck(); GyroTick(); GenTick(); Alarms(); Draw(); BuildText(); }
             else if (arg.Length > 0) BuildText();   // answer at once: a second "gora" would switch it off again
             Echo(_text);
-            if (DronePort || DockPort) Echo(DockText());
+            if (DronePort || DockPort) { Echo(DockText()); AtcTick(); }
             string fix = FixText(); if (fix.Length > 0) Echo(fix);
             Echo("Runtime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
         }
@@ -1489,6 +1490,8 @@ namespace ScriptingClass
         // Otherwise b0..b1 say where.
         bool DroneClear(IMyShipConnector c, out double b0, out double b1, Dock s)
         {
+            b0 = 1e9; b1 = -1e9;
+            if (!DockCheckClearance && !s.Drone) return true;
             var self = DockGrid(s.Con);
             double half = s.Half, len = s.Len;
             MatrixD m = DroneFace(c);
@@ -1497,7 +1500,6 @@ namespace ScriptingClass
             Vector3D x = m.Translation - hull.Center;
             double b = x.Dot(m.Forward), q = b * b - x.LengthSquared() + Math.Pow(hull.Radius + 15, 2);
             double end = Math.Max(30, q > 0 ? Math.Sqrt(q) - b : 0) + len;    // StandDist of the drone, plus its tail
-            b0 = 1e9; b1 = -1e9;
             DroneLane(c.CubeGrid, m, end, false, s.Been.Contains(c.EntityId), ref b0, ref b1, half < 1.3, half, len + 0.5);
             foreach (var g in _drGrids) if (g != c.CubeGrid) DroneLane(g, m, end, g.GridSizeEnum == MyCubeSize.Small, false, ref b0, ref b1, false, half);
             foreach (var g in _drGuests) if (!IsPart(g, self)) DroneLane(g, m, end, true, false, ref b0, ref b1, false, half);
@@ -1561,6 +1563,7 @@ namespace ScriptingClass
         double _turnT = -1e9, _turn0, _turnEnd = -1e9;
         bool _dkWork;                          // one check of a way out per run
 
+        const string OtherDocks = "inny statek dokuje";
         bool DockAsks(Dock s) { return s.P != null && _time - s.Ask < 5; }
         bool DockWay(Dock s) { return _time - s.Way < 5; }
         bool DockFix(Dock s) { return _time - s.Fix < 5; }     // a drone that flies close to this ship to repair it
@@ -1594,24 +1597,25 @@ namespace ScriptingClass
                 DockPick(s);
                 if (_time - s.Sent < (DockAsks(s) || DockWay(s) ? 0.1 : 1)) continue;
                 s.Sent = _time;
-                if (s.P == null || s.P.Closed) { IGC.SendUnicastMessage(s.Src, (s.Drone ? DroneChannel : DockChannel) + ".port", NoPort()); continue; }
+                if (s.P == null || s.P.Closed) { AtcTransmit(s.Con, IGC.SendUnicastMessage(s.Src, (s.Drone ? DroneChannel : DockChannel) + ".port", NoPort()), null, false, false, "brak portu" + s.Why); continue; }
                 bool docked = DroneHost(s.Con) != null, works = s.P.IsWorking && (docked || DroneFits(s.P) && !DockTaken(s.P, s)), ok = false;
                 s.No = !DockAsks(s) ? "" : BaseNo(s.P);
                 if (DockFix(s))
                 {
                     // It holds the turn all the time: nobody docks while it is beside the ship.
                     s.No = BaseNo(s.P);
-                    if (s.No.Length == 0) { DockTurn(s.Con, true); if (_turn == s.Con) ok = true; else s.No = "inny statek dokuje"; }
+                    if (s.No.Length == 0) { DockTurn(s.Con, true); if (_turn == s.Con) ok = true; else s.No = OtherDocks; }
                 }
                 else if (DockAsks(s) && s.No.Length == 0)
                 {
                     // In front of the port it needs the consent also to back out: B0..B1 tell it where it is blocked.
                     if (!works) s.No = "port nie nadaje sie";
                     else if (!DockWay(s) && (s.Shut && !s.Drone || s.Check < 0)) s.No = s.Shut ? "wylot zasloniety" : "sprawdzam wylot";
-                    else if (!DockTurn(s.Con, DockWay(s))) s.No = "inny statek dokuje";
+                    else if (!DockTurn(s.Con, DockWay(s))) s.No = OtherDocks;
                     else ok = true;
                 }
-                IGC.SendUnicastMessage(s.Src, (s.Drone ? DroneChannel : DockChannel) + ".port", PortMsg(s.P, DroneHull(s.P.CubeGrid, DockGrid(s.Con)), ok, works, s.Shut, s.B0, s.B1));
+                bool sent = IGC.SendUnicastMessage(s.Src, (s.Drone ? DroneChannel : DockChannel) + ".port", PortMsg(s.P, DroneHull(s.P.CubeGrid, DockGrid(s.Con)), ok, works, s.Shut, s.B0, s.B1));
+                AtcTransmit(s.Con, sent, s.P, ok, works, s.No);
             }
         }
 
@@ -1644,6 +1648,7 @@ namespace ScriptingClass
             s.Fix = mine && (f & 16) != 0 ? _time : -1e9;
             if (mine && (f & 1) != 0 && s.P != null && s.P.EntityId == known) { if (_time - s.Ask > 5) s.Since = _time; s.Ask = _time; }
             else s.Ask = -1e9;
+            AtcReceive(con, f, mine);
         }
 
         // Where it stands; otherwise the one it had, as long as no other ship took it; otherwise another free one.

@@ -80,7 +80,25 @@ Zasięg anteny zmienia się skokami co 100 m, w dół najwyżej raz na 5 s, żeb
 1. Dron: konfiguracja PvP i złom.
 2. `pbmin.py`: moduły i mocniejsze ściskanie. StartShip po tym działa tak samo jak przed.
 3. Moduł `Service` w StartShip i naprawa bloków z terminalem.
-4. Projektor na statku: odbudowa zniszczonych bloków. Skrypt `ShipService` dla innych statków.
+4. a) Projektor na statku: odbudowa zniszczonych bloków. Lista z `tools/bplist.py` w Custom Data PB statku, położenie projekcji ustawia skrypt. b) Skrypt `ShipService` dla innych statków, patrz niżej.
+
+## Etap 4b: inne statki proszą o naprawę
+
+Projekt zaakceptowany przez Pawła 2026-12-28, z kanałem `SWFNet` (P: od nazwy frakcji SWF, Swoojeff). Wspólny kanał, format z nadawcą i adresatem oraz negocjacja prośba - odpowiedź - potwierdzenie to pomysł Pawła (P). Protokół: `docs/net-protocol.md`.
+
+Warianty:
+
+1. **Wspólny kanał do próśb, po umowie wiadomości tylko między statkiem a dronem. Wybrany.** Ten sam format, ale PB reszty frakcji nie czytają pozycji statku kilka razy na sekundę.
+2. Wszystko na wspólnym kanale. Odrzucone: obciąża każdy PB we frakcji.
+3. Osobny kanał na każdą usługę, jak dziś. Odrzucone: statek musi znać kanał drona.
+
+Kroki:
+
+1. Moduły `Net`, `NetHelp` (statek) i `NetWork` (dron): radio i negocjacja, bez zmian w działających skryptach.
+2. StartShip i WelderDrone przechodzą na negocjację, dalej tylko własna baza. Zlecenia idą do wybranego drona, nie do wszystkich.
+3. Dron zna osobno pozycję, prędkość i zgodę naprawianego statku, omija też kulę bazy. Skrypt `ShipService`.
+
+Dokowanie zostaje na `PaoloDock` bez zmian: używa go koparka Zbiga. Wszystkie moduły StartShip muszą się zmieścić w jednym PB (P); przed krokiem 2 wolne jest 2,7 tys. znaków.
 
 ## Sprawdzanie
 

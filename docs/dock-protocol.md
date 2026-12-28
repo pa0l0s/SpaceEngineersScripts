@@ -27,6 +27,8 @@ Moduł sam włącza anteny statku i ustawia im 2000 m, także przy Recompile (`D
 
 Reszta opisuje sam protokół: potrzebna, gdy moduł nie pasuje, oraz do lotu.
 
+Działający przykład innego autora: koparka `Minerek`, `CargoBatteryDashboard/Source.cs` w https://github.com/Zbig281/SEAI (część `DOCK`).
+
 ## Zasady
 
 Zmieniaj tylko skrypt swojego statku. Baza (`src/StartShip/Program.cs`, metody `Dock...` i `Drone...`) już to obsługuje. Kanału `PaoloWelder` nie używaj, jest dla dronów spawających. Wzór lotu i dokowania: `src/WelderDrone/Program.cs` (`Listen`, `Corridor`, `StandDist`, `Magnet`). Ograniczenia kompilatora gry (C# 6) i komendy budowania są w `CLAUDE.md`.
