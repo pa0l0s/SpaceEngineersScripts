@@ -72,6 +72,7 @@ namespace ScriptingClass
 
         void GuestHear(NetMsg m)
         {
+            if (!m.All && m.Kind == "NIE") { _gsWhy = m.Get("powod") ?? ""; _gsWhyT = _time; }
             if (!m.All && m.Kind == "SPAW") FixHear(m.From, (int)m.Id("blok"), (int)m.Id("co"), (int)m.Id("nr"));
         }
 
@@ -105,6 +106,11 @@ namespace ScriptingClass
         double _fxFireT, _fxDarkT;
 
         // ---------- for Service.cs and Lane.cs ----------
+
+        // A drone has answered that it cannot come, and why; it says so again at every call (every 10 s).
+        string FixWait { get { return _gsWhy.Length > 0 && _time - _gsWhyT < 25 ? _gsWhy : "czeka na drona (komenda start w dronie)"; } }
+        string _gsWhy = "";
+        double _gsWhyT = -1e9;
 
         // Never where the thruster may hold the ship against gravity.
         bool FixNozzle { get { return _pit.GetNaturalGravity().LengthSquared() < 0.01; } }

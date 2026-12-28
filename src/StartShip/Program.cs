@@ -1416,6 +1416,7 @@ namespace ScriptingClass
             for (int i = 0; i < _docks.Count; i++) if (_docks[i].Drone && (_fxWho == 0 || _docks[i].Src == _fxWho) && IsPart(o, DockGrid(_docks[i].Con))) return true;
             return false;
         }
+        const string FixWait = "czeka na drona (komenda start w dronie)";
         bool FixNozzle { get { return false; } }   // no room left in the script for switching thrusters off (ServiceGuest.cs)
         string FixBusy() { return PilotInput() ? "sterujesz statkiem" : Fleeing() ? "leci blok AI" : FixGuest() ? "przepuszczam statek do portu" : ""; }
 

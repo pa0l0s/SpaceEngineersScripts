@@ -20,7 +20,8 @@ namespace ScriptingClass
         long _nwFor, _nwBase;
         bool _nwDuty, _nwFree;                     // on duty; could come now
         bool _nwGuests = false;                            // helps other ships too, not only its base
-        Func<Vector3D, double, bool> _nwOk;        // may it go to a ship of this radius there? null = anywhere
+        Func<Vector3D, double, string> _nwNo;      // why it cannot go to a ship of this radius there, "" = it can; null = anywhere
+        string _nwWhy = ""; double _nwWhyT = -1e9; // what it answered last to a ship it cannot go to
         double _nwBusy;                            // m added to its distance: one with nothing to do is better
         double _nwHeard, _nwSaid;
         Vector3D _nwAt, _nwHome;
@@ -55,7 +56,11 @@ namespace ScriptingClass
             if (m.Kind == "NAPRAWA")
             {
                 Vector3D at;
-                if (!_nwDuty || !_nwGuests && m.From != _nwBase || !WorkVec(m.Get("poz"), out at) || m.From != _nwBase && (Vector3D.Distance(at, _nwHome) > WorkRange || _nwOk != null && !_nwOk(at, m.Num("promien", 50)))) return;
+                if (!_nwDuty || !_nwGuests && m.From != _nwBase || !WorkVec(m.Get("poz"), out at)) return;
+                // The ship is told why, otherwise it would wait for nothing.
+                double far = Vector3D.Distance(at, _nwHome);
+                string no = m.From == _nwBase ? "" : far > WorkRange ? "za daleko od bazy drona, podlec " + Math.Ceiling(far - WorkRange) + " m" : _nwNo != null ? _nwNo(at, m.Num("promien", 50)) : "";
+                if (no.Length > 0) { _nwWhy = no; _nwWhyT = _netT; NetSend(m.From, "NIE", "powod=" + no); return; }
                 if (c == null)
                 {
                     if (_nwCalls.Count > 20) WorkForget();

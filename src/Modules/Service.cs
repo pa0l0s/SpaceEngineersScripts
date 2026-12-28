@@ -20,7 +20,7 @@ namespace ScriptingClass
         // Needs Net.cs, NetHelp.cs, Lane.cs. Host: _time, _tmp (the terminal blocks of the ship), _pit, _cons, _mech, Refresh, Ours, IgnoreTag, Locked, and
         // FixOn, FixMail (unicast messages to NetHear), FixInbox (reports of the drone to FixHear), FixPost (sends the frame),
         // FixIsDrone (is this docked grid the drone that repairs?), FixBusy (why it must not come now, "" = it may),
-        // FixNozzle (may it weld a thruster from the side of the flame?).
+        // FixNozzle (may it weld a thruster from the side of the flame?), FixWait (text while no drone comes).
         // A ship that has nothing of it: ServiceGuest.cs.
         // The game shows a script only blocks with a terminal: damaged armour that still stands it cannot see.
         // Blocks that are gone come back with a projector on this ship: its blueprint loaded there, and the list of it
@@ -615,7 +615,7 @@ namespace ScriptingClass
         {
             if (!FixOn) return "";
             string t = _fxList.Count == 0 ? "" : "Naprawa: do zespawania " + _fxList.Count, no = FixNo();
-            if (_fxJob != null) t += "\n  " + _fxJob.Name + (_time - _fxWorkT < 10 ? ", dron spawa" : no.Length > 0 ? ", czeka: " + no : FixTurns() ? ", statek sie obraca" : _fxWho != 0 ? ", dron w drodze albo laduje czesci" : ", czeka na drona (komenda start w dronie)");
+            if (_fxJob != null) t += "\n  " + _fxJob.Name + (_time - _fxWorkT < 10 ? ", dron spawa" : no.Length > 0 ? ", czeka: " + no : FixTurns() ? ", statek sie obraca" : _fxWho != 0 ? ", dron w drodze albo laduje czesci" : ", " + FixWait);
             else if (_fxAlt != null && _fxList.Count > 0) t += "\n  " + _fxAlt.Name + ", czeka na drona wlasciciela";
             if (Rebuild && _fxErr.Length > 0) t += "\nOdbudowa: " + _fxErr;
             else if (_fxGone > 0 || _fxNoBuild.Length > 0 && _fxNoBuild == _fxOdd && _fxOdd != Checks) t += "\nZniszczone: " + _fxGone + (_fxNoBuild.Length > 0 ? ", " + _fxNoBuild : _fxJob == null && _fxSeen && _fxHands == 0 && _fxList.Count == 0 ? ", nie maja sie na czym trzymac" : "");

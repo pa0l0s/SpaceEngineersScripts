@@ -1030,9 +1030,15 @@ namespace ScriptingClass
         }
 
         // Room for the drone between the ship at p and the base, the station too.
-        bool Apart(Vector3D p, double r)
+        bool Apart(Vector3D p, double r) { return Short(p, r).Length == 0; }
+
+        const double BetweenShips = 4;                  // m between the spheres around the two ships, on top of Clearance to each
+
+        // Why there is not enough, "" = there is.
+        string Short(Vector3D p, double r)
         {
-            return Vector3D.Distance(p, _hull) > r + _hullR + 2 * Clearance + 15 && (!_hasStn || Vector3D.Distance(p, _stn) > r + Clearance + _stnR + 15);
+            double a = r + _hullR + 2 * Clearance + BetweenShips - Vector3D.Distance(p, _hull), b = _hasStn ? r + Clearance + _stnR + 15 - Vector3D.Distance(p, _stn) : -1;
+            return a >= 0 ? "za blisko bazy drona, odlec " + (int)(a + 1) + " m" : b >= 0 ? "za blisko stacji budowy, odlec " + (int)(b + 1) + " m" : "";
         }
 
         // A frame of another ship, for this drone only. See docs/net-protocol.md.
@@ -1172,7 +1178,7 @@ namespace ScriptingClass
         // Asks the station for its turn. Not while it charges: then another drone may build. With the ship it agrees on the common channel (NetWork.cs).
         void AskTurn()
         {
-            _nwGuests = HelpOthers; if (_nwOk == null) _nwOk = Apart;
+            _nwGuests = HelpOthers; if (_nwNo == null) _nwNo = Short;
             NetTick(_dt);
             string no = NotReady();
             bool free = no == null && _st != St.Home && _st != St.Dock && (_st != St.Docked || _charge >= WorkCharge);
@@ -1196,9 +1202,10 @@ namespace ScriptingClass
                 return !_hasJob || _t - _jobT > 10 ? "nie slysze statku do naprawy" : _siteWhy.Length > 0 ? "naprawa czeka: " + _siteWhy : !_turn ? OtherFixes : !HasJob ? "statek nie daje bloku" : null;
             // On duty: the base may ask for a repair at any time.
             bool duty = _t - _repair.T < 30;
-            if (duty && !_hasStn) return "dyzur, nie ma nic do naprawy";
+            string none = _netT - _nwWhyT < 25 ? "statek wzywa, ale stoi " + _nwWhy : "nie ma nic do naprawy";
+            if (duty && !_hasStn) return "dyzur, " + none;
             if (!_hasJob || _t - _jobT > 10) return "nie slysze stacji budowy";
-            if (_ready && duty) return "dyzur: BUDOWA GOTOWA, nie ma nic do naprawy";
+            if (_ready && duty) return "dyzur: BUDOWA GOTOWA, " + none;
             if (_ready) { _auto = false; Save(); return "BUDOWA GOTOWA"; }
             if (!_turn) return OtherBuilds;
             if (!HasJob) return "stacja nie daje bloku" + (_siteWhy.Length > 0 ? ": " + _siteWhy : "");

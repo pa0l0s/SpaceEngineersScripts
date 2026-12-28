@@ -84,6 +84,10 @@ python tools/bpmap.py "<blueprint name>" -o docs/<Name>-map.html --mark "<block>
   - Before drawing, the script fits the layout to the visible part of the screen: `(TextureSize - SurfaceSize) / 2` and `SurfaceSize`.
   - SunChaser shows 3 screens when the cockpit has enough of them, and otherwise falls back to a single combined screen (`HudOne`).
   - SunChaser looks up its blocks again every 90 runs (every 12 while a key block is missing), so a ship rebuilt in the game is picked up without recompiling.
+- **No hard-coded game values:** servers change the settings (inventory size, welding speed and so on), and they can change again later. Never write in a number that the game can tell.
+  - Read it from the blocks at start (Recompile) and refresh it now and then: `MaxVolume`, `MaxEffectiveThrust`, `MaxStoredPower`, `MaxOutput`, `Capacity`, item mass and volume from `GetItemInfo()`.
+  - The inventory multiplier for blocks: `(TotalMass - BaseMass) / (PhysicalMass - BaseMass)` from `CalculateShipMass()`, with some cargo on board.
+  - Constants in CONFIG are for the user's choices (margins, limits, names). If the API does not give a value, say so in the comment next to the constant.
 - **Configuration:** each script has a `// ------- CONFIG -------` block of consts at the top of the class. Newer scripts can also be configured through INI in the PB's CustomData. Blocks with `Ignore` in their name are skipped by automatic managers.
 
 ## Repo quirks
