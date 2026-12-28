@@ -93,6 +93,7 @@ namespace ScriptingClass
         int _gyroOk, _thrOk, _thrAtStart, _gyroAtStart, _hurt, _ammo, _tries;
         long _seatPort;
         bool _weak, _foe, _wantOut, _manual, _hold, _ballKnown, _back, _lined, _was, _nearPort;
+        int _leash;        // in a fight: 0 = not decided yet, 1 = begun beyond the leash, 2 = the leash holds
 
         public Program()
         {
@@ -315,7 +316,15 @@ namespace ScriptingClass
             Echo(_panel + "\nCzas " + Runtime.LastRunTimeMs.ToString("0.00") + " ms, instr. " + Runtime.CurrentInstructionCount);
             // Close to the port the place of a moving port must not be old.
             Runtime.UpdateFrequency = _st == St.Dock || _st == St.Leave ? UpdateFrequency.Update1
-                : _st == St.Idle || _st == St.Docked && !_wantOut && !_foe ? UpdateFrequency.Update100 : UpdateFrequency.Update10;
+                : (_st == St.Idle || _st == St.Docked && !_wantOut) && !_foe ? UpdateFrequency.Update100 : UpdateFrequency.Update10;
+        }
+
+        // Decided once, at the first fresh place of the base in this fight; an old place is good for flying only.
+        void Leash()
+        {
+            if (!_ballKnown || _t - _ballT > 3) return;
+            bool inside = Vector3D.Distance(_p, BallNow()) <= LeashM;
+            if (_leash == 0) _leash = inside ? 2 : 1; else if (inside) _leash = 2;
         }
 
         void Command(string c)
@@ -344,12 +353,12 @@ namespace ScriptingClass
             else _why = "nie znam: " + c;
         }
 
-        string NotReady()
+        string NotReady(double charge = ReadyCharge)
         {
             string c = Cant();
             if (c != null && c != NoPower) return c;
             if (_thrOk < _thrAtStart || _gyroOk < _gyroAtStart) return "uszkodzony naped";
-            if (_charge < ReadyCharge) return "bateria sie laduje";
+            if (_charge < charge) return charge < ReadyCharge ? "malo pradu" : "bateria sie laduje";
             bool gun = false;
             for (int i = 0; i < _guns.Count; i++) if (Ok(_guns[i])) gun = true;
             return !gun ? "brak sprawnego dzialka" : _ammo == 0 ? "brak amunicji" : null;
@@ -531,6 +540,8 @@ namespace ScriptingClass
         void Enter(St s)
         {
             if (!Flying) _flyT = _t;
+            if (s == St.Idle) _foeT = -1;
+            if (s == St.Fight) { _leash = 0; Leash(); }
             _st = s; _stT = _t; _back = false; _missT = 0; _magT = -1; _stallT = 0; _offT = 0; _bestD = 1e9; _lined = false; _nearPort = false; _cantT = -1;
             if (s != St.Docked) _wantOut = false;
             if (s != St.Leave && s != St.Dock) { _pin = 0; DockRadioKeep(0); }
@@ -570,7 +581,19 @@ namespace ScriptingClass
             switch (_st)
             {
                 case St.Idle:
-                    if (Attached) { _why = ""; Enter(St.Docked); }
+                    if (Attached) { _why = ""; Enter(St.Docked); break; }
+                    // Standing in space it attacks what it sees just the same, with what it has: no port to get ready in.
+                    // Never while somebody flies it by hand: the time is counted anew once the controls are let go.
+                    if (Ok(_rc) && _rc.IsUnderControl) { _foeT = -1; break; }
+                    if (_foe) { if (_foeT < 0) _foeT = _t; }
+                    else { _foeT = -1; if (_why.StartsWith("wrog")) _why = ""; }
+                    if (AutoLaunch && !_hold && _foe && _t - _foeT >= LaunchSec)
+                    {
+                        string no = NotReady(HomeCharge);
+                        if (no != null) { _why = "wrog, ale: " + no; break; }
+                        _why = ""; _manual = false;
+                        Enter(St.Fight);
+                    }
                     break;
 
                 case St.Docked:
@@ -611,11 +634,13 @@ namespace ScriptingClass
                 case St.Fight:
                     if (Attached) { _why = ""; Enter(St.Docked); break; }
                     if (_foe) { _calmT = _t; _manual = false; }
+                    // A fight begun beyond the leash (it stood out there and saw an enemy) is fought there; the leash holds again once it has been inside.
+                    Leash();
                     bool gun = false;
                     for (int i = 0; i < _guns.Count; i++) if (Ok(_guns[i])) gun = true;
                     string home = _charge < HomeCharge ? "malo pradu" : !gun ? "dzialko uszkodzone" : _ammo == 0 ? "brak amunicji"
                         : _thrOk < _thrAtStart || _gyroOk < _gyroAtStart ? "uszkodzony naped"
-                        : _ballKnown && Vector3D.Distance(_p, BallNow()) > LeashM ? "za daleko od bazy"
+                        : _ballKnown && _leash == 2 && _t - _ballT <= 3 && Vector3D.Distance(_p, BallNow()) > LeashM ? "za daleko od bazy"
                         : _t - _calmT > (_manual ? PatrolSec : CalmSec) ? Calm : null;
                     if (home != null) { _homeWhy = home; _why = ""; Enter(St.Home); }
                     break;
