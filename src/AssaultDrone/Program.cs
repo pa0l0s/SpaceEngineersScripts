@@ -1,0 +1,946 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using Sandbox.ModAPI.Ingame;
+using Sandbox.ModAPI.Interfaces;
+using VRage;
+using VRage.Game.GUI.TextPanel;
+using VRage.Game.ModAPI.Ingame;
+using VRageMath;
+
+namespace ScriptingClass
+{
+    public partial class Program : MyGridProgram
+    {
+        /// Copy code from here
+
+        // =====================================================================
+        // Assault Drone: a small defence drone that lives in a port of PaoloStartShip (blueprint IonAssalutDrone_1).
+        // In the port its AI Offensive block watches for enemies. When one shows up the drone leaves, the AI blocks fight
+        // from a distance with the assault cannon, and this script brings it home and docks it by radio.
+        // When it cannot come back (no power, no gyro, no thrust one way) it blows its warhead, never beside the base.
+        // Commands: atak, wroc, stop, auto. See README.md.
+        // =====================================================================
+
+        // ------- CONFIG -------
+        static readonly bool AutoLaunch = true;      // leaves the port by itself when its AI Offensive block sees an enemy
+        const double LaunchSec = 3;                  // s the enemy has to be seen before it leaves
+        const double ConsentSec = 10;                // s it waits for the consent of the base before it leaves without it
+        const double CalmSec = 45;                   // s without an enemy until it goes home
+        const double PatrolSec = 180;                // the same after the command atak, when no enemy was seen yet
+        const float FightMin = 1200, FightMax = 1350; // m, the range the AI keeps to the enemy. The API does not give the range of the cannon
+        const double LeashM = 1800;                  // m from the base at most; the radio of the port reaches 2000 m
+        const double ReadyCharge = 0.60;             // battery level needed to leave the port
+        const double HomeCharge = 0.30;              // battery level that sends it home
+        const double DoomCharge = 0.05;              // battery level at which it cannot come back any more
+        static readonly bool SelfDestruct = true;    // blows the warhead when it cannot come back
+        const double SafeM = 200;                    // m from the hull of the base: nearer the warhead never goes off. Nor when the drone
+                                                     // has never heard the base; the longer she is silent, the farther it has to be
+        const float BoomSec = 5;                     // s of countdown, shown on the HUD of whoever looks at the drone
+        static readonly double DeadManSec = 0;       // s, 0 = off. Otherwise the warhead counts down all the time in flight and the script
+                                                     // winds it back: it goes off when the programmable block is destroyed or switched off.
+                                                     // Armed only so far from the base that she cannot get close in that time: SafeM + 2 x MaxSpeed x DeadManSec
+        const double MaxSpeed = 100;                 // m/s, the speed limit of the server. The API does not give it
+        static readonly bool RadarNeedsMove = false; // true when the AI Offensive block finds nothing in the port with the AI Flight block off
+        static readonly bool NameBlocks = true;      // puts a short name of the drone in front of the name of every block
+        const string NamePrefix = "";                // that short name; "" = capitals and digits of the name of the grid
+        static readonly float BeaconRange = 0;       // m, 0 = beacon off
+        const double Cruise = 60;                    // m/s on the way home, relative to the base
+        const double CorridorSpeed = 4;              // m/s in front of the port
+        const double TouchSpeed = 0.3;               // m/s at contact
+        const double StandOff = 30;                  // m in front of the port, at least; always outside the sphere around the base
+        const double Clearance = 10;                 // m kept from the sphere around the base
+        const double PastFace = 1.5;                 // m behind the face of the port it goes on, slowly, looking for the magnet of the port; contact stops it earlier
+        const int MaxTries = 5;                      // failed approaches before it gives up and waits beside the base
+        const double MaxPush = 0.9;                  // share of the thrust it uses
+        const double AttitudeSign = -1;              // SE gyro override polarity; 1 if the drone turns away
+        // ----------------------
+
+        enum St { Idle, Docked, Leave, Fight, Home, Dock, Doomed }
+        static readonly string[] Names = { "STOI", "W PORCIE", "ODLATUJE", "WALCZY", "WRACA", "DOKUJE", "AUTODESTRUKCJA" };
+        const double Kick = 0.3;               // m/s2, enough to get a standing drone moving
+        const double Tau = 0.8, LaneTau = 0.4; // s, how fast a velocity error is worked off; the same close to the port
+        const string Calm = "spokoj", Order = "rozkaz";
+
+        St _st = St.Idle;
+        double _t, _dt, _stT, _slowT = -9, _thrT, _flyT, _tau = Tau, _kickT;
+        string _why = "", _homeWhy = "", _panel = "", _hurtTxt = "", _dbg = "";
+        readonly List<IMyTerminalBlock> _all = new List<IMyTerminalBlock>(), _own = new List<IMyTerminalBlock>();
+        readonly List<IMyThrust> _thr = new List<IMyThrust>();
+        readonly List<IMyGyro> _gyros = new List<IMyGyro>();
+        readonly List<IMyBatteryBlock> _bats = new List<IMyBatteryBlock>();
+        readonly List<IMyRadioAntenna> _ants = new List<IMyRadioAntenna>();
+        readonly List<IMyBeacon> _beacons = new List<IMyBeacon>();
+        readonly List<IMyWarhead> _heads = new List<IMyWarhead>();
+        readonly List<IMyUserControllableGun> _guns = new List<IMyUserControllableGun>();
+        readonly List<IMyOffensiveCombatBlock> _offs = new List<IMyOffensiveCombatBlock>();
+        readonly List<IMyFlightMovementBlock> _moves = new List<IMyFlightMovementBlock>();
+        readonly List<long> _ids = new List<long>();
+        readonly List<MyItemType> _types = new List<MyItemType>();
+        readonly List<HashSet<string>> _shells = new List<HashSet<string>>();   // of each gun: the ammunition it takes; empty = the game did not say
+        readonly List<MyInventoryItem> _items = new List<MyInventoryItem>();
+        readonly List<int> _side6 = new List<int>();       // of each thruster: which way it pushes
+        readonly List<float> _set = new List<float>();     // of each thruster: the override it has
+        readonly Vector3D[] _dir = new Vector3D[6];
+        readonly double[] _force = new double[6], _push = new double[6];
+        readonly StringBuilder _sb = new StringBuilder();
+        IMyRemoteControl _rc;
+        IMyShipConnector _con;
+        IMyTextSurface _scr;
+        Vector3D _p, _v, _n, _g, _wish, _ball, _ballV, _upLocal = Vector3D.Up, _seatUp = Vector3D.Up;
+        double _mass = 1000, _massT, _acc, _charge, _ballR, _face = 0.25, _foeT = -1, _calmT, _cantT = -1, _wantT, _magT = -1, _missT, _stallT, _ballT, _offT, _bestD = 1e9;
+        float _gx = float.NaN, _gy, _gz;
+        int _gyroOk, _thrOk, _thrAtStart, _gyroAtStart, _hurt, _ammo, _tries;
+        long _seatPort;
+        bool _weak, _foe, _wantOut, _manual, _hold, _ballKnown, _back, _lined, _was, _nearPort;
+
+        public Program()
+        {
+            Scan();
+            St saved = Load();
+            Setup();
+            DockRadioStart(_con);
+            Measure();
+            // Pasted from a blueprint or let go by hand it does not fly off by itself.
+            Enter(Attached ? St.Docked : saved == St.Fight ? St.Fight : saved == St.Idle || saved == St.Docked ? St.Idle : St.Home);
+            if (_st == St.Home) _homeWhy = Order;
+            Runtime.UpdateFrequency = UpdateFrequency.Update10;
+        }
+
+        // The state, what the radio of the port knows, the port it has stood in and how it was turned there.
+        // The id at the end: a drone pasted from a blueprint is another one.
+        public void Save()
+        {
+            Storage = (int)_st + "|" + DockRadioSave() + "|" + _seatPort + "|" + Math.Round(_seatUp.X * 1e4) + "|" + Math.Round(_seatUp.Y * 1e4) + "|" + Math.Round(_seatUp.Z * 1e4)
+                + "|" + (_hold ? 1 : 0) + "@" + Me.EntityId;
+        }
+
+        St Load()
+        {
+            var s = (Storage ?? "").Split('@');
+            long id; int st; double x, y, z;
+            if (s.Length != 2 || !long.TryParse(s[1], out id) || id != Me.EntityId) return St.Idle;
+            var f = s[0].Split('|');
+            if (f.Length != 7 || !int.TryParse(f[0], out st) || st < 0 || st > (int)St.Doomed) return St.Idle;
+            DockRadioLoad(f[1]);
+            if (long.TryParse(f[2], out _seatPort) && double.TryParse(f[3], out x) && double.TryParse(f[4], out y) && double.TryParse(f[5], out z) && x * x + y * y + z * z > 1)
+                _seatUp = Vector3D.Normalize(new Vector3D(x, y, z));
+            else _seatPort = 0;
+            _hold = f[6] == "1";
+            return (St)st;
+        }
+
+        // ---------- blocks ----------
+
+        void Scan()
+        {
+            _own.Clear(); _thr.Clear(); _gyros.Clear(); _bats.Clear(); _ants.Clear(); _beacons.Clear(); _heads.Clear(); _guns.Clear(); _offs.Clear(); _moves.Clear();
+            _rc = null; _con = null; _thrT = 0;
+            GridTerminalSystem.GetBlocks(_all);
+            double kg = 0;
+            for (int i = 0; i < _all.Count; i++)
+            {
+                var b = _all[i];
+                if (!b.IsSameConstructAs(Me)) continue;      // skips the base behind the connector
+                _own.Add(b); kg += b.Mass;
+                if (b is IMyThrust) _thr.Add((IMyThrust)b);
+                else if (b is IMyGyro) _gyros.Add((IMyGyro)b);
+                else if (b is IMyBatteryBlock) _bats.Add((IMyBatteryBlock)b);
+                else if (b is IMyRadioAntenna) _ants.Add((IMyRadioAntenna)b);
+                else if (b is IMyBeacon) _beacons.Add((IMyBeacon)b);
+                else if (b is IMyWarhead) _heads.Add((IMyWarhead)b);
+                else if (b is IMyUserControllableGun) _guns.Add((IMyUserControllableGun)b);
+                else if (b is IMyOffensiveCombatBlock) _offs.Add((IMyOffensiveCombatBlock)b);
+                else if (b is IMyFlightMovementBlock) _moves.Add((IMyFlightMovementBlock)b);
+                else if (b is IMyRemoteControl) _rc = (IMyRemoteControl)b;
+                else if (b is IMyShipConnector) _con = (IMyShipConnector)b;
+            }
+            _all.Clear();
+            // Until it is weighed in flight: the blocks with a terminal, and a guess for the armour.
+            _mass = Math.Max(100, kg * 1.2);
+            _thrAtStart = _thr.Count; _gyroAtStart = _gyros.Count;
+            if (_con != null)
+            {
+                _face = _con.CubeGrid.GridSize * (_con.Max - _con.Min + 1).AbsMax() / 2.0;
+            }
+            _shells.Clear();
+            for (int i = 0; i < _guns.Count; i++)
+            {
+                var set = new HashSet<string>();
+                _types.Clear(); _guns[i].GetInventory().GetAcceptedItems(_types);
+                for (int k = 0; k < _types.Count; k++) set.Add(_types[k].SubtypeId);
+                _shells.Add(set);
+            }
+        }
+
+        // Runs on every start and recompile: names the blocks and sets them up, whatever the blueprint or the player left in them.
+        void Setup()
+        {
+            string pre = NamePrefix.Length > 0 ? NamePrefix : Short(Me.CubeGrid.CustomName);
+            for (int i = 0; i < _own.Count; i++)
+            {
+                var b = _own[i];
+                b.ShowOnHUD = false;
+                if (NameBlocks && pre.Length > 0 && !b.CustomName.StartsWith(pre + ".")) b.CustomName = pre + "." + b.CustomName;
+                if (b is IMyReflectorLight) ((IMyReflectorLight)b).Enabled = false;
+            }
+            for (int i = 0; i < _bats.Count; i++) _bats[i].Enabled = true;
+            for (int i = 0; i < _ants.Count; i++) _ants[i].Enabled = true;
+            for (int i = 0; i < _beacons.Count; i++)
+            {
+                _beacons[i].Enabled = BeaconRange > 0;
+                if (BeaconRange > 0) _beacons[i].Radius = BeaconRange;
+            }
+            for (int i = 0; i < _gyros.Count; i++) _gyros[i].GyroPower = 1;
+            if (_rc != null) _rc.SetAutoPilotEnabled(false);
+            if (_con != null) { _con.ThrowOut = false; _con.CollectAll = false; }
+            for (int i = 0; i < _heads.Count; i++) { _heads[i].StopCountdown(); _heads[i].IsArmed = false; _heads[i].DetonationTime = BoomSec; }
+            for (int i = 0; i < _moves.Count; i++) _moves[i].CollisionAvoidance = true;
+            // The AI blocks are newer than the rest of the API: a server with another version must not stop the script here.
+            try
+            {
+                for (int i = 0; i < _offs.Count; i++)
+                {
+                    var o = _offs[i];
+                    o.Enabled = true;
+                    o.TargetPriority = OffensiveCombatTargetPriority.Closest;
+                    _ids.Clear(); o.GetAttackPatternIds(_ids);
+                    for (int k = 0; k < _ids.Count; k++)
+                    {
+                        IMyAttackPatternComponent c;
+                        if (!o.TryGetSelectedAttackPattern(_ids[k], out c)) continue;
+                        var stay = c as IMyOffensiveCombatStayAtRange;
+                        if (stay == null) continue;
+                        o.SelectedAttackPattern = _ids[k];
+                        stay.MinimalDistance = FightMin; stay.MaximalDistance = FightMax; stay.EvasiveManeuvers = true;
+                    }
+                }
+            }
+            catch (Exception e) { _why = "blok AI Offensive: ustaw recznie (" + e.Message + ")"; }
+            _scr = Me.SurfaceCount > 0 ? Me.GetSurface(0) : null;
+            if (_scr != null) { _scr.ContentType = ContentType.TEXT_AND_IMAGE; _scr.FontSize = 1.1f; _scr.Alignment = TextAlignment.LEFT; }
+        }
+
+        static string Short(string name)
+        {
+            string s = "";
+            foreach (char c in name ?? "") if (char.IsUpper(c) || char.IsDigit(c)) s += c;
+            return s;
+        }
+
+        static bool Ok(IMyTerminalBlock b) { return b != null && !b.Closed && b.IsFunctional; }
+
+        bool Attached { get { return _con != null && !_con.Closed && _con.Status == MyShipConnectorStatus.Connected; } }
+        bool Flying { get { return _st == St.Leave || _st == St.Fight || _st == St.Home || _st == St.Dock || _st == St.Doomed; } }
+
+        // The connector of the base it is locked to, 0 = none.
+        long Mate() { return Attached && _con.OtherConnector != null ? _con.OtherConnector.EntityId : 0; }
+
+        // In the port the blocks are switched off on purpose; in flight a second after the start they have to run.
+        bool Usable(IMyTerminalBlock b) { return Ok(b) && (!Flying || _t - _flyT < 1 || b.IsWorking); }
+
+        // The switch "AI Behavior" of an AI block: the API has no property for it.
+        void Behave(IMyTerminalBlock b, bool on)
+        {
+            if (!Ok(b) || _aiBad) return;
+            // A server with another version of the game must not stop the script here.
+            try { if (b.GetProperty("ActivateBehavior") != null && b.GetValueBool("ActivateBehavior") != on) b.SetValueBool("ActivateBehavior", on); }
+            catch (Exception) { _aiBad = true; }
+        }
+
+        bool _aiBad;       // the switch cannot be set from a script here: the player sets it
+
+        // fly: the AI blocks fly the drone and shoot. Otherwise the AI Offensive block only watches.
+        void Ai(bool fly)
+        {
+            bool move = fly || RadarNeedsMove && _st == St.Docked;
+            for (int i = 0; i < _moves.Count; i++)
+            {
+                if (!Ok(_moves[i])) continue;
+                if (!move) Behave(_moves[i], false);
+                _moves[i].Enabled = move;
+                if (move) Behave(_moves[i], true);
+            }
+            for (int i = 0; i < _offs.Count; i++) { if (Ok(_offs[i])) _offs[i].Enabled = true; Behave(_offs[i], true); }
+            // Off outside a fight: in the port the cannon must not fire at all.
+            for (int i = 0; i < _guns.Count; i++) if (Ok(_guns[i])) _guns[i].Enabled = fly;
+        }
+
+        bool Enemy()
+        {
+            for (int i = 0; i < _offs.Count; i++)
+            {
+                var o = _offs[i];
+                if (!Ok(o) || !o.IsWorking) continue;
+                var s = o.SearchEnemyComponent;
+                if (s != null && s.FoundEnemyId.HasValue) return true;
+                IMyAttackPatternComponent c;
+                if (o.TryGetSelectedAttackPattern(out c) && c != null && c.HasEnemy) return true;
+            }
+            return false;
+        }
+
+        // ---------- main loop ----------
+
+        public void Main(string argument, UpdateType updateSource)
+        {
+            // An error stops the script: it must not leave thrusters and gyros overridden.
+            try { Run(argument); }
+            catch (Exception) { Release(true); throw; }
+        }
+
+        void Run(string argument)
+        {
+            _dt = Runtime.TimeSinceLastRun.TotalSeconds;
+            _t += _dt;
+            // Just let go of the port: the measured mass is still that of both ships.
+            bool held = Attached;
+            if (_was && !held) _massT = _t + 0.2;
+            _was = held;
+            bool sec = _t - _slowT >= 1 || _massT > 0 && _t >= _massT;
+            if (sec) { _slowT = _t; Slow(); }
+            Measure();
+            if (!string.IsNullOrWhiteSpace(argument)) Command(argument.Trim().ToLower());
+            // The radio first: what Step decides, the warhead too, rests on the newest place of the base. The flags are those of the run before.
+            bool lane = _st == St.Dock || _st == St.Leave && !Attached;
+            DockRadioTick(_wantOut || lane || _st == St.Leave || _st == St.Home && _nearPort && _tries < MaxTries, lane, !Attached && _seatPort != 0 && _dpPort == _seatPort);
+            // The time and the place of the answer itself: the same answer read again a second later is not newer.
+            if (DockHasPort) { _ball = _dpMsg.Item4; _ballV = _dpMsg.Item2 + _dpMsg.Item3.Cross(_dpMsg.Item4 - _dpMsg.Item1.Translation); _ballR = _dpMsg.Item5; _ballT = _t - DockAge; _ballKnown = true; }
+            PinTake();
+            if (Flying) Watch();
+            _tau = Tau;
+            Step();
+            Magnet();
+            if (sec) { Fuse(); Tell(); }
+            Echo(_panel + "\nCzas " + Runtime.LastRunTimeMs.ToString("0.00") + " ms, instr. " + Runtime.CurrentInstructionCount);
+            // Close to the port the place of a moving port must not be old.
+            Runtime.UpdateFrequency = _st == St.Dock || _st == St.Leave ? UpdateFrequency.Update1
+                : _st == St.Idle || _st == St.Docked && !_wantOut && !_foe ? UpdateFrequency.Update100 : UpdateFrequency.Update10;
+        }
+
+        void Command(string c)
+        {
+            if (c == "atak")
+            {
+                _hold = false; _manual = true; _why = "";
+                if (Attached) { string no = NotReady(); if (no != null) _why = no; else { _wantOut = true; _wantT = _t; } }
+                else if (Cant() != null) _why = Cant();
+                else Enter(St.Fight);
+            }
+            else if (c == "wroc" || c == "dock")
+            {
+                if (Attached) { if (_st != St.Docked) Enter(St.Docked); _wantOut = false; return; }
+                _homeWhy = Order; _why = ""; _tries = 0;
+                Enter(St.Home);
+            }
+            else if (c == "stop")
+            {
+                _hold = true; _wantOut = false; _why = "stop: nie wylatuje sam, az dasz atak albo auto";
+                if (Attached) { if (_st != St.Docked) Enter(St.Docked); }
+                else Enter(St.Idle);
+                Save();
+            }
+            else if (c == "auto") { _hold = false; _why = ""; Save(); }
+            else _why = "nie znam: " + c;
+        }
+
+        string NotReady()
+        {
+            string c = Cant();
+            if (c != null && c != NoPower) return c;
+            if (_thrOk < _thrAtStart || _gyroOk < _gyroAtStart) return "uszkodzony naped";
+            if (_charge < ReadyCharge) return "bateria sie laduje";
+            bool gun = false;
+            for (int i = 0; i < _guns.Count; i++) if (Ok(_guns[i])) gun = true;
+            return !gun ? "brak sprawnego dzialka" : _ammo == 0 ? "brak amunicji" : null;
+        }
+
+        const string NoPower = "koniec pradu";
+
+        // Why it cannot fly home, null = it can.
+        string Cant() { return _gyroOk == 0 ? "gyro zniszczone" : _weak ? "brak ciagu w jedna strone" : _charge < DoomCharge ? NoPower : null; }
+
+        // Once a second: things that change slowly.
+        void Slow()
+        {
+            double max = 0, now = 0;
+            for (int i = 0; i < _bats.Count; i++)
+                if (Ok(_bats[i]) && _bats[i].Enabled) { now += _bats[i].CurrentStoredPower; max += _bats[i].MaxStoredPower; }
+            _charge = max > 0 ? now / max : 0;
+            if (!Attached && Ok(_rc) && (_massT <= 0 || _t >= _massT)) { _mass = Math.Max(1, _rc.CalculateShipMass().PhysicalMass); _massT = 0; }
+            _foe = Enemy();
+            _ammo = 0; _hurt = 0; _hurtTxt = "";
+            for (int i = 0; i < _own.Count; i++)
+            {
+                var b = _own[i];
+                bool gone = b.Closed || !b.IsSameConstructAs(Me);
+                if (!gone)
+                {
+                    for (int k = 0; k < b.InventoryCount; k++)
+                    {
+                        var inv = b.GetInventory(k);
+                        _items.Clear(); inv.GetItems(_items);
+                        for (int j = 0; j < _items.Count; j++)
+                        {
+                            var it = _items[j].Type;
+                            if (!it.TypeId.EndsWith("AmmoMagazine")) continue;
+                            // Only what a working gun takes and can get: in it already, or with a conveyor way to it.
+                            bool can = false;
+                            for (int g = 0; !can && g < _guns.Count; g++)
+                                can = Ok(_guns[g]) && (_shells[g].Count == 0 || _shells[g].Contains(it.SubtypeId)) && (_guns[g] == b || inv.CanTransferItemTo(_guns[g].GetInventory(), it));
+                            if (can) _ammo += (int)_items[j].Amount;
+                        }
+                    }
+                    var s = b.CubeGrid.GetCubeBlock(b.Position);
+                    if (s != null && s.MaxIntegrity > 0 && (s.BuildIntegrity - s.CurrentDamage) / s.MaxIntegrity >= 0.99f) continue;
+                }
+                if (++_hurt <= 4) _hurtTxt += (_hurt > 1 ? ", " : "") + (gone ? "BRAK " : "") + b.CustomName;
+            }
+            // In the port the messages go through the connector: nobody has to see the drone.
+            for (int i = 0; i < _ants.Count; i++) if (Ok(_ants[i]) && _ants[i].EnableBroadcasting != (!Attached || _wantOut)) _ants[i].EnableBroadcasting = !Attached || _wantOut;
+        }
+
+        // The dead man's switch: in flight the warhead counts down and is wound back here every second.
+        void Fuse()
+        {
+            if (_st == St.Doomed) return;
+            bool arm = DeadManSec > 0 && Flying && !NearBase(DeadManSec);
+            for (int i = 0; i < _heads.Count; i++)
+            {
+                var w = _heads[i];
+                if (!Ok(w)) continue;
+                if (arm) { w.StopCountdown(); w.DetonationTime = (float)DeadManSec; w.IsArmed = true; w.StartCountdown(); }
+            }
+            if (!arm) Disarm();
+        }
+
+        void Disarm()
+        {
+            for (int i = 0; i < _heads.Count; i++) if (Ok(_heads[i]) && (_heads[i].IsCountingDown || _heads[i].IsArmed)) { _heads[i].StopCountdown(); _heads[i].IsArmed = false; }
+        }
+
+        const double BaseTrust = 2;        // s: the base answers every second; an older answer says nothing about where she is, for the warhead
+        const double BaseJump = 20;        // m/s on top of both speeds: what she may have gained since the answer
+
+        // Where the base is now, from her last answer. For flying; the warhead asks NearBase.
+        Vector3D BallNow() { return _ball + _ballV * Math.Min(_t - _ballT, 60); }
+
+        // True also when nobody knows for sure where the base is: the warhead needs a safe distance that is known.
+        // Nothing is predicted: the base may have come closer by all her speed and all of the drone's since the answer.
+        // lead: s in which nobody will look again (the dead man's switch goes off by itself): then both at the speed limit.
+        bool NearBase(double lead = 0)
+        {
+            double age = _t - _ballT;
+            if (Attached || !_ballKnown || age > BaseTrust) return true;
+            return Vector3D.Distance(_p, _ball) < _ballR + SafeM + (age + 0.5) * (_v.Length() + _ballV.Length() + BaseJump) + lead * 2 * MaxSpeed;
+        }
+
+        // ---------- the port of this manoeuvre ----------
+
+        // Beside the hull only the answers about this one port count: another port in an answer must not move the axis.
+        // Without answers the drone goes on with the last one, moved on at the speed the port had.
+        long _pin;
+        MatrixD _pm = MatrixD.Identity;
+        Vector3D _pv, _pw, _pBar = new Vector3D(0, -1, 0);
+        bool _pGo, _pWorks;
+        double _pT = -1e9;
+
+        void PinTake()
+        {
+            // Never an answer older than what it has: the port measured at the moment of letting go is newer.
+            if (_pin == 0 || !DockHasPort || _dpPort != _pin || _t - DockAge <= _pT) return;
+            _pm = _dpMsg.Item1; _pv = _dpMsg.Item2; _pw = _dpMsg.Item3; _pT = _t - DockAge;
+            _pGo = _dpMsg.Item6.Item1; _pWorks = _dpMsg.Item6.Item2; _pBar = _dpMsg.Item6.Item6;
+        }
+
+        double PinAge { get { return _t - _pT; } }
+
+        MatrixD PinNow()
+        {
+            var m = _pm;
+            double age = Math.Min(PinAge, 60), turn = _pw.Length();
+            Vector3D at = m.Translation + _pv * age;
+            if (turn > 1e-6) m *= MatrixD.CreateFromAxisAngle(_pw / turn, turn * Math.Min(age, 3));
+            m.Translation = at;
+            return m;
+        }
+
+        void Measure()
+        {
+            // Without the Remote Control the programmable block knows enough to brake.
+            bool rc = Ok(_rc);
+            MatrixD m = rc ? _rc.WorldMatrix : Me.WorldMatrix;
+            _p = rc ? _rc.CenterOfMass : Me.GetPosition();
+            _v = rc ? _rc.GetShipVelocities().LinearVelocity : (Vector3D)Me.CubeGrid.LinearVelocity;
+            _n = Ok(_con) ? _con.WorldMatrix.Forward : m.Backward;
+            _g = Perp(m.Up, _n);
+            _dir[0] = m.Right; _dir[1] = m.Left; _dir[2] = m.Up; _dir[3] = m.Down; _dir[4] = m.Backward; _dir[5] = m.Forward;
+            if (_t >= _thrT) Thrusters();
+            double low = double.MaxValue;
+            for (int k = 0; k < 6; k++) low = Math.Min(low, _force[k]);
+            _weak = low < 1;
+            _acc = low * MaxPush / _mass;
+        }
+
+        // Every question to a block costs the server time: asked twice a second, remembered in between.
+        void Thrusters()
+        {
+            _thrT = _t + 0.5; _gx = float.NaN;
+            for (int k = 0; k < 6; k++) _force[k] = 0;
+            _thrOk = 0; _gyroOk = 0; _side6.Clear(); _set.Clear();
+            for (int i = 0; i < _thr.Count; i++)
+            {
+                if (!Ok(_thr[i])) { _side6.Add(0); _set.Add(0); continue; }
+                int side = Side(_thr[i]);
+                _side6.Add(side); _set.Add(_thr[i].ThrustOverridePercentage);
+                if (Usable(_thr[i])) { _thrOk++; _force[side] += _thr[i].MaxEffectiveThrust; }
+            }
+            for (int i = 0; i < _gyros.Count; i++) if (Usable(_gyros[i])) _gyroOk++;
+        }
+
+        // Which of the six directions this thruster pushes the drone in.
+        int Side(IMyThrust t)
+        {
+            Vector3D d = t.WorldMatrix.Backward;
+            for (int k = 0; k < 5; k++) if (Vector3D.Dot(d, _dir[k]) > 0.7) return k;
+            return 5;
+        }
+
+        // ---------- when to give up ----------
+
+        void Watch()
+        {
+            if (_st == St.Doomed) return;
+            string c = Cant();
+            if (c == null) _cantT = -1;
+            else
+            {
+                // A few seconds: a block that was just switched on does not work yet.
+                if (_cantT < 0) _cantT = _t;
+                if (_t - _cantT > 3) { _why = c; if (Attached) Enter(St.Docked); else Enter(St.Doomed); return; }
+            }
+            if (Ok(_rc) && _rc.IsUnderControl && (_rc.MoveIndicator.LengthSquared() > 0.01f || _rc.RotationIndicator.LengthSquared() > 0.01f || Math.Abs(_rc.RollIndicator) > 0.01f))
+            {
+                _why = "przejales stery";
+                Enter(St.Idle);
+            }
+        }
+
+        // ---------- states ----------
+
+        void Enter(St s)
+        {
+            if (!Flying) _flyT = _t;
+            _st = s; _stT = _t; _back = false; _missT = 0; _magT = -1; _stallT = 0; _offT = 0; _bestD = 1e9; _lined = false; _nearPort = false; _cantT = -1;
+            if (s != St.Docked) _wantOut = false;
+            if (s != St.Leave && s != St.Dock) { _pin = 0; DockRadioKeep(0); }
+            Release(s != St.Docked);
+            Ai(s == St.Fight);
+            // The script flies with the dampeners off; the AI blocks and a parked drone want them on.
+            if (Ok(_rc)) _rc.DampenersOverride = s == St.Idle || s == St.Docked || s == St.Fight;
+            for (int i = 0; i < _bats.Count; i++) if (Ok(_bats[i])) _bats[i].ChargeMode = s == St.Docked ? ChargeMode.Recharge : ChargeMode.Auto;
+            Disarm();      // also on the way into Doomed: a countdown of the dead man's switch must not stand in for the real one
+            if (s == St.Fight) _calmT = _t;
+            if (s == St.Docked)
+            {
+                _tries = 0; _foeT = -1;
+                // How it stands here: the next time it comes in turned the same way.
+                var o = _con.OtherConnector;
+                if (o != null) { _seatPort = o.EntityId; _seatUp = Vector3D.TransformNormal(Perp(_g, o.WorldMatrix.Forward), MatrixD.Transpose(o.WorldMatrix)); }
+            }
+            Save();
+        }
+
+        // Overrides off. on: the drone flies or hangs in space; otherwise it is parked in the port,
+        // where running thrusters and gyros would push the base.
+        void Release(bool on)
+        {
+            _thrT = 0; _set.Clear(); _gx = float.NaN;
+            for (int i = 0; i < _thr.Count; i++) if (!_thr[i].Closed) { _thr[i].ThrustOverridePercentage = 0; _thr[i].Enabled = on; }
+            for (int i = 0; i < _gyros.Count; i++)
+                if (!_gyros[i].Closed)
+                {
+                    var g = _gyros[i];
+                    g.Pitch = g.Yaw = g.Roll = 0; g.GyroOverride = false; g.Enabled = on;
+                }
+        }
+
+        void Step()
+        {
+            switch (_st)
+            {
+                case St.Idle:
+                    if (Attached) { _why = ""; Enter(St.Docked); }
+                    break;
+
+                case St.Docked:
+                    if (!Attached) { _why = "odpiety recznie"; Enter(St.Idle); break; }
+                    if (_foe) { if (_foeT < 0) _foeT = _t; }
+                    else { _foeT = -1; if (_why.StartsWith("wrog")) _why = ""; }
+                    if (!_wantOut && AutoLaunch && !_hold && _foe && _t - _foeT >= LaunchSec)
+                    {
+                        string no = NotReady();
+                        if (no != null) { _why = "wrog, ale: " + no; break; }
+                        _wantOut = true; _manual = false; _wantT = _t;
+                    }
+                    if (!_wantOut) { if (_why.StartsWith("czekam")) _why = ""; break; }
+                    // Under attack the base may fly or turn and never give its consent: then out without it.
+                    bool go = DockGo && _dpPort == Mate() && _dpMsg.Item3.Length() < 0.005;
+                    if (!go && _t - _wantT < ConsentSec) { _why = DockHasPort ? "czekam na zgode bazy" : "czekam na sygnal bazy"; break; }
+                    string bad = NotReady();
+                    if (bad != null) { _why = bad; _wantOut = false; break; }
+                    _why = go ? "" : "wylot bez zgody bazy";
+                    _upLocal = _seatUp;        // out the way it stands: the connector is not in the middle of the drone
+                    // The port it really stands in, as it is now and moving as the drone moves with it: enough to get out without the radio.
+                    var oc = _con.OtherConnector;
+                    Vector3I of = Base6Directions.GetIntVector(oc.Orientation.Forward), os = oc.Max - oc.Min + Vector3I.One;
+                    _pin = oc.EntityId; _pm = oc.WorldMatrix; _pT = _t; _pBar = new Vector3D(0, -1, 0);
+                    _pm.Translation += _pm.Forward * (Math.Abs(of.X * os.X + of.Y * os.Y + of.Z * os.Z) * oc.CubeGrid.GridSize * 0.5);
+                    // Locked to her the drone turns as the base turns.
+                    _pw = Ok(_rc) ? _rc.GetShipVelocities().AngularVelocity : Vector3D.Zero;
+                    _pv = _v + _pw.Cross(_pm.Translation - _p);
+                    DockRadioKeep(_pin);
+                    Enter(St.Leave);
+                    break;
+
+                case St.Leave:
+                    if (Attached) { _con.Disconnect(); _con.Enabled = false; break; }
+                    if (Corridor(true)) Enter(St.Fight);
+                    break;
+
+                case St.Fight:
+                    if (Attached) { _why = ""; Enter(St.Docked); break; }
+                    if (_foe) { _calmT = _t; _manual = false; }
+                    bool gun = false;
+                    for (int i = 0; i < _guns.Count; i++) if (Ok(_guns[i])) gun = true;
+                    string home = _charge < HomeCharge ? "malo pradu" : !gun ? "dzialko uszkodzone" : _ammo == 0 ? "brak amunicji"
+                        : _thrOk < _thrAtStart || _gyroOk < _gyroAtStart ? "uszkodzony naped"
+                        : _ballKnown && Vector3D.Distance(_p, BallNow()) > LeashM ? "za daleko od bazy"
+                        : _t - _calmT > (_manual ? PatrolSec : CalmSec) ? Calm : null;
+                    if (home != null) { _homeWhy = home; _why = ""; Enter(St.Home); }
+                    break;
+
+                case St.Home:
+                    if (Attached) { _why = ""; Enter(St.Docked); break; }      // docked by hand
+                    // Only when nothing else sent it home.
+                    if (_foe && _homeWhy == Calm && Cant() == null && _charge > HomeCharge) { _why = ""; Enter(St.Fight); break; }
+                    if (!DockHasPort)
+                    {
+                        // Far away the base cannot be heard: back to where it was.
+                        // Silence: asks as one that wants in, then the radio forgets the old base after 10 s and any base may answer.
+                        _nearPort = DockAge > 5;
+                        Vector3D ball = BallNow();
+                        double way = Vector3D.Distance(_p, ball), stop = _ballR + 150;
+                        if (_ballKnown && way > stop + 20) { _why = "wracam w zasieg bazy"; GoTo(ball + (_p - ball) * (stop / way), Vector3D.Zero); Aim(_n, Vector3D.Zero); break; }
+                        Hold(); _why = "czekam na sygnal portu"; break;
+                    }
+                    MatrixD port = DockPortNow();
+                    Vector3D f = port.Forward, q = port.Translation + f * StandDist(port), qv = DockSpeed + _dpMsg.Item3.Cross(q - port.Translation);
+                    GoTo(q, qv);
+                    Aim(-f, Vector3D.Zero);
+                    _nearPort = Vector3D.Distance(_p, q) < 150;
+                    if (!Ok(_con)) { _why = "connector uszkodzony, zabierz mnie"; break; }
+                    if (_tries >= MaxTries) { _why = "nie moge zadokowac, zabierz mnie"; break; }
+                    if (_why.StartsWith("czekam") || _why.StartsWith("wracam w")) _why = "";        // said again below when it is still so
+                    if (Vector3D.Distance(_p, q) > 1.5 || (_v - qv).Length() > 0.3 || Vector3D.Dot(_n, f) > -0.998) break;
+                    if (!DockGo || _dpMsg.Item3.Length() >= 0.005) { _why = !_dpMsg.Item6.Item2 ? "czekam: port zajety albo bez pradu" : "czekam na zgode bazy"; break; }
+                    // Where it has stood it fits turned the same way; in a new port square to the blocks of the base, the nearest of the four ways.
+                    _upLocal = Vector3D.TransformNormal(Perp(_g, f), MatrixD.Transpose(port));
+                    if (_dpPort == _seatPort) _upLocal = _seatUp;
+                    else _upLocal = Math.Abs(_upLocal.X) > Math.Abs(_upLocal.Y) ? new Vector3D(Math.Sign(_upLocal.X), 0, 0) : new Vector3D(0, _upLocal.Y < 0 ? -1 : 1, 0);
+                    _pin = _dpPort; _pT = -1e9; PinTake(); DockRadioKeep(_pin);
+                    Enter(St.Dock);
+                    break;
+
+                case St.Dock:
+                    if (!Ok(_con)) GiveUp("connector uszkodzony, odlatuje");
+                    else if (Attached)
+                    {
+                        if (Mate() == _pin) { _why = ""; Enter(St.Docked); break; }
+                        _con.Disconnect();
+                        GiveUp("to nie moj port, odlatuje");
+                    }
+                    // No answer about this port, or the base gives another one or none: out along the last axis, then it asks anew.
+                    // It stays on that axis, moved on at the last speed of the port, until it is out of the lane: no turn to another port in there.
+                    MatrixD pt = PinNow();
+                    double outD = Vector3D.Dot(_p - pt.Translation, pt.Forward);
+                    if (PinAge > 3) GiveUp("zgubiony sygnal portu, odlatuje");
+                    else if (!_pWorks) GiveUp("port zajety albo bez pradu, odlatuje");
+                    else if (!_pGo || _pw.Length() >= 0.005) GiveUp("baza cofnela zgode, odlatuje");
+                    else if (_pBar.Y >= 0 && _pBar.X < outD) GiveUp("cos stoi przed portem, odlatuje");
+                    // Held by the magnet of the port: since when, without a break.
+                    bool near = !_back && Ok(_con) && _con.Status == MyShipConnectorStatus.Connectable;
+                    long other = near && _con.OtherConnector != null ? _con.OtherConnector.EntityId : 0;
+                    if (other != 0 && other != _pin) { GiveUp("to nie moj port, odlatuje"); near = false; }
+                    // Its own port, with her consent, in reach of the magnet: locked at once, before anything can call the approach off.
+                    if (!near) _magT = -1;
+                    else
+                    {
+                        if (_magT < 0) _magT = _t;
+                        _con.Connect();
+                        if (Attached && Mate() == _pin) { _why = ""; Enter(St.Docked); break; }
+                        // In the magnet and it does not lock: out, the lane is not held for good.
+                        if (_t - _magT > 3) GiveUp("port nie zapina, poprawiam podejscie nr " + (_tries + 2));
+                    }
+                    if (Corridor(_back) && _back) { Enter(St.Home); break; }
+                    break;
+
+                case St.Doomed:
+                    if (Attached) { Enter(St.Docked); break; }
+                    Drive(-_v);
+                    if (Cant() == null)
+                    {
+                        // It works again: the countdown stops at once and starts from the beginning should it fail again.
+                        Disarm(); _stT = _t;
+                        if (_cantT < 0) _cantT = _t;
+                        if (_t - _cantT > 3) { _homeWhy = "po awarii"; _why = ""; Enter(St.Home); }
+                        break;
+                    }
+                    _cantT = -1;
+                    bool head = false;
+                    for (int i = 0; i < _heads.Count; i++) if (Ok(_heads[i])) head = true;
+                    if (!SelfDestruct || !head || NearBase())
+                    {
+                        // Beside the base it only waits to be taken in.
+                        Disarm();
+                        if (!_why.EndsWith("zabierz mnie")) _why += ", zabierz mnie";
+                        _stT = _t;
+                        break;
+                    }
+                    for (int i = 0; i < _heads.Count; i++)
+                    {
+                        var w = _heads[i];
+                        if (!Ok(w)) continue;
+                        if (!w.IsCountingDown) { w.DetonationTime = BoomSec; w.IsArmed = true; w.StartCountdown(); }
+                        if (_t - _stT > BoomSec + 1) w.Detonate();
+                    }
+                    break;
+            }
+        }
+
+        // A connector pulls again 4 s after it let go. Switched off it does not: off while the drone flies out of the port.
+        void Magnet()
+        {
+            if (!Ok(_con) || Attached) return;
+            bool on = !(_st == St.Leave || _st == St.Dock && _back);
+            if (!on) { MatrixD m = PinNow(); on = Vector3D.Dot(_con.GetPosition() + _n * _face - m.Translation, m.Forward) > 6; }
+            if (_con.Enabled != on) _con.Enabled = on;
+        }
+
+        // Out of the corridor again; every approach counts once.
+        void GiveUp(string why)
+        {
+            if (_back) return;
+            _back = true; _stT = _t; _tries++;
+            _why = why;
+        }
+
+        // No port to fly to: stands still, beside the base as she moves.
+        void Hold()
+        {
+            Drive((DockAge < 30 ? DockSpeed : Vector3D.Zero) - _v);
+            Aim(_n, Vector3D.Zero);
+        }
+
+        // Velocity of a point that moves with the port of this manoeuvre.
+        Vector3D PointV(MatrixD port, Vector3D p) { return _pv + _pw.Cross(p - port.Translation); }
+
+        // On the axis of the port, outside the sphere around the base.
+        double StandDist(MatrixD port)
+        {
+            if (!_ballKnown) return StandOff + 10;
+            Vector3D o = port.Translation - BallNow();
+            double r = _ballR + Clearance + 7, b = Vector3D.Dot(o, port.Forward), s = b * b - o.LengthSquared() + r * r;
+            return Math.Max(StandOff, s > 0 ? -b + Math.Sqrt(s) : 0);
+        }
+
+        // Flies along the axis of the port, connector first to the port. True at the outer end.
+        bool Corridor(bool leave)
+        {
+            MatrixD port = PinNow();
+            Vector3D f = port.Forward, up = Perp(Vector3D.TransformNormal(_upLocal, port), f);
+            // Where the centre of mass has to be for the two connectors to meet.
+            Vector3D c = Ok(_con) ? _con.GetPosition() + _n * _face - _p : _n * 2;
+            Vector3D goal = port.Translation + f * Vector3D.Dot(c, _n) - up * Vector3D.Dot(c, _g) + f.Cross(up) * Vector3D.Dot(c, _n.Cross(_g));
+            Vector3D x = _p - goal, u = _v - PointV(port, goal);
+            double d = Vector3D.Dot(x, f);
+            // The last metres brisker: a few cm off, a weak push hardly moves it.
+            bool near = !leave && d < 6;
+            if (near) _tau = LaneTau;
+            Vector3D lat = x - f * d, side = lat * (near ? -0.8 : -0.4);
+            double off = lat.Length(), l = side.Length(), lean = Vector3D.Dot(_n, -f), want;
+            if (l > 1) side /= l;
+            _dbg = "";
+            if (leave)
+            {
+                // Out it keeps the turn it has: turning inside the port would hit its walls.
+                Aim(d < 3 ? _n : -f, d < 3 ? Vector3D.Zero : up);
+                if (PinAge < 3 && _pBar.Y > Vector3D.Dot(_p - port.Translation, f))
+                {
+                    // The way out is barred: stands still beside the base until it is free.
+                    _why = "czekam: droga od portu zaslonieta";
+                    Drive(side - u);
+                    return false;
+                }
+                if (_why.StartsWith("czekam")) _why = "";
+                want = d < 3 ? 1.5 : CorridorSpeed;
+                Drive(f * Math.Min(want, 0.6 + _acc * (_t - _stT)) + side - u);
+                return Vector3D.Dot(_p - port.Translation, f) > StandDist(port) - 1;
+            }
+            Aim(-f, up);
+            // Gentle braking on the last 6 m: real speed runs about a second behind the wanted one, and it has to be centred by then.
+            want = -Math.Min(CorridorSpeed, Math.Sqrt(TouchSpeed * TouchSpeed + 2 * Math.Min(0.15, 0.2 * _acc) * Math.Max(0, Math.Min(d, 6) - 1.5) + 2 * Math.Min(0.4, 0.25 * _acc) * Math.Max(0, d - 6)));
+            // Not in line yet: wait there. The room for error shrinks towards the port.
+            // 2 m before the port it stops until it is centred: a block may stand right beside the last metres.
+            double tol = d > 2.5 ? 0.15 + 0.05 * d : 0.12, roll = Vector3D.Dot(_g, up);
+            bool held = Ok(_con) && _con.Status == MyShipConnectorStatus.Connectable;
+            _lined = off < tol && lean > 0.995 && (d > 8 || roll > 0.99);
+            // Nearly in line, without a break: after 4 s of that on it goes all the same, the magnet forgives that much.
+            _offT = !_lined && off < 0.3 && lean > 0.98 && roll > 0.98 ? _offT + _dt : 0;
+            bool go = _lined || _offT > 4;
+            _dbg = "Podejscie: " + d.ToString("0.00") + " m do czola, bok " + off.ToString("0.00") + " m, kat " + (Math.Acos(Math.Min(1, lean)) * 57.3).ToString("0.0")
+                + ", obrot " + (Math.Acos(MathHelper.Clamp(roll, -1, 1)) * 57.3).ToString("0.0") + (held ? ", MAGNES" : go ? ", w osi" : ", ustawiam sie");
+            if (held) { Drive(side - u); return false; }     // the magnet of the port has it: Step locks it, nothing calls it off
+            // Not in line: it waits there, never backs away. Seen in the game: with a tighter limit it hung 2 m before the port for good.
+            if (!go) want = 0;
+            else
+            {
+                if (!_lined) want = -0.1;
+                // From the face on slowly, until the connector says that the port is near: where the magnet of an inset port
+                // catches is not known for sure.
+                if (d < 0.5) want = Math.Max(want, -0.15);
+                if (d < -PastFace) want = 0;
+            }
+            // On the last 6 m: time without getting 3 cm closer while it wants to go on. Under a metre: time of waiting.
+            bool moving = want < 0;
+            if (d >= 6) { _missT = 0; _bestD = d; }
+            else if (moving)
+            {
+                if (d < _bestD - 0.03) { _bestD = d; _missT = 0; } else _missT += _dt;
+                if (_missT > 2 && d < 0.5) want = 0;         // stopped by the port itself: no pushing, out and again
+            }
+            _stallT = d < 1 && !moving ? _stallT + _dt : 0;
+            Drive(f * want + side - u);
+            if (_missT > 5 || _stallT > 15 || _t - _stT > 180) GiveUp("poprawiam podejscie nr " + (_tries + 2));
+            return false;
+        }
+
+        // ---------- flying ----------
+
+        // To a point that moves with velocity pv, round the base.
+        void GoTo(Vector3D q, Vector3D pv)
+        {
+            Vector3D e = q - _p;
+            double d = e.Length(), a = 0.55 * _acc, lag = 1.5;
+            double sp = Math.Min(Cruise, Math.Sqrt(a * a * lag * lag + 2 * a * d) - a * lag);
+            Vector3D want = d > 0.01 ? e / d * sp : Vector3D.Zero;
+            Drive((DockHasPort ? Round(want + pv, d, DockBall, DockBallR + Clearance, DockSpeed) : want + pv) - _v);
+        }
+
+        // Turns a wanted velocity aside when it leads through a sphere at c that moves with velocity bv.
+        Vector3D Round(Vector3D vel, double ahead, Vector3D c, double R, Vector3D bv)
+        {
+            Vector3D w = vel - bv, q = _p - c;
+            double dist = q.Length(), s = w.Length();
+            if (dist < 1 || s < 0.01) return vel;
+            Vector3D qn = q / dist, wn = w / s;
+            if (dist < R - 4) return Vector3D.Dot(qn, wn) > 0.3 ? vel : bv + qn * 3;   // inside the sphere: straight out first
+            double along = -Vector3D.Dot(q, wn);
+            if (along <= 0 || along > ahead) return vel;
+            Vector3D miss = q + wn * along;
+            if (miss.Length() >= R) return vel;
+            Vector3D m = miss.Length() > 0.5 ? miss : Vector3D.CalculatePerpendicularVector(qn);
+            m = Perp(m, qn);
+            double sin = Math.Min(1, R / dist), cos = Math.Sqrt(1 - sin * sin);
+            double slow = dist < 3 * R ? Math.Min(s, Math.Max(3, Math.Sqrt(0.55 * _acc * R))) : s;
+            return bv + (m * sin - qn * cos) * slow;
+        }
+
+        // Thrust that works off the velocity error dv.
+        void Drive(Vector3D dv)
+        {
+            _wish = dv + _v;
+            Vector3D a = dv / _tau;
+            // The game holds a ship that stands still against a weak push: a short stronger one gets it going.
+            double wish = _wish.Length();
+            if (_v.Length() < 0.01 && wish > 0.01 && _t >= _kickT) _kickT = _t + 0.15;
+            if (_t < _kickT && a.Length() < Kick && wish > 0.01) a = Vector3D.Normalize(_wish) * Kick;
+            for (int k = 0; k < 6; k++)
+            {
+                double need = Vector3D.Dot(a, _dir[k]) * _mass;
+                _push[k] = need > 0 && _force[k] > 0 ? Math.Min(MaxPush, need / _force[k]) : 0;
+            }
+            if (_set.Count != _thr.Count) Thrusters();       // looked up anew in this run
+            for (int i = 0; i < _thr.Count; i++)
+            {
+                float o = (float)_push[_side6[i]], was = _set[i];
+                if (o < 0.002f) o = 0;
+                // Every change goes over the network: skip the tiny ones.
+                if (Math.Abs(was - o) <= 0.004f && (o != 0 || was == 0) || !Ok(_thr[i])) continue;
+                _thr[i].ThrustOverridePercentage = o; _set[i] = o;
+            }
+        }
+
+        // Turns the connector to dir and, when given, the top of the drone to up.
+        void Aim(Vector3D dir, Vector3D up)
+        {
+            Vector3D x = _n.Cross(dir); double s = x.Length(), c = Vector3D.Dot(_n, dir), ang = Math.Atan2(s, c);
+            Vector3D w = s > 1e-6 ? x / s * Rate(ang) : c < 0 ? _g * Rate(Math.PI) : Vector3D.Zero;
+            if (up != Vector3D.Zero && ang < 0.8)
+            {
+                Vector3D p = Perp(up, _n);
+                w += _n * Rate(Math.Atan2(Vector3D.Dot(_g.Cross(p), _n), Vector3D.Dot(_g, p)));
+            }
+            // Never quite zero. The game puts a slow ship to sleep unless a gyro override turns it, and thrusters do not move a sleeping one.
+            // To and fro, less than 0.1 degree.
+            if (w.Length() < 0.001) w = _n * ((long)_t % 2 == 0 ? 0.001 : -0.001);
+            w *= AttitudeSign;
+            // The same as before: nothing to tell.
+            float gx = (float)Vector3D.Dot(w, _dir[0]), gy = (float)Vector3D.Dot(w, _dir[2]), gz = (float)Vector3D.Dot(w, _dir[4]);
+            if (Math.Abs(gx - _gx) < 0.0005f && Math.Abs(gy - _gy) < 0.0005f && Math.Abs(gz - _gz) < 0.0005f) return;
+            _gx = gx; _gy = gy; _gz = gz;
+            for (int i = 0; i < _gyros.Count; i++)
+            {
+                var g = _gyros[i];
+                if (!Ok(g)) continue;
+                Vector3D l = Vector3D.TransformNormal(w, MatrixD.Transpose(g.WorldMatrix));
+                g.Pitch = (float)l.X; g.Yaw = (float)l.Y; g.Roll = (float)l.Z;
+                g.GyroOverride = true;
+            }
+        }
+
+        static double Rate(double ang) { return MathHelper.Clamp(ang * 1.5, -0.7, 0.7); }
+
+        // v without its part along unit, normalised.
+        static Vector3D Perp(Vector3D v, Vector3D unit)
+        {
+            Vector3D r = v - unit * Vector3D.Dot(v, unit);
+            return r.LengthSquared() > 1e-8 ? Vector3D.Normalize(r) : Vector3D.CalculatePerpendicularVector(unit);
+        }
+
+        // ---------- panel ----------
+
+        void Tell()
+        {
+            _sb.Clear();
+            _sb.Append("DRON OBRONNY: ").Append(Names[(int)_st]).Append('\n');
+            if (_st == St.Home && _homeWhy.Length > 0) _sb.Append("Powod: ").Append(_homeWhy).Append('\n');
+            if (_why.Length > 0) _sb.Append(_why).Append('\n');
+            _sb.Append("Bateria ").Append((_charge * 100).ToString("0")).Append("%  Amunicja ").Append(_ammo).Append('\n');
+            _sb.Append("Wrog: ").Append(_foe ? "TAK" : "nie").Append(_hold ? "  (auto wylaczone)" : "").Append('\n');
+            _sb.Append(DockRadioText()).Append('\n');
+            if (_st == St.Dock && _dbg.Length > 0) _sb.Append(_dbg).Append('\n');
+            string miss = (_rc == null ? "Remote Control, " : "") + (_con == null ? "connector, " : "") + (_offs.Count == 0 ? "AI Offensive, " : "") + (_moves.Count == 0 ? "AI Flight, " : "")
+                + (_guns.Count == 0 ? "dzialko, " : "") + (_heads.Count == 0 ? "warhead, " : "") + (_ants.Count == 0 ? "antena, " : "");
+            if (_aiBad) _sb.Append("Wlacz recznie AI Behavior w blokach AI\n");
+            if (miss.Length > 0) _sb.Append("Brak: ").Append(miss.TrimEnd(',', ' ')).Append('\n');
+            if (_hurt > 0) _sb.Append("Uszkodzone (").Append(_hurt).Append("): ").Append(_hurtTxt).Append(_hurt > 4 ? ", ..." : "").Append('\n');
+            string t = _sb.ToString();
+            if (t == _panel) return;
+            _panel = t;
+            if (_scr != null) _scr.WriteText(t);
+        }
+
+        //Copy to here
+    }
+}

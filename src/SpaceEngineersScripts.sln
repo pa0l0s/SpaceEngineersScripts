@@ -99,6 +99,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OrbitDroneBase", "OrbitDron
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WelderDrone", "WelderDrone\WelderDrone.csproj", "{7325AC9E-3BE9-416F-B46A-88D32275D2E8}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AssaultDrone", "AssaultDrone\AssaultDrone.csproj", "{9EA5D8E1-E153-47CF-BE6C-93CC8154FEB9}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ShipService", "ShipService\ShipService.csproj", "{3A2D844C-8926-4663-8475-86804E73137C}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WelderDroneBase", "WelderDroneBase\WelderDroneBase.csproj", "{DF67EFE8-FADD-4829-B6DF-9461587D69A3}"
@@ -309,6 +311,10 @@ Global
 		{7325AC9E-3BE9-416F-B46A-88D32275D2E8}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{7325AC9E-3BE9-416F-B46A-88D32275D2E8}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{7325AC9E-3BE9-416F-B46A-88D32275D2E8}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9EA5D8E1-E153-47CF-BE6C-93CC8154FEB9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9EA5D8E1-E153-47CF-BE6C-93CC8154FEB9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9EA5D8E1-E153-47CF-BE6C-93CC8154FEB9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9EA5D8E1-E153-47CF-BE6C-93CC8154FEB9}.Release|Any CPU.Build.0 = Release|Any CPU
 		{3A2D844C-8926-4663-8475-86804E73137C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{3A2D844C-8926-4663-8475-86804E73137C}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{3A2D844C-8926-4663-8475-86804E73137C}.Release|Any CPU.ActiveCfg = Release|Any CPU

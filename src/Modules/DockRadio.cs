@@ -25,6 +25,7 @@ namespace ScriptingClass
         double _dpT, _dpSentT = -1e9, _dpAskT = -1e9, _dpHeardT = -1e9;
         long _dpHome, _dpPort;                         // base and its connector, 0 = not known
         int _dpFlags = -1;
+        bool _dpSmall;                                 // a small connector: the base gives it only its small ports
         double _dpHalf, _dpLen;
         MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>> _dpMsg;
 
@@ -45,6 +46,7 @@ namespace ScriptingClass
                 if (a.Radius < DockRadioRange) a.Radius = DockRadioRange;
             }
             if (con == null) return;
+            _dpSmall = con.BlockDefinition.SubtypeId.EndsWith("Small") || con.BlockDefinition.SubtypeId == "SmallBlockInsetConnector";     // the inset one of the small grid has the small magnet too
             // The box of the ship seen from the connector: width across its axis, length behind its face.
             Vector3D at = con.GetPosition(), f = con.WorldMatrix.Forward;
             double face = con.CubeGrid.GridSize * (con.Max - con.Min + 1).AbsMax() / 2.0;
@@ -59,20 +61,22 @@ namespace ScriptingClass
         }
 
         // Another module that gets messages of its own (NetHear in Net.cs), asked first: true = it was for that one. null = there is none.
-        Func<MyIGCMessage, bool> _dpOther;
+        Func<MyIGCMessage, bool> _dpOther = null;      // said outright: a script without such a module gets no compiler warning
 
         // Every run. want: it wants to dock or to leave. lane: it is on the axis in front of the port.
         // sameTurn: it has stood in this port and will stand there turned the same way.
         void DockRadioTick(bool want, bool lane, bool sameTurn)
         {
             _dpT += Runtime.TimeSinceLastRun.TotalSeconds;
+            long was = _dpPort;
             while (IGC.UnicastListener.HasPendingMessage) { var m = IGC.UnicastListener.AcceptMessage(); if (_dpOther == null || !_dpOther(m)) DockRadioHear(m); }
+            if (_dpPort != was) sameTurn = false;      // the caller meant the port it knew before these answers
             if (_dpCon == null || _dpCon.Closed || !_dpCon.IsFunctional) return;
             if (!want) _dpAskT = _dpT;
             bool docked = _dpCon.Status == MyShipConnectorStatus.Connected && _dpCon.OtherConnector != null;
             // The base got a new programmable block, or it is another one: whoever hears it may answer.
             if (want && !lane && _dpT - Math.Max(_dpHeardT, _dpAskT) > 10) _dpHome = 0;
-            int flags = (want ? 1 : 0) + (lane ? 2 : 0) + (sameTurn ? 4 : 0);
+            int flags = (want ? 1 : 0) + (lane ? 2 : 0) + (sameTurn ? 4 : 0) + (_dpSmall ? 32 : 0);
             if (flags == _dpFlags && _dpT - _dpSentT < (want || lane ? 1 : 4)) return;
             _dpFlags = flags; _dpSentT = _dpT;
             IGC.SendBroadcastMessage(DockRadioChannel + ".ask", new MyTuple<long, long, long, int, double, double>(
@@ -85,8 +89,19 @@ namespace ScriptingClass
             if (m.Tag != DockRadioChannel + ".port" || !(m.Data is MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>)) return false;
             var d = (MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>)m.Data;
             if (_dpHome != 0 && d.Item6.Item5 != _dpHome) return true;
+            if (_dpKeep != 0 && d.Item6.Item3 != _dpKeep) return true;
             _dpMsg = d; _dpHeardT = _dpT; _dpHome = d.Item6.Item5; _dpPort = d.Item6.Item3;
             return true;
+        }
+
+        // In the lane of a port, on the way in or out: the ship keeps asking about that one, and answers about another port or none do not count.
+        // DockAge then is the time since the last answer about it. 0 = free again.
+        long _dpKeep;
+        void DockRadioKeep(long port)
+        {
+            _dpKeep = port;
+            // What it has heard was about another port: that says nothing about this one.
+            if (port != 0 && _dpPort != port) { _dpPort = port; _dpHeardT = -1e9; }
         }
 
         double DockAge { get { return _dpT - _dpHeardT; } }                                    // s since the last answer

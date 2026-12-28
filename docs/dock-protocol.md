@@ -21,6 +21,7 @@ Każdy statek tego samego właściciela albo frakcji, który zapyta, dostaje wł
 | `DockGo` | zgoda, port sprawny, korytarz wolny: możesz wejść w korytarz albo odpiąć się. Gaśnie po 3 s ciszy, wtedy się cofnij |
 | `DockPortNow()` | czoło portu w tej chwili, `Forward` = na zewnątrz. Ruch bazy między wiadomościami jest już doliczony |
 | `DockSpeed`, `DockBall`, `DockBallR` | prędkość portu; kula bazy, którą omijasz |
+| `DockRadioKeep(id)` | wołaj z id portu, gdy wchodzisz w korytarz albo odpinasz się, i z `0` po wyjściu: w korytarzu odpowiedzi o innym porcie nie zmieniają osi ani pytania |
 | `DockRadioText()` | jedna linia na panel. Statkowi latanemu ręcznie wystarczy ona sama: pokazuje odległość do portu i `ZGODA` |
 
 Moduł sam włącza anteny statku i ustawia im 2000 m, także przy Recompile (`DockRadioRange = 0` wyłącza). Czyta `IGC.UnicastListener`: jeśli skrypt sam z niego korzysta, przekazuj mu wiadomości przez `DockRadioHear(m)` przed wywołaniem `DockRadioTick`.
@@ -44,7 +45,7 @@ Zmieniaj tylko skrypt swojego statku. Baza (`src/StartShip/Program.cs`, metody `
 | Item1 | `EntityId` connectora statku, nigdy `0`. Bez sprawnego connectora nie pytaj: na `0` baza nie odpowiada |
 | Item2 | id bazy z ostatniej odpowiedzi, `0` = jeszcze nie znam |
 | Item3 | id portu z ostatniej odpowiedzi, `0` = nie znam. Gdy stoisz zadokowany: id connectora bazy (`OtherConnector.EntityId`) |
-| Item4 | flagi, suma: `1` chcę zadokować albo odlecieć, `2` jestem w korytarzu przed portem, `4` stałem już w porcie z Item3 i ustawię się z tym samym obrotem |
+| Item4 | flagi, suma: `1` chcę zadokować albo odlecieć, `2` jestem w korytarzu przed portem, `4` stałem już w porcie z Item3 i ustawię się z tym samym obrotem, `32` mam mały connector (patrz niżej) |
 | Item5 | połowa szerokości statku w m, mierzona od osi connectora do najdalszego bloku na boki, przy dowolnym obrocie |
 | Item6 | długość statku w m, od czoła connectora do tyłu |
 
@@ -94,7 +95,8 @@ W korytarzu trzymaj się portu, do którego wchodzisz, nawet gdy przyjdzie id in
 
 ## Wymagania i pułapki
 
-- Pełnowymiarowy connector. Baza nie daje portów typu Small ani z `Ignore` w nazwie.
+- Pełnowymiarowy connector dostaje pełnowymiarowy port. Statek z małym connectorem (`ConnectorSmall` albo `SmallBlockInsetConnector`) wysyła flagę `32` i dostaje tylko małe porty bazy (`LargeBlockInsetConnectorSmall`); moduł `DockRadio.cs` robi to sam. Portów z `Ignore` w nazwie baza nie daje.
+- Mały port podaje się tak samo jak pełny: baza wysyła czoło bloku, a magnesy obu connectorów sięgają się ok. 13 cm przed zetknięciem czół (z modeli gry).
 - Antena włączona, `EnableBroadcasting = true`, zasięg 2000 m, ustawiane na starcie i przy Recompile.
 - Oba PB muszą mieć tego samego właściciela albo frakcję, inaczej gra nie dostarczy wiadomości.
 - Baza nie widzi statków, które tylko latają albo stoją obok. Zgoda nie znaczy, że droga jest wolna od nich.
