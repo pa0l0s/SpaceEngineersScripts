@@ -11,7 +11,7 @@ Każdy statek tego samego właściciela albo frakcji, który zapyta, dostaje wł
 `src/Modules/DockRadio.cs` załatwia całą rozmowę z bazą. Twój skrypt ma tylko lecieć. Nie pisz radia od nowa.
 
 1. W `.csproj` statku, obok `Program.cs`: `<Compile Include="..\Modules\DockRadio.cs" />`. Klasa w `Program.cs`: `public partial class Program : MyGridProgram`. `tools/pbmin.py` sam sklei oba pliki.
-2. W `Program()`: `DockRadioLoad(...)` z tekstem zapisanym w `Storage`, potem `DockRadioStart(connector)`. W `Save()` zapisz `DockRadioSave()`.
+2. W `Program()`: `DockRadioLoad(...)` z tekstem zapisanym w `Storage`, potem `DockRadioStart(connector)`. W `Save()` zapisz `DockRadioSave()`. `DockRadioStart(connector, false)` nie rusza anten: statek sam pilnuje ich zasięgu i nadawania (tak robi `src/AssaultDrone`).
 3. W każdym `Main()`, jeden raz: `DockRadioTick(chce, wKorytarzu, tenSamObrot)`. Działa przy `Update10`, w locie w korytarzu też wystarcza.
 4. Leć według pól niżej, w kolejności z rozdziałów `Dokowanie` i `Odlot`.
 

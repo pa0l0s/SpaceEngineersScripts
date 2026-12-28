@@ -54,9 +54,21 @@ namespace ScriptingClass
         static readonly bool CallOthers = true;      // in a fight it tells the other drones by radio where it sees the enemy, and comes when one of them calls:
                                                      // flies there, fights what it finds, comes home after CalmSec without an enemy
         const string CallChannel = "PaoloDrone.foe"; // the same on all the drones that help each other
-        const double CallSec = 5;                    // s between two calls
+        const double CallSec = 5;                    // s at least between two calls
+        const double CallAgainM = 1000;              // m: the same enemy is told again only when the drone is that far from where it told last
         const double CallM = 10000;                  // m: a call from farther away than that is not answered
-        const double CallReach = 500;                // m added to the distance to the base when it makes its antenna reach her for a call
+        const double CallReach = 500;                // m added to the distance to the base when it makes its antenna reach her
+        const double KeepM = 20;                     // m it keeps from other small ships on the way home and while it waits before a port. Needs a
+                                                     // sensor on the drone; without one nothing is kept. Not in the lane of a port
+        const double KeepPush = 5;                   // m/s at most that it moves aside
+        static readonly double NeutralSec = 300;     // s after the drone was damaged in which its AI block may attack neutral ships too: some
+                                                     // neutral NPC drones shoot. The game does not say who did the damage, so any neutral in reach
+                                                     // may be attacked in that time, also after a collision. 0 = the script leaves the setting alone
+        static readonly bool Discreet = true;        // the script sets the range of the antenna: short in a fight and on the way home, as far as the base
+                                                     // on patrol, and for a second as far as the base when it calls the others. false = the range stays as you set it
+        const double SeekRange = 2000;               // m, and every SeekSec for 2 s: so it asks when told to come home without knowing where any base is
+        const double SeekSec = 30;
+        const double QuietRange = 500;               // m, the short range. Not less than the port needs: the drone asks the base from about 200 m off her hull
         const double TurnM = 300;                    // m from the place before the port: farther it flies nose first, nearer it turns the connector to the port
         const double CorridorSpeed = 4;              // m/s in front of the port
         const double TouchSpeed = 0.3;               // m/s at contact
@@ -90,6 +102,9 @@ namespace ScriptingClass
         readonly List<IMyWarhead> _heads = new List<IMyWarhead>();
         readonly List<IMyUserControllableGun> _guns = new List<IMyUserControllableGun>();
         readonly List<IMyOffensiveCombatBlock> _offs = new List<IMyOffensiveCombatBlock>();
+        readonly List<IMySensorBlock> _sens = new List<IMySensorBlock>();
+        readonly List<MyDetectedEntityInfo> _seen = new List<MyDetectedEntityInfo>();
+        int _near;         // small ships it keeps away from now
         readonly List<IMyFlightMovementBlock> _moves = new List<IMyFlightMovementBlock>();
         readonly List<long> _ids = new List<long>();
         readonly List<MyItemType> _types = new List<MyItemType>();
@@ -122,7 +137,18 @@ namespace ScriptingClass
         bool _weak, _foe, _wantOut, _manual, _hold, _ballKnown, _back, _lined, _was, _nearPort;
         IMyBroadcastListener _callL;
         double _callT;
-        readonly List<float> _antR = new List<float>();    // of each antenna: its range as the player set it, while the script has made it longer; -1 = not touched
+        double _seekT;
+        readonly List<Vector3I> _cells = new List<Vector3I>();     // the blocks of the drone's grid, for the damage
+        double _blindT;    // until then what the AI block says it has found is not believed: its setting has just changed
+        double _neutT;     // until then neutral ships are targets
+        float _hp = -1;    // what the blocks of the drone had left a second ago
+        string _callTxt = "";
+        readonly HashSet<long> _foeIds = new HashSet<long>();      // the enemies its AI blocks have found, 0 = they do not say which
+        readonly Dictionary<long, Vector3D> _told = new Dictionary<long, Vector3D>();      // the enemies the others were called to in this fight, and from where
+        readonly Dictionary<long, Vector3D> _pend = new Dictionary<long, Vector3D>();      // seen and not told yet: where
+        readonly Queue<long> _order = new Queue<long>();   // and in which order
+        int _sent;         // calls sent in this fight
+        double _loudT, _loudR;     // until then the antenna reaches that far: a call is going out
         bool _patrol;      // leaves the port to patrol
         Vector3D _pa, _pb; // the plane of the patrol circle
         int _wp;
@@ -139,7 +165,9 @@ namespace ScriptingClass
             Scan();
             St saved = Load();
             Setup();
-            DockRadioStart(_con);
+            Cells();
+            Neutrals();        // before the AI may come on: with the time it had left
+            DockRadioStart(_con, false);       // the antenna is the business of Antenna()
             if (CallOthers) _callL = IGC.RegisterBroadcastListener(CallChannel);
             Measure();
             // Pasted from a blueprint or let go by hand it does not fly off by itself.
@@ -153,12 +181,11 @@ namespace ScriptingClass
         public void Save()
         {
             // The antennas it has made reach farther, and what the player had set.
-            string ant = "";
-            for (int i = 0; i < _ants.Count && i < _antR.Count; i++) if (_antR[i] >= 0) ant += _ants[i].EntityId + ":" + Math.Round(_antR[i]) + ";";
+            string ant = "";       // a field of the version that kept the ranges of the antennas
             Storage = (int)_st + "|" + DockRadioSave() + "|" + _seatPort + "|" + Math.Round(_seatUp.X * 1e4) + "|" + Math.Round(_seatUp.Y * 1e4) + "|" + Math.Round(_seatUp.Z * 1e4)
                 + "|" + (_hold ? 1 : 0) + "|" + (_resume ? 1 : 0) + "|" + (_spotOk ? 1 : 0) + "|" + Math.Round(_spot.X) + "|" + Math.Round(_spot.Y) + "|" + Math.Round(_spot.Z)
                 + "|" + (_alarm ? 1 : 0) + "|" + _callFrom + "|" + ant
-                + "|" + (_ballKnown ? Math.Round(BallNow().X) + "|" + Math.Round(BallNow().Y) + "|" + Math.Round(BallNow().Z) + "|" + Math.Round(_ballR) : "|||") + "@" + Me.EntityId;
+                + "|" + (_ballKnown ? Math.Round(BallNow().X) + "|" + Math.Round(BallNow().Y) + "|" + Math.Round(BallNow().Z) + "|" + Math.Round(_ballR) : "|||") + "|" + Math.Round(Math.Max(0, _neutT - _t)) + "@" + Me.EntityId;
         }
 
         St Load()
@@ -168,7 +195,7 @@ namespace ScriptingClass
             if (s.Length != 2 || !long.TryParse(s[1], out id) || id != Me.EntityId) return St.Idle;
             var f = s[0].Split('|');
             // 7 fields: written by the version without a place to fly back to. 12: without the calls of the other drones. 15: without the place of the base.
-            if (f.Length != 7 && f.Length != 12 && f.Length != 15 && f.Length != 19 || !int.TryParse(f[0], out st) || st < 0 || st > (int)St.Patrol) return St.Idle;
+            if (f.Length != 7 && f.Length != 12 && f.Length != 15 && f.Length != 19 && f.Length != 20 || !int.TryParse(f[0], out st) || st < 0 || st > (int)St.Patrol) return St.Idle;
             DockRadioLoad(f[1]);
             if (long.TryParse(f[2], out _seatPort) && double.TryParse(f[3], out x) && double.TryParse(f[4], out y) && double.TryParse(f[5], out z) && x * x + y * y + z * z > 1)
                 _seatUp = Vector3D.Normalize(new Vector3D(x, y, z));
@@ -180,7 +207,9 @@ namespace ScriptingClass
                 // Loaded on its way back to the fight it comes home first: it does not know yet where the base is to fly round her.
                 _spot = _spotRef = new Vector3D(x, y, z); _spotOk = true; _resume = f[7] == "1" && (alarm ? CallOthers : Resume);
             }
-            if (f.Length == 19 && double.TryParse(f[15], out x) && double.TryParse(f[16], out y) && double.TryParse(f[17], out z) && double.TryParse(f[18], out _ballR))
+            // 19 fields: without the time left for neutral targets.
+            if (f.Length == 20 && double.TryParse(f[19], out x)) _neutT = Math.Min(x, NeutralSec);
+            if (f.Length >= 19 && double.TryParse(f[15], out x) && double.TryParse(f[16], out y) && double.TryParse(f[17], out z) && double.TryParse(f[18], out _ballR))
             {
                 // Where the base was: enough to fly back into her radio range. Old, so the warhead does not go by it.
                 _ball = new Vector3D(x, y, z); _ballV = Vector3D.Zero; _ballT = -1e9; _ballKnown = true;
@@ -205,7 +234,7 @@ namespace ScriptingClass
 
         void Scan()
         {
-            _own.Clear(); _thr.Clear(); _gyros.Clear(); _bats.Clear(); _ants.Clear(); _beacons.Clear(); _heads.Clear(); _guns.Clear(); _offs.Clear(); _moves.Clear();
+            _own.Clear(); _thr.Clear(); _gyros.Clear(); _bats.Clear(); _ants.Clear(); _beacons.Clear(); _heads.Clear(); _guns.Clear(); _offs.Clear(); _moves.Clear(); _sens.Clear();
             _rc = null; _con = null; _thrT = 0;
             GridTerminalSystem.GetBlocks(_all);
             double kg = 0;
@@ -222,6 +251,7 @@ namespace ScriptingClass
                 else if (b is IMyWarhead) _heads.Add((IMyWarhead)b);
                 else if (b is IMyUserControllableGun) _guns.Add((IMyUserControllableGun)b);
                 else if (b is IMyOffensiveCombatBlock) _offs.Add((IMyOffensiveCombatBlock)b);
+                else if (b is IMySensorBlock) _sens.Add((IMySensorBlock)b);
                 else if (b is IMyFlightMovementBlock) _moves.Add((IMyFlightMovementBlock)b);
                 else if (b is IMyRemoteControl) _rc = (IMyRemoteControl)b;
                 else if (b is IMyShipConnector) _con = (IMyShipConnector)b;
@@ -257,7 +287,23 @@ namespace ScriptingClass
                 if (b is IMyReflectorLight) ((IMyReflectorLight)b).Enabled = false;
             }
             for (int i = 0; i < _bats.Count; i++) _bats[i].Enabled = true;
-            for (int i = 0; i < _ants.Count; i++) _ants[i].Enabled = true;
+            // The sensor: other small ships all round, as far as it reaches.
+            for (int i = 0; i < _sens.Count; i++)
+            {
+                var z = _sens[i];
+                float r = z.MaxRange;
+                z.LeftExtend = z.RightExtend = z.TopExtend = z.BottomExtend = z.FrontExtend = z.BackExtend = r;
+                z.DetectSmallShips = z.DetectOwner = z.DetectFriendly = z.DetectNeutral = z.DetectEnemy = true;
+                z.DetectLargeShips = z.DetectStations = z.DetectSubgrids = z.DetectPlayers = z.DetectFloatingObjects = z.DetectAsteroids = false;
+                z.Enabled = true;
+            }
+            // Short and, in the port, silent before the block comes on: not a moment at the range it was left with.
+            for (int i = 0; i < _ants.Count; i++)
+            {
+                if (Discreet) _ants[i].Radius = (float)QuietRange;
+                _ants[i].EnableBroadcasting = !Attached;
+                _ants[i].Enabled = true;
+            }
             for (int i = 0; i < _beacons.Count; i++)
             {
                 _beacons[i].Enabled = BeaconRange > 0;
@@ -340,16 +386,20 @@ namespace ScriptingClass
 
         bool Enemy()
         {
+            _foeIds.Clear();
+            bool any = false;
             for (int i = 0; i < _offs.Count; i++)
             {
                 var o = _offs[i];
                 if (!Ok(o) || !o.IsWorking) continue;
                 var s = o.SearchEnemyComponent;
-                if (s != null && s.FoundEnemyId.HasValue) return true;
+                if (s != null && s.FoundEnemyId.HasValue) { _foeIds.Add(s.FoundEnemyId.Value); continue; }
                 IMyAttackPatternComponent c;
-                if (o.TryGetSelectedAttackPattern(out c) && c != null && c.HasEnemy) return true;
+                if (o.TryGetSelectedAttackPattern(out c) && c != null && c.HasEnemy) any = true;
             }
-            return false;
+            // 0: an enemy, and no block says which one.
+            if (any && _foeIds.Count == 0) _foeIds.Add(0);
+            return _foeIds.Count > 0;
         }
 
         // ---------- main loop ----------
@@ -379,16 +429,18 @@ namespace ScriptingClass
             // The time and the place of the answer itself: the same answer read again a second later is not newer.
             if (DockHasPort) { _ball = _dpMsg.Item4; _ballV = _dpMsg.Item2 + _dpMsg.Item3.Cross(_dpMsg.Item4 - _dpMsg.Item1.Translation); _ballR = _dpMsg.Item5; _ballT = _t - DockAge; _ballKnown = true; }
             PinTake();
+            Neutrals();        // every run: the time may have run out since the last second
             Calls();
             if (Flying) Watch();
             _tau = Tau;
             Step();
             Magnet();
+            Antenna();     // after Step: locked in the port in this run it is silent in this run
             if (sec) { Fuse(); Tell(); }
             Echo(_panel + "\nCzas " + Runtime.LastRunTimeMs.ToString("0.00") + " ms, instr. " + Runtime.CurrentInstructionCount);
             // Close to the port the place of a moving port must not be old.
             Runtime.UpdateFrequency = _st == St.Dock || _st == St.Leave ? UpdateFrequency.Update1
-                : (_st == St.Idle || _st == St.Docked && !_wantOut) && !_foe ? UpdateFrequency.Update100 : UpdateFrequency.Update10;
+                : (_st == St.Idle || _st == St.Docked && !_wantOut) && !_foe && _t >= _loudT ? UpdateFrequency.Update100 : UpdateFrequency.Update10;
         }
 
         // Decided once, at the first fresh place of the base in this fight; an old place is good for flying only.
@@ -397,6 +449,90 @@ namespace ScriptingClass
             if (!_ballKnown || _t - _ballT > 3) return;
             bool inside = Vector3D.Distance(_p, BallNow()) <= LeashM;
             if (_leash == 0) _leash = inside ? 2 : 1; else if (inside) _leash = 2;
+        }
+
+        const int CellsMax = 2500;         // cells of the box of the grid looked through at the start (the game limits the work of one run); a bigger ship is measured by its terminal blocks only
+
+        // Where the grid of the drone has blocks, each block once, and every cell of its armour.
+        void Cells()
+        {
+            _cells.Clear();
+            var g = Me.CubeGrid;
+            Vector3I lo = g.Min, hi = g.Max, n = hi - lo + Vector3I.One;
+            if ((long)n.X * n.Y * n.Z > CellsMax)
+            {
+                for (int i = 0; i < _own.Count; i++) if (_own[i].CubeGrid == g) _cells.Add(_own[i].Position);
+                return;
+            }
+            for (int x = lo.X; x <= hi.X; x++)
+                for (int y = lo.Y; y <= hi.Y; y++)
+                    for (int z = lo.Z; z <= hi.Z; z++)
+                    {
+                        var at = new Vector3I(x, y, z);
+                        var b = g.GetCubeBlock(at);
+                        if (b != null ? b.Position == at : g.CubeExists(at)) _cells.Add(at);
+                    }
+        }
+
+        // What the blocks of the grid have left. Armour the game does not show to a script: it counts while it is there,
+        // so only a piece shot away is noticed, not one that is dented.
+        float Hp()
+        {
+            float hp = 0;
+            var g = Me.CubeGrid;
+            for (int i = 0; i < _cells.Count; i++)
+            {
+                var c = g.GetCubeBlock(_cells[i]);
+                if (c != null) hp += c.BuildIntegrity - c.CurrentDamage;
+                else if (g.CubeExists(_cells[i])) hp += 2;
+            }
+            return hp;
+        }
+
+        // Neutral ships as targets of the AI block: only for a while after the drone was hit.
+        void Neutrals()
+        {
+            if (NeutralSec <= 0) return;
+            for (int i = 0; i < _offs.Count; i++)
+            {
+                if (!Ok(_offs[i])) continue;
+                var c = _offs[i].SearchEnemyComponent;
+                if (c == null) continue;
+                var now = c.TargetingLockOptions;
+                var want = _t < _neutT ? now | MyGridTargetingRelationFiltering.Neutral : now & ~MyGridTargetingRelationFiltering.Neutral;
+                if (want == now) continue;
+                c.TargetingLockOptions = want;
+                // No longer a target: what the block found under the old setting does not count until it has looked again.
+                if (_t >= _neutT) { _foe = false; _foeT = -1; _blindT = _t + 2; _pend.Clear(); _order.Clear(); }
+            }
+        }
+
+        // Seen by as few as the job allows: the range of the antenna by what the drone does.
+        void Antenna()
+        {
+            // In the port it is silent: the messages go through the connector, and nobody has to find the base by her drone.
+            double want = QuietRange;
+            if (_t < _loudT) want = Math.Max(want, _loudR);
+            else if (_st == St.Patrol && _ballKnown) want = Math.Max(want, Vector3D.Distance(_p, BallNow()) + _ballR + CallReach);
+            for (int i = 0; i < _ants.Count; i++)
+            {
+                var a = _ants[i];
+                if (!Ok(a)) continue;
+                // The range first, then the broadcasting: never a moment of the old long range. Back to the short one exactly.
+                if (Discreet && !Attached && Math.Abs(a.Radius - want) > (want > QuietRange ? 20 : 0.5)) a.Radius = (float)want;
+                if (a.EnableBroadcasting == Attached) a.EnableBroadcasting = !Attached;
+            }
+        }
+
+        // The enemies it sees now that the others have to hear of: into the queue, or their place in it brought up to date.
+        void Note()
+        {
+            foreach (long id in _foeIds)
+            {
+                Vector3D at;
+                if (_pend.ContainsKey(id)) _pend[id] = _p;
+                else if (!_told.TryGetValue(id, out at) || Vector3D.Distance(_p, at) >= CallAgainM) { _pend[id] = _p; _order.Enqueue(id); }
+            }
         }
 
         // The other drones: tells them where it sees the enemy, and hears them.
@@ -409,13 +545,18 @@ namespace ScriptingClass
             while (_callL.HasPendingMessage)
             {
                 var m = _callL.AcceptMessage();
-                if (quiet || !(m.Data is Vector3D)) continue;
-                Vector3D at = (Vector3D)m.Data;
+                // The place, and with it for how long the caller treats neutral ships as targets: the ones that come do the same.
+                if (quiet || !(m.Data is Vector3D) && !(m.Data is MyTuple<Vector3D, double>)) continue;
+                Vector3D at;
+                double neut = 0;
+                if (m.Data is Vector3D) at = (Vector3D)m.Data;
+                else { var d = (MyTuple<Vector3D, double>)m.Data; at = d.Item1; neut = d.Item2; }
                 if (!AutoLaunch || _hold || Vector3D.Distance(_p, at) > CallM || Ok(_rc) && _rc.IsUnderControl) continue;
                 // On its way there already: the newest place of the same drone. Moved far: the way to it is measured anew.
                 if (_alarm && (_st == St.Back || _st == St.Docked || _st == St.Leave))
                 {
                     if (m.Source != _callFrom) continue;
+                    if (NeutralSec > 0 && neut > 0) _neutT = Math.Max(_neutT, _t + Math.Min(neut, NeutralSec));
                     _spot = at;
                     if (Vector3D.Distance(at, _spotRef) > 200) { _spotRef = at; _bestD = 1e9; _missT = 0; }
                     continue;
@@ -425,28 +566,38 @@ namespace ScriptingClass
                     if (NotReady() != null) continue;
                     _spot = _spotRef = at; _callFrom = m.Source; _spotOk = _resume = _alarm = true; _manual = false; _patrol = false;
                     _wantOut = true; _wantT = _t; _why = "wezwany przez drona";
+                    if (NeutralSec > 0 && neut > 0) _neutT = Math.Max(_neutT, _t + Math.Min(neut, NeutralSec));
                 }
-                else if (_st == St.Idle && !Attached || _st == St.Home && _homeWhy == Calm)
+                else if (_st == St.Idle && !Attached || _st == St.Patrol || _st == St.Home && _homeWhy == Calm)
                 {
                     if (NotReady(HomeCharge) != null) continue;
                     _spot = _spotRef = at; _callFrom = m.Source; _spotOk = _resume = _alarm = true; _manual = false; _why = "";
+                    if (NeutralSec > 0 && neut > 0) _neutT = Math.Max(_neutT, _t + Math.Min(neut, NeutralSec));
                     Enter(St.Back);
                 }
             }
-            while (_antR.Count < _ants.Count) _antR.Add(-1);
-            // The fight is over and the last call is out (the game sends it after this run): the antennas back as they were.
-            if (_st != St.Fight && _t > _callT)
-                for (int i = 0; i < _ants.Count; i++) if (_antR[i] >= 0) { if (Ok(_ants[i])) _ants[i].Radius = _antR[i]; _antR[i] = -1; }
-            if (_st != St.Fight || !_foe || _t < _callT) return;
+            Neutrals();        // a call may have brought the time
+            if (_st != St.Fight) { _pend.Clear(); _order.Clear(); return; }
+            if (_pend.Count == 0 || _t < _callT) return;
+            // The oldest first.
+            while (_order.Count > 0 && !_pend.ContainsKey(_order.Peek())) _order.Dequeue();
+            if (_order.Count == 0) { _pend.Clear(); return; }
             _callT = _t + CallSec;
-            // Far from the base the antenna has to reach her: the other drones stand there.
-            if (_ballKnown)
-            {
-                float need = (float)(Vector3D.Distance(_p, BallNow()) + _ballR + CallReach);
-                for (int i = 0; i < _ants.Count; i++)
-                    if (Ok(_ants[i]) && _ants[i].Radius < need) { if (_antR[i] < 0) _antR[i] = _ants[i].Radius; _ants[i].Radius = need; }
-            }
-            IGC.SendBroadcastMessage(CallChannel, _p);
+            long id = _order.Peek();
+            // Where the drone is now while it still sees that one, else where it last saw it.
+            Vector3D seen = _foe && _foeIds.Contains(id) ? _p : _pend[id];
+            // Far from the base the antenna has to reach her, where the other drones stand: for a second, the game sends the call after this run.
+            // A drone that never heard of a base calls as far as the others would still come from.
+            _loudR = _ballKnown ? Vector3D.Distance(_p, BallNow()) + _ballR + CallReach : CallM;
+            _loudT = _t + 1;
+            Antenna();
+            // How far it really goes: the longest of the antennas that work and broadcast. None: tried again after CallSec.
+            double most = 0;
+            for (int i = 0; i < _ants.Count; i++) if (Ok(_ants[i]) && _ants[i].IsWorking && _ants[i].EnableBroadcasting) most = Math.Max(most, _ants[i].Radius);
+            if (most <= 0) { _callTxt = "Wezwanie: zadna antena nie nadaje"; return; }
+            IGC.SendBroadcastMessage(CallChannel, new MyTuple<Vector3D, double>(seen, Math.Max(0, _neutT - _t)));
+            _told[id] = seen; _pend.Remove(id); _order.Dequeue(); _sent++;
+            _callTxt = "Wezwanie: nadane " + _sent + "x, na " + most.ToString("0") + " m" + (most + 1 < _loudR ? " (potrzeba " + _loudR.ToString("0") + " m)" : "");
         }
 
         // One round trip: the circle round the base until the battery is low, then home and it stays there. An enemy ends the patrol: it fights.
@@ -480,7 +631,7 @@ namespace ScriptingClass
             }
             else if (c == "stop")
             {
-                _hold = true; _wantOut = false; _resume = false; _patrol = false; _quiet = true; _why = "stop: nie wylatuje sam, az dasz atak albo auto";
+                _hold = true; _wantOut = false; _resume = false; _patrol = false; _quiet = true; _loudT = 0; _why = "stop: nie wylatuje sam, az dasz atak albo auto";
                 if (Attached) { if (_st != St.Docked) Enter(St.Docked); }
                 else Enter(St.Idle);
                 Save();
@@ -521,8 +672,12 @@ namespace ScriptingClass
                 if (Ok(_bats[i]) && _bats[i].Enabled) { now += _bats[i].CurrentStoredPower; max += _bats[i].MaxStoredPower; }
             _charge = max > 0 ? now / max : 0;
             if (!Attached && Ok(_rc) && (_massT <= 0 || _t >= _massT)) { _mass = Math.Max(1, _rc.CalculateShipMass().PhysicalMass); _massT = 0; }
-            _foe = Enemy();
+            Neutrals();
+            _foe = _t >= _blindT && Enemy();
+            // In a fight: each enemy is told to the others once, again only when the drone is far from where it told of that one.
+            if (_foe && _st == St.Fight) Note();
             _ammo = 0; _hurt = 0; _hurtTxt = "";
+            float hp = Hp();
             for (int i = 0; i < _own.Count; i++)
             {
                 var b = _own[i];
@@ -549,9 +704,11 @@ namespace ScriptingClass
                 }
                 if (++_hurt <= 4) _hurtTxt += (_hurt > 1 ? ", " : "") + (gone ? "BRAK " : "") + b.CustomName;
             }
+            // Less than a second ago: hit. Not on the way in or out of a port, where it may only have touched her.
+            if (NeutralSec > 0 && _hp >= 0 && hp < _hp - 1 && _st != St.Dock && _st != St.Leave) _neutT = _t + NeutralSec;
+            _hp = hp;
+            Neutrals();
             Refill();
-            // In the port the messages go through the connector: nobody has to see the drone.
-            for (int i = 0; i < _ants.Count; i++) if (Ok(_ants[i]) && _ants[i].EnableBroadcasting != (!Attached || _wantOut)) _ants[i].EnableBroadcasting = !Attached || _wantOut;
         }
 
         // In the port: fills the guns from the stores of the base, and orders what she does not have in her assembler.
@@ -814,8 +971,11 @@ namespace ScriptingClass
         void Enter(St s)
         {
             if (!Flying) _flyT = _t;
+            if (_st == St.Dock || _st == St.Leave) _hp = Hp();     // what it lost touching the port is not a hit: measured from here on
             if (s == St.Idle) _foeT = -1;
             if (s == St.Fight) { _leash = 0; Leash(); }
+            // What brought it into the fight is told even when it is gone the next second.
+            if (s == St.Fight && _st != St.Fight) { _callTxt = ""; _told.Clear(); _pend.Clear(); _order.Clear(); _sent = 0; if (_foe) Note(); }
             _st = s; _stT = _t; _back = false; _missT = 0; _magT = -1; _stallT = 0; _offT = 0; _bestD = 1e9; _lined = false; _nearPort = false; _cantT = -1;
             if (s != St.Docked) _wantOut = false;
             if (s != St.Leave && s != St.Dock) { _pin = 0; DockRadioKeep(0); }
@@ -993,7 +1153,16 @@ namespace ScriptingClass
                         Vector3D ball = BallNow();
                         double way = Vector3D.Distance(_p, ball), stop = _ballR + 150;
                         if (_ballKnown && way > stop + 20) { _why = "wracam w zasieg bazy"; GoTo(ball + (_p - ball) * (stop / way), Vector3D.Zero); Aim((ball - _p) / way, Vector3D.Zero, true); break; }
-                        Hold(); _why = "czekam na sygnal portu"; break;
+                        Hold(); _why = "czekam na sygnal portu";
+                        // It never heard of a base and the short range does not reach one: now and then it asks loudly for 2 s.
+                        // A base that answers without a free port is found already.
+                        if (DockAge <= 5) _why = "czekam na wolny port";
+                        else if (!_ballKnown)
+                        {
+                            if (Discreet && _t > _seekT) { _seekT = _t + SeekSec; _loudR = SeekRange; _loudT = _t + 2; }
+                            _why = "szukam bazy: brak odpowiedzi, podlec mna blizej";
+                        }
+                        break;
                     }
                     MatrixD port = DockPortNow();
                     Vector3D f = port.Forward, q = port.Translation + f * StandDist(port), qv = DockSpeed + _dpMsg.Item3.Cross(q - port.Translation);
@@ -1004,7 +1173,7 @@ namespace ScriptingClass
                     _nearPort = Vector3D.Distance(_p, q) < 150;
                     if (!Ok(_con)) { _why = "connector uszkodzony, zabierz mnie"; break; }
                     if (_tries >= MaxTries) { _why = "nie moge zadokowac, zabierz mnie"; break; }
-                    if (_why.StartsWith("czekam") || _why.StartsWith("wracam w")) _why = "";        // said again below when it is still so
+                    if (_why.StartsWith("czekam") || _why.StartsWith("wracam w") || _why.StartsWith("szukam bazy")) _why = "";        // said again below when it is still so
                     if (Vector3D.Distance(_p, q) > 1.5 || (_v - qv).Length() > 0.3 || Vector3D.Dot(_n, f) > -0.998) break;
                     if (!DockGo || _dpMsg.Item3.Length() >= 0.005) { _why = !_dpMsg.Item6.Item2 ? "czekam: port zajety albo bez pradu" : "czekam na zgode bazy"; break; }
                     // Where it has stood it fits turned the same way; in a new port square to the blocks of the base, the nearest of the four ways.
@@ -1101,7 +1270,7 @@ namespace ScriptingClass
         // No port to fly to: stands still, beside the base as she moves.
         void Hold()
         {
-            Drive((DockAge < 30 ? DockSpeed : Vector3D.Zero) - _v);
+            Drive(Avoid(DockAge < 30 ? DockSpeed : Vector3D.Zero) - _v);
             Aim(_n, Vector3D.Zero);
         }
 
@@ -1191,6 +1360,68 @@ namespace ScriptingClass
         // ---------- flying ----------
 
         // To a point that moves with velocity pv, round the base.
+        // Aside from the small ships the sensor sees. Of two drones the one with the lower number flies on and the other
+        // gives way; from one that does not give way it keeps half the distance.
+        readonly List<Vector3D> _cAway = new List<Vector3D>(), _cVel = new List<Vector3D>();   // the small ships near: the way from each, its speed
+        readonly List<double> _cMay = new List<double>();                                    // and how fast it may come at each
+
+        // want: the velocity it is about to ask for; back comes the one it may ask for.
+        Vector3D Avoid(Vector3D want)
+        {
+            Vector3D push = Vector3D.Zero, side = Vector3D.Zero, res;
+            long me = Me.CubeGrid.EntityId;
+            double a = 0.55 * _acc;
+            _near = 0;
+            _cAway.Clear(); _cVel.Clear(); _cMay.Clear();
+            for (int i = 0; i < _sens.Count; i++)
+            {
+                if (!Ok(_sens[i]) || !_sens[i].IsWorking) continue;
+                _seen.Clear(); _sens[i].DetectedEntities(_seen);
+                for (int k = 0; k < _seen.Count; k++)
+                {
+                    if (_seen[k].Type != MyDetectedEntityType.SmallGrid) continue;
+                    Vector3D away = _p - _seen[k].Position;
+                    double d = away.Length(), keep = _seen[k].EntityId < me ? KeepM : KeepM / 2;
+                    if (d < 0.01) continue;
+                    away /= d;
+                    Vector3D ev = _seen[k].Velocity;
+                    // Faster at the other than it can stop before the distance to keep, now or by what it asks for.
+                    double closing = -Vector3D.Dot(_v - ev, away), asked = -Vector3D.Dot(want - ev, away), may = d > keep ? Math.Sqrt(2 * a * (d - keep)) : 0;
+                    _cAway.Add(away); _cVel.Add(ev); _cMay.Add(may);
+                    if (closing > may || asked > may)
+                    {
+                        // To the side by an axis of the world: two drones head on turn opposite ways.
+                        Vector3D turn = Vector3D.Up.Cross(away);
+                        if (turn.LengthSquared() < 0.01) turn = Vector3D.Right.Cross(away);
+                        side += Vector3D.Normalize(turn) * 2;
+                        _near++;
+                    }
+                    else if (d < keep) _near++;
+                    if (d < keep) push += away * ((keep - d) * 0.5);
+                }
+                break;      // one sensor is enough
+            }
+            if (_cAway.Count == 0) return want;
+            double l = push.Length();
+            if (l > KeepPush) push *= KeepPush / l;
+            res = want + push + side;
+            // No faster at any of them than it can stop: a few times over, the turn away from one may be the way to another.
+            for (int pass = 0; pass < 3; pass++)
+                for (int k = 0; k < _cAway.Count; k++)
+                {
+                    double asked = -Vector3D.Dot(res - _cVel[k], _cAway[k]);
+                    if (asked > _cMay[k]) res += _cAway[k] * (asked - _cMay[k]);
+                }
+            // Close to the base nothing of all that may send it towards her.
+            if (_ballKnown)
+            {
+                Vector3D to = BallNow() - _p, delta = res - want;
+                double far = to.Length();
+                if (far > 1 && far < _ballR + Clearance + KeepM) { to /= far; res -= to * Math.Max(0, Vector3D.Dot(delta, to)); }
+            }
+            return res;
+        }
+
         void GoTo(Vector3D q, Vector3D pv)
         {
             Vector3D e = q - _p;
@@ -1198,7 +1429,9 @@ namespace ScriptingClass
             double sp = Math.Min(Cruise, Math.Sqrt(a * a * lag * lag + 2 * a * d) - a * lag);
             Vector3D want = d > 0.01 ? e / d * sp : Vector3D.Zero;
             // Round the base also when she is silent: by the last she said.
-            Drive((DockHasPort ? Round(want + pv, d, DockBall, DockBallR + Clearance, DockSpeed) : _ballKnown ? Round(want + pv, d, BallNow(), _ballR + Clearance, BallVel()) : want + pv) - _v);
+            // Aside first, then round the base: the way round her has the last word.
+            Vector3D go = Avoid(want + pv);
+            Drive((DockHasPort ? Round(go, d, DockBall, DockBallR + Clearance, DockSpeed) : _ballKnown ? Round(go, d, BallNow(), _ballR + Clearance, BallVel()) : go) - _v);
         }
 
         // Turns a wanted velocity aside when it leads through a sphere at c that moves with velocity bv.
@@ -1295,6 +1528,9 @@ namespace ScriptingClass
             _sb.Append("Bateria ").Append((_charge * 100).ToString("0")).Append("%  Amunicja ").Append(_ammo).Append('\n');
             if (_ammoTxt.Length > 0) _sb.Append(_ammoTxt).Append('\n');
             _sb.Append("Wrog: ").Append(_foe ? "TAK" : "nie").Append(_hold ? "  (auto wylaczone)" : "").Append('\n');
+            if (_near > 0 && (_st == St.Home || _st == St.Back || _st == St.Patrol)) _sb.Append("Ustepuje: ").Append(_near).Append(" maly statek obok\n");
+            if (_st == St.Fight && _callTxt.Length > 0) _sb.Append(_callTxt).Append('\n');
+            if (_t < _neutT) _sb.Append("Neutralni tez celem: jeszcze ").Append((_neutT - _t).ToString("0")).Append(" s\n");
             _sb.Append(DockRadioText()).Append('\n');
             if (_st == St.Dock && _dbg.Length > 0) _sb.Append(_dbg).Append('\n');
             string miss = (_rc == null ? "Remote Control, " : "") + (_con == null ? "connector, " : "") + (_offs.Count == 0 ? "AI Offensive, " : "") + (_moves.Count == 0 ? "AI Flight, " : "")

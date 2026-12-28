@@ -30,7 +30,8 @@ namespace ScriptingClass
         MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>> _dpMsg;
 
         // In Program(), and again when the ship was rebuilt. con: the connector it docks with.
-        void DockRadioStart(IMyShipConnector con)
+        // antennas: false = the ship looks after the range and the broadcasting of its antennas itself.
+        void DockRadioStart(IMyShipConnector con, bool antennas = true)
         {
             _dpCon = con;
             _dpHalf = _dpLen = 0;
@@ -41,7 +42,7 @@ namespace ScriptingClass
             {
                 grids.Add(all[i].CubeGrid);
                 var a = all[i] as IMyRadioAntenna;
-                if (a == null || DockRadioRange <= 0) continue;
+                if (a == null || DockRadioRange <= 0 || !antennas) continue;
                 a.Enabled = true; a.EnableBroadcasting = true;
                 if (a.Radius < DockRadioRange) a.Radius = DockRadioRange;
             }
