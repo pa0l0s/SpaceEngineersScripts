@@ -58,12 +58,15 @@ namespace ScriptingClass
                 }
         }
 
+        // Another module that gets messages of its own (NetHear in Net.cs), asked first: true = it was for that one. null = there is none.
+        Func<MyIGCMessage, bool> _dpOther;
+
         // Every run. want: it wants to dock or to leave. lane: it is on the axis in front of the port.
         // sameTurn: it has stood in this port and will stand there turned the same way.
         void DockRadioTick(bool want, bool lane, bool sameTurn)
         {
             _dpT += Runtime.TimeSinceLastRun.TotalSeconds;
-            while (IGC.UnicastListener.HasPendingMessage) DockRadioHear(IGC.UnicastListener.AcceptMessage());
+            while (IGC.UnicastListener.HasPendingMessage) { var m = IGC.UnicastListener.AcceptMessage(); if (_dpOther == null || !_dpOther(m)) DockRadioHear(m); }
             if (_dpCon == null || _dpCon.Closed || !_dpCon.IsFunctional) return;
             if (!want) _dpAskT = _dpT;
             bool docked = _dpCon.Status == MyShipConnectorStatus.Connected && _dpCon.OtherConnector != null;

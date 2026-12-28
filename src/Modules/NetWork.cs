@@ -15,11 +15,12 @@ namespace ScriptingClass
 
         const double WorkRange = 2000;             // m from the drone's base: farther ships are not helped; the base itself always
         const double WorkFresh = 25, WorkSilent = 60;  // s a call counts; s without a word from its ship until the drone is free again
-        class NetCall { public Vector3D At; public double R, T, Mute; public int Blocks, Tries; }
+        class NetCall { public Vector3D At; public double R, T, Heard, Mute; public int Blocks, Tries; }
         readonly Dictionary<long, NetCall> _nwCalls = new Dictionary<long, NetCall>();
         long _nwFor, _nwBase;
         bool _nwDuty, _nwFree;                     // on duty; could come now
         bool _nwGuests = false;                            // helps other ships too, not only its base
+        Func<Vector3D, double, bool> _nwOk;        // may it go to a ship of this radius there? null = anywhere
         double _nwBusy;                            // m added to its distance: one with nothing to do is better
         double _nwHeard, _nwSaid;
         Vector3D _nwAt, _nwHome;
@@ -54,16 +55,17 @@ namespace ScriptingClass
             if (m.Kind == "NAPRAWA")
             {
                 Vector3D at;
-                if (!_nwDuty || !_nwGuests && m.From != _nwBase || !WorkVec(m.Get("poz"), out at) || m.From != _nwBase && Vector3D.Distance(at, _nwHome) > WorkRange) return;
+                if (!_nwDuty || !_nwGuests && m.From != _nwBase || !WorkVec(m.Get("poz"), out at) || m.From != _nwBase && (Vector3D.Distance(at, _nwHome) > WorkRange || _nwOk != null && !_nwOk(at, m.Num("promien", 50)))) return;
                 if (c == null)
                 {
                     if (_nwCalls.Count > 20) WorkForget();
                     if (_nwCalls.Count > 20) return;
                     _nwCalls[m.From] = c = new NetCall { Mute = -1e9 };
                 }
-                // It has a drone and only wants to know the others: that does not count as a ship that waits.
-                bool has = m.Get("ma") == "1";
-                c.At = at; c.T = has ? -1e9 : _netT; c.R = m.Num("promien", 50); c.Blocks = (int)m.Num("bloki", 0);
+                // It has a drone and only wants to know the others, or has only blocks for the drone of another owner: that does not count as a ship that waits.
+                long whose = m.Id("dla");
+                bool has = m.Get("ma") == "1" || whose != 0 && whose != Me.OwnerId;
+                c.At = at; c.Heard = _netT; c.T = has ? -1e9 : _netT; c.R = m.Num("promien", 50); c.Blocks = (int)m.Num("bloki", 0);
                 bool ready = _nwFor == 0 && _nwFree;
                 foreach (var o in _nwCalls)
                     if (o.Value != c && _netT - o.Value.T < WorkFresh && _netT >= o.Value.Mute && WorkRank(o.Key, o.Value) < WorkRank(m.From, c)) ready = false;

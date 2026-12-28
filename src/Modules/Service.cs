@@ -17,6 +17,11 @@ namespace ScriptingClass
         // Service: finds the damaged blocks of this ship and asks a welder drone (src/WelderDrone) to repair them.
         // Joined to the script of the ship by tools/pbmin.py. The drone gets the same frames as from the
         // building station (src/WelderDroneBase), on another channel.
+        // Needs Net.cs, NetHelp.cs, Lane.cs. Host: _time, _tmp (the terminal blocks of the ship), _pit, _cons, _mech, Refresh, Ours, IgnoreTag, Locked, and
+        // FixOn, FixMail (unicast messages to NetHear), FixInbox (reports of the drone to FixHear), FixPost (sends the frame),
+        // FixIsDrone (is this docked grid the drone that repairs?), FixBusy (why it must not come now, "" = it may),
+        // FixNozzle (may it weld a thruster from the side of the flame?).
+        // A ship that has nothing of it: ServiceGuest.cs.
         // The game shows a script only blocks with a terminal: damaged armour that still stands it cannot see.
         // Blocks that are gone come back with a projector on this ship: its blueprint loaded there, and the list of it
         // (tools/bplist.py) in the Custom Data of this programmable block. The script moves the projection into place itself.
@@ -28,7 +33,6 @@ namespace ScriptingClass
         const double RepairBelow = 0.99;           // share of the integrity below which a block needs repair
         const double RepairScanSec = 10;           // s between two checks of the ship
         const double RepairPartsSec = 300;         // s until a block for which there were no parts is tried again
-        const double RepairWaitSec = 180;          // s that another ship waits for its port until the drone makes way
         const int RepairPerRun = 15;               // blocks checked in one run
         // ----------------------
 
@@ -46,7 +50,7 @@ namespace ScriptingClass
 
         static readonly Vector3I[] FixDirs = { new Vector3I(1, 0, 0), new Vector3I(-1, 0, 0), new Vector3I(0, 1, 0), new Vector3I(0, -1, 0), new Vector3I(0, 0, 1), new Vector3I(0, 0, -1) };
 
-        IMyBroadcastListener _fxIn;
+        bool _fxOn;
         List<Hurt> _fxNew = new List<Hurt>(), _fxList = new List<Hurt>();      // damaged blocks: being collected; of the last check, most important first
         readonly Dictionary<long, int> _fxBan = new Dictionary<long, int>();   // block -> bits of the sides where the drone failed
         readonly Dictionary<long, double> _fxLater = new Dictionary<long, double>();   // block without parts -> when to try it again
@@ -80,11 +84,14 @@ namespace ScriptingClass
         int _fxHit;                            // why there is no way: 1 = the drone failed there, 2 = only a docked ship or a moving part stands in it
         string _fxHand = "", _fxHandNew = "";  // no way for the drone
         int _fxHands, _fxHandsNew;
+        List<IMyTerminalBlock> _fxHandB = new List<IMyTerminalBlock>(), _fxHandBNew = new List<IMyTerminalBlock>();   // all of them that still stand, for the host to show
 
         void ServiceTick()
         {
-            if (!RepairAsk || !DronePort) return;
+            if (!FixOn) return;
             FixListen();
+            // The cockpit is gone (Refresh may find that out at any time): nothing to measure the ship by. It begins anew with the next one.
+            if (_pit == null || _pit.Closed) { _fxJob = _fxAlt = null; _fxAt = _fxAtMade = _fxTry = -1; return; }
             FixJob();
             if (_fxAt >= 0) FixScan();
             else if (_fxAtMade >= 0) FixMade();
@@ -98,31 +105,30 @@ namespace ScriptingClass
         // Which drone comes is agreed on the common channel (NetHelp.cs).
         void FixListen()
         {
-            if (_fxIn == null) { _fxIn = IGC.RegisterBroadcastListener(DroneChannel + ".fixed"); _netOn += HelpHear; _nhFits = d => _fxJob != null && FixMay(_fxJob, d); }
-            while (IGC.UnicastListener.HasPendingMessage) NetHear(IGC.UnicastListener.AcceptMessage());
+            if (!_fxOn) { _fxOn = true; _netOn += HelpHear; _nhFits = d => _fxJob != null && FixMay(_fxJob, d); }
+            FixMail();
             NetTick(Runtime.TimeSinceLastRun.TotalSeconds);
             // What is left is for another drone: this one may go.
             if (_fxJob != null) _fxJobT = _time; else if (_time - _fxJobT > 20 && _netT > HelpWake) HelpEnd("nie ma bloku dla tego drona");
-            HelpTick(_fxAlt != null || _time - _fxJobT < 20, Me.CubeGrid.WorldVolume.Center, Me.CubeGrid.WorldVolume.Radius, _fxList.Count);
+            HelpTick(_fxAlt != null || _time - _fxJobT < 20, Me.CubeGrid.WorldVolume.Center, Me.CubeGrid.WorldVolume.Radius, _fxList.Count, (_fxJob ?? _fxAlt) != null ? FixOwner(_fxJob ?? _fxAlt, true) : 0);
             if (_fxWas != _fxWho) { _fxWas = _fxWho; _fxWayT = -1e9; }
-            while (_fxIn.HasPendingMessage)
-            {
-                var m = _fxIn.AcceptMessage();
-                if (!(m.Data is MyTuple<long, int, int, int>)) continue;
-                var d = (MyTuple<long, int, int, int>)m.Data;
-                if (d.Item1 != Me.EntityId) continue;
-                if (d.Item3 == 9) { _fxBan.Clear(); _fxLater.Clear(); continue; }
-                if (d.Item3 == 1) HelpKeep(m.Source);      // at work already: after a recompile of the ship it stays
-                if (m.Source != _fxWho) continue;
-                if (d.Item3 == 1) _fxWorkT = _time;
-                if (d.Item4 == _fxSerial) continue;        // said again
-                _fxSerial = d.Item4;
-                if (_fxJob == null || d.Item2 != FixId(_fxJob)) continue;
-                if (_fxJob.I >= 0) { if (d.Item3 == 1) _fxOpen.Add(_fxJob.I); else if (d.Item3 == 2) _fxOpen.Remove(_fxJob.I); }
-                if (d.Item3 == 3) FixBan();
-                else if (d.Item3 == 4) { _fxLater[_fxJob.Id] = _time + RepairPartsSec; FixDrop(); }
-                else if (d.Item3 == 2) FixDrop();
-            }
+            FixInbox();
+        }
+
+        // What a drone says. block, nr: see FixListen.
+        void FixHear(long from, int block, int what, int nr)
+        {
+            if (what == 9) { _fxBan.Clear(); _fxLater.Clear(); return; }
+            if (what == 1) HelpKeep(from);             // at work already: after a recompile of the ship it stays
+            if (from != _fxWho) return;
+            if (what == 1) _fxWorkT = _time;
+            if (nr == _fxSerial) return;               // said again
+            _fxSerial = nr;
+            if (_fxJob == null || block != FixId(_fxJob)) return;
+            if (_fxJob.I >= 0) { if (what == 1) _fxOpen.Add(_fxJob.I); else if (what == 2) _fxOpen.Remove(_fxJob.I); }
+            if (what == 3) FixBan();
+            else if (what == 4) { _fxLater[_fxJob.Id] = _time + RepairPartsSec; FixDrop(); }
+            else if (what == 2) FixDrop();
         }
 
         // Whose drone has to repair it, 0 = any. told: for the drones; until one of them has answered the ship names the owner, who may have one on duty. The game makes a new block the property of the drone that welds it.
@@ -226,7 +232,7 @@ namespace ScriptingClass
             _fxList.Sort((x, y) => x.Rank != y.Rank ? x.Rank.CompareTo(y.Rank) : x.Left.CompareTo(y.Left));
             // What failed may work later: something in the way is gone.
             if (_fxList.Count == 0 || _time - _fxBanT > 1800) { _fxBan.Clear(); _fxBanT = _time; }
-            _fxAlt = null; _fxTry = 0; _fxSide = 0; _fxHandNew = ""; _fxHandsNew = 0;
+            _fxAlt = null; _fxTry = 0; _fxSide = 0; _fxHandNew = ""; _fxHandsNew = 0; _fxHandBNew.Clear();
             // The rest of the script gets to know the new blocks.
             if (_fxGrown) { _fxGrown = false; Refresh(); }
         }
@@ -412,7 +418,9 @@ namespace ScriptingClass
             {
                 // The drone that works now has no more blocks of its own: now one for another drone.
                 if (_fxJob == null && _fxAlt != null && FixMay(_fxAlt, 0)) { if (FixGive(_fxAlt, _fxAltDir)) HelpEnd("nastepny blok jest dla innego drona"); else _fxAlt = null; }
-                _fxTry = -1; _fxHand = _fxHandNew; _fxHands = _fxHandsNew; return;
+                _fxTry = -1; _fxHand = _fxHandNew; _fxHands = _fxHandsNew;
+                var was = _fxHandB; _fxHandB = _fxHandBNew; _fxHandBNew = was;
+                return;
             }
             var b = _fxList[_fxTry];
             Vector3I c;
@@ -446,6 +454,7 @@ namespace ScriptingClass
         void FixHand(Hurt b, string why)
         {
             if (++_fxHandsNew < 5) _fxHandNew += (_fxHandsNew > 1 ? ", " : "") + b.Name + why;
+            if (b.B != null) _fxHandBNew.Add(b.B);
             _fxSide = 0; _fxTry++;
         }
 
@@ -460,8 +469,8 @@ namespace ScriptingClass
             if (_fxBan.TryGetValue(b.Id, out ban) && (ban >> d & 1) != 0) { _fxHit |= 1; return false; }
             Vector3I dir = FixDirs[d];
             string type = b.Type;
-            // Not into the flame of a thruster; the head of a drill is a separate part.
-            if (dir == b.Front && (type.EndsWith("_Thrust") || type.EndsWith("_Drill"))) return false;
+            // The head of a drill is a separate part. Into the nozzle of a thruster only when there is no other side, and the ship switches it off for that.
+            if (dir == b.Front && (type.EndsWith("_Drill") || type.EndsWith("_Thrust") && !(hole && FixNozzle))) return false;
             int deep = FixDeep(b);
             if (deep > 0)
             {
@@ -530,10 +539,7 @@ namespace ScriptingClass
             foreach (var o in _drGrids) if (o != g && !o.Closed) _fxOther.Add(o);
             foreach (var o in _drGuests)
             {
-                bool drone = o.Closed;
-                for (int i = 0; i < _docks.Count && !drone; i++)
-                    drone = _docks[i].Drone && (_fxWho == 0 || _docks[i].Src == _fxWho) && IsPart(o, DockGrid(_docks[i].Con));
-                if (!drone) _fxOther.Add(o);
+                if (!o.Closed && !FixIsDrone(o)) _fxOther.Add(o);
             }
         }
 
@@ -542,18 +548,8 @@ namespace ScriptingClass
         string FixNo()
         {
             if (_pit == null || _pit.Closed || !_pit.IsFunctional) return "brak sprawnego kokpitu";
-            return PilotInput() ? "sterujesz statkiem" : Fleeing() ? "leci blok AI" : _pit.GetShipSpeed() > 0.5 ? "statek sie rusza" : FixGuest() ? "przepuszczam statek do portu" : "";
-        }
-
-        // The drone holds the turn of the port while it repairs. After 3 min another ship may dock or leave first.
-        bool FixGuest()
-        {
-            for (int i = 0; i < _docks.Count; i++)
-            {
-                var s = _docks[i];
-                if (!s.Drone && DockAsks(s) && (s.No == OtherDocks && _time - s.Since > RepairWaitSec || _turn == s.Con)) return true;
-            }
-            return false;
+            string no = FixBusy();
+            return no.Length == 0 && _pit.GetShipSpeed() > 0.5 ? "statek sie rusza" : no;
         }
 
         // The text is that of WelderDroneBase.Send, with this programmable block at the end. The block has one more field after the depth:
@@ -599,7 +595,7 @@ namespace ScriptingClass
                 if (t != null || _fxList[i].I >= 0) { if (n++ > 0) sb.Append(';'); FixParts(sb, t, _fxList[i]); }
             }
             sb.Append('|').Append(_fxWho).Append('|').Append(Me.EntityId).Append('|').Append(_fxJob != null ? FixOwner(_fxJob, true) : 0);
-            IGC.SendBroadcastMessage(DroneChannel + ".fix", new MyTuple<MatrixD, string>(g.WorldMatrix, sb.ToString()));
+            FixPost(g, sb.ToString());
         }
 
         static StringBuilder FixPut(StringBuilder sb, Vector3I v) { return sb.Append(v.X).Append(',').Append(v.Y).Append(',').Append(v.Z); }
@@ -617,7 +613,7 @@ namespace ScriptingClass
         // For the PB panel.
         string FixText()
         {
-            if (!RepairAsk || !DronePort) return "";
+            if (!FixOn) return "";
             string t = _fxList.Count == 0 ? "" : "Naprawa: do zespawania " + _fxList.Count, no = FixNo();
             if (_fxJob != null) t += "\n  " + _fxJob.Name + (_time - _fxWorkT < 10 ? ", dron spawa" : no.Length > 0 ? ", czeka: " + no : FixTurns() ? ", statek sie obraca" : _fxWho != 0 ? ", dron w drodze albo laduje czesci" : ", czeka na drona (komenda start w dronie)");
             else if (_fxAlt != null && _fxList.Count > 0) t += "\n  " + _fxAlt.Name + ", czeka na drona wlasciciela";

@@ -58,17 +58,21 @@ public void Main(string arg, UpdateType u)
 - Statek: `_nhWho` to id drona, `0` = nikt. `_nhFits` mówi, który dron może przylecieć, `_nhOffer` to znane drony z właścicielami.
 - Dron: `_netOn += WorkHear`, w każdym przebiegu `WorkTick(naDyzurze, wolny, idBazy, gdzieDron, gdzieBaza)`. `_nwFor` to id statku. `WorkEnd(powod)` kończy pracę. `_nwBaseAsks` = własna baza prosi: dokończ blok i zawołaj `WorkEnd`. `_nwGuests = true`: pomaga też innym statkom.
 
-## Naprawa innego statku niż baza (krok 3, W PRZYGOTOWANIU)
+## Naprawa innego statku niż baza
 
-Ustalony kierunek, kodu jeszcze nie ma. Dron nadal pomija prośby obcych statków. Nazwy i pola poniżej mogą się jeszcze zmienić, dopóki ten dopisek tu jest.
+Sprawdzone w symulatorze, w grze jeszcze nie. Wyłącznik w dronie: `HelpOthers`.
 
-- **Moduły statku:** `Net.cs`, `NetHelp.cs`, `Lane.cs` (co stoi na drodze drona), `Service.cs` (skan, wybór bloku i strony, tekst ramki) oraz `ServiceGuest.cs` (wszystko, co w StartShip dają porty i kokpit). Statek nie układa ramki sam. Statek bez własnego skryptu dostanie gotowy `ShipService`.
-- **Wywołanie:** jedno na przebieg, `GuestTick(sekundy, bloki, kokpit, powod)`. `bloki` = wszystkie bloki z terminalem tego statku, `powod` = `""` albo dlaczego dron ma teraz nie podlatywać (np. `wierci`). Tekst na panel: `FixText()`.
-- **Kolejka wiadomości do jednego odbiorcy jest wspólna dla całego PB.** Czyta ją tylko skrypt statku: najpierw `NetHear(m)`, a gdy zwróci `false`, `DockRadioHear` i reszta.
+- **Moduły statku:** `Net.cs`, `NetHelp.cs`, `Lane.cs` (co stoi na drodze drona), `Service.cs` (skan, wybór bloku i strony, tekst ramki) oraz `ServiceGuest.cs` (wszystko, co w StartShip dają porty i kokpit). Statek nie układa ramki sam. Statek bez własnego skryptu dostaje gotowy `src/ShipService`.
+- **Wywołanie:** jedno na przebieg, `GuestTick(powod)`: `powod` = `""` albo dlaczego dron ma teraz nie podlatywać (np. `wierci`). Tekst na panel: `FixText()`. Skrypt statku ma własne pola `_time` (sekundy), `_tmp` (wszystkie bloki z terminalem tego statku), `_pit` (kokpit), `_cons` (connectory) i metodę `Refresh()`, która je odświeża. Koparka HydroSpaceMiner ma je już wszystkie.
+- **Kolejka wiadomości do jednego odbiorcy jest wspólna dla całego PB.** Czyta ją tylko skrypt statku: najpierw `NetHear(m)`, a gdy zwróci `false`, `DockRadioHear` i reszta. `DockRadioTick` sam opróżnia tę kolejkę, dlatego statek z oboma modułami wpisuje raz `_dpOther = NetHear;`.
 - **Kanały:** prośba i umowa na `SWFNet` jak wyżej. Po umowie ramki idą tylko do wybranego drona, tag `SWFNet.praca`: położenie siatki, środek i promień statku razem z tym, co do niego zadokowane, prędkość, obrót, zgoda i ten sam tekst `W1|...`, który dostaje dron od bazy. Dron odpowiada rodzajem `SPAW` (`blok`, `co`, `nr`). Statek nie musi znać `DroneChannel`; tego kanału używają dalej baza i jej drony.
 - **Statek ma stać:** poniżej 0,5 m/s i prawie bez obrotu (dron wlatuje poniżej 0,005 rad/s, odlatuje powyżej 0,02 rad/s). Pilot może siedzieć, byle nie sterował. Wolno stojący statek musi mieć włączone silniki z tłumieniem i gyro. Wiertła mają być wyłączone.
 - **Ruchome części** (rotor, tłok, zawias) są przeszkodą całym swoim pudełkiem i dron ich nie naprawia. Tylko duża siatka.
-- **Gdzie:** najdalej 2 km od bazy drona, z dala od samej bazy i stacji budowy. Statku zadokowanego do bazy drona krok 3 nie obejmuje: baza musiałaby wtedy stać i liczyć go razem ze sobą.
+- **Gdzie:** najdalej 2 km od bazy drona. Od kuli statku do kuli bazy musi być co najmniej 31 m, od stacji budowy podobnie; bliżej dron nie odpowiada. Statku zadokowanego do bazy drona jeszcze nie naprawia.
+- **Własna baza ma pierwszeństwo:** gdy ona wzywa, dron kończy zaczęty blok i wysyła `KONIEC`. Do obcego statku wraca potem sam.
+- **Antena:** dopóki statek potrzebuje drona, moduł ustawia jej zasięg 2000 m (`HelpRange`), potem przywraca poprzedni. W tym czasie statek jest widoczny dla wszystkich w tym zasięgu. `Ignore` w nazwie anteny wyłącza to.
+- **Silnik od strony dyszy:** tylko gdy nie ma innego dojścia i statek nie jest w grawitacji. Moduł sam wyłącza ten silnik i sąsiednie dmuchające w tę samą stronę (znacznik `[SWFNet off]` w Custom Data), a włącza je 20 s po pracy. Skrypt statku nie może ich w tym czasie włączać. Baza (StartShip) tego nie ma.
+- **Pole `dla` w `NAPRAWA`:** właściciel bloków, które zostały; 0 = dowolny dron. Dla drona innego właściciela taki statek nie liczy się jako czekający.
 - **Części** dron bierze ze swojej bazy. Statek nic nie dostarcza.
 - **Dokowanie** zostaje osobno na `PaoloDock` (`DockRadio.cs`, `docs/dock-protocol.md`), bo używają go też statki z innymi skryptami.
 - **Przedstawiania się** (rodzaj `JESTEM`) nie ma: stałe nadawanie zdradza pozycję na serwerze PvP. Bazie wystarcza prośba o port.
@@ -86,12 +90,12 @@ Od statku do wybranego drona, `IGC.SendUnicastMessage(dron, "SWFNet.praca", dane
 | Item3.Item4 | prędkość kątowa, rad/s |
 | Item3.Item5 | statek stoi i pozwala podlecieć |
 
-**Odbiór w dronie.** `NetHear` obsługuje tylko dokładny tag `SWFNet` i dla `SWFNet.praca` zwraca `false`, a `Listen()` w WelderDrone przyjmuje potem tylko `PaoloWelder.port`. Trzeba więc dodać między nimi nowy odbiór:
+**Odbiór w dronie.** `NetHear` obsługuje tylko dokładny tag `SWFNet` i dla `SWFNet.praca` zwraca `false`, a `Listen()` w WelderDrone przyjmuje potem tylko `PaoloWelder.port`. Między nimi jest więc osobny odbiór (`TakeOther`):
 
 1. `NetHear(m)`: tag `SWFNet`.
-2. Nowy odbiór ramki: tag `SWFNet.praca`. Przyjmuje ją tylko od statku, z którym dron ma umowę (`Source` = `_nwFor` = pole 10, pole 9 = własny PB). Przez pierwsze 15 s po Recompile, gdy `_nwFor` = 0, przyjmuje statek, który dalej go wzywa. Zły typ danych, zły tekst albo nieprawidłowe liczby = ramka pominięta.
+2. `TakeOther(m)`: tag `SWFNet.praca`. Przyjmuje ją tylko od statku, z którym dron ma umowę (`Source` = `_nwFor` = pole 10, pole 9 = własny PB). Przez pierwsze 15 s po Recompile, gdy `_nwFor` = 0, przyjmuje statek, który dalej go wzywa. Zły typ danych, zły tekst albo nieprawidłowe liczby = ramka pominięta.
 3. `PaoloWelder.port`: port bazy, jak dziś.
 
-**Osobne sprawdzanie i osobny `Feed`.** Ramki gościa nie wolno podać do dzisiejszego `Take(..., ship: true)`: odrzuca on każdą ramkę, w której pole 10 jest inne niż `_pair` (PB własnej bazy). Gość ma własny `Feed`, obok `_build` i `_repair`, i własne warunki: pole 10 = `m.Source` i pole 9 = `Me.EntityId`, bez porównania z `_pair`. `Apply` dostaje dopiero sprawdzoną ramkę z tego `Feed`. Ramki bazy przechodzą dalej przez `Take` bez zmian.
+**Osobne sprawdzanie i osobny `Feed`.** Ramki gościa nie wolno podać do dzisiejszego `Take(..., ship: true)`: odrzuca on każdą ramkę, w której pole 10 jest inne niż `_pair` (PB własnej bazy). Gość ma własny `Feed` (`_other`), obok `_build` i `_repair`, i własne warunki: pole 10 = `m.Source` i pole 9 = `Me.EntityId`, bez porównania z `_pair`. `Apply` dostaje dopiero sprawdzoną ramkę z tego `Feed`. Ramki bazy przechodzą dalej przez `Take` bez zmian.
 
 **Raport drona** idzie zwykłą wiadomością `SWFNet` do statku, rodzaj `SPAW`: `blok` = numer z ramki, `co` = 1 spawa, 2 gotowe, 3 z tej strony się nie da, 4 brak części, 9 zapomnij nieudane próby; `nr` = numer raportu, powtórzony raport ma ten sam.

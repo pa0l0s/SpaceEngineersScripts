@@ -24,7 +24,8 @@ namespace ScriptingClass
         long _nhWho;                               // the drone that has the job
         double _nhHeard, _nhCall = -1e9, _nhSent;
 
-        void HelpTick(bool want, Vector3D at, double radius, int blocks)
+        // owner: only a drone of his can do what is left now, 0 = any.
+        void HelpTick(bool want, Vector3D at, double radius, int blocks, long owner)
         {
             _nhWant = want;
             if (!want) { if (_nhWho != 0 && _netT > HelpWake) HelpEnd("naprawione"); _nhCall = -1e9; return; }
@@ -42,7 +43,7 @@ namespace ScriptingClass
             }
             if (_netT - _nhCall < (_nhWho != 0 ? HelpAgain : HelpEvery)) return;
             _nhCall = _netT;
-            NetSend(0, "NAPRAWA", NetPut("poz", at) + NetPut("promien", radius) + NetPut("bloki", blocks) + (_nhWho != 0 ? "ma=1;" : ""));
+            NetSend(0, "NAPRAWA", NetPut("poz", at) + NetPut("promien", radius) + NetPut("bloki", blocks) + "dla=" + owner + (_nhWho != 0 ? ";ma=1" : ""));
         }
 
         void HelpTake() { _nhSent = _netT; NetSend(_nhWho, "BIERZ"); }
