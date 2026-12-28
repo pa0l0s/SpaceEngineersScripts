@@ -1,0 +1,1104 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using Sandbox.ModAPI.Ingame;
+using Sandbox.ModAPI.Interfaces;
+using SpaceEngineers.Game.ModAPI.Ingame;
+using VRage;
+using VRage.Game;
+using VRage.Game.GUI.TextPanel;
+using VRage.Game.ModAPI.Ingame;
+using VRageMath;
+
+namespace ScriptingClass
+{
+    public class Program : MyGridProgram
+    {
+        /// Copy code from here
+        // HydroSpaceMiner - housekeeping of the space miner "Hydro Space Miner". The pilot flies and drills.
+        // The script: sets the blocks up, runs the O2/H2 generators and the hydrogen engines, stops the drills
+        // when the cargo is full, throws the stone out, and at a station unloads, refuels, recharges and rearms.
+        // Docs: src/HydroSpaceMiner/README.md. Paste-ready copy: tools/pbmin.py.
+        // Arguments: setup, kamien, rozladuj, stop, refresh, gps, usun <nr>.
+
+        // ------- CONFIG -------
+        // Block setup. Done once after the script is pasted, again when a value below changes, and on "setup".
+        // A world reload does not repeat it, so what you changed by hand stays.
+        const string ShipName = "Hydro Space Miner";   // HUD text of the antenna and the beacon, "" = keep
+        const float AntennaRange = 2000;        // m
+        static readonly bool AntennaBroadcast = true;
+        const float BeaconRange = 2000;         // m
+        static readonly bool BeaconOn = true;
+        const float OreRange = 150;             // m, ore detector (150 is the most on a large grid)
+        static readonly bool OreShare = true;   // ore marks go out over the antenna
+        const float TurretRange = 800;          // m
+        static readonly bool TurretCharacters = true, TurretNeutrals = false, TurretMeteors = true, TurretIdleTurn = false;
+        // O2/H2 generators: on when the hydrogen is below GenOnPct and there is ice, off at GenOffPct.
+        static readonly bool GenControl = true;
+        const double GenOnPct = 0.5, GenOffPct = 0.98;
+        // Hydrogen engines: on when the batteries are below EngOnPct, off at EngOffPct or when the hydrogen is down to EngMinH2.
+        static readonly bool EngineControl = true;
+        const double EngOnPct = 0.2, EngOffPct = 0.5, EngMinH2 = 0.1;
+        const double MaxFill = 0.95;            // containers and drills this full: the drills are switched off
+        // Stone: thrown out through the connector while not docked. Argument "kamien" switches it, the choice is kept.
+        static readonly bool DumpStone = false;
+        const double DumpMinKg = 200;           // starts with at least this much stone aboard
+        // Docked: ore and ingots go to the containers of the other ship. Argument "rozladuj" switches it.
+        static readonly bool AutoUnload = true;
+        static readonly bool UnloadStone = true;
+        const double IceKeepKg = 20000;         // ice that stays aboard as fuel
+        // Docked: tanks on Stockpile until full, batteries on Recharge one at a time (the other keeps the ship alive).
+        static readonly bool DockCharge = true;
+        static readonly bool DockRearm = true;  // docked: ammunition from the other ship into the guns
+        const double LowH2 = 0.2, LowBat = 0.2; // warnings on the screens
+        // Deposit bookmarks: the place where an ore came into the cargo is kept (stone is not). Shown on the cargo
+        // screen while not drilling. "gps" writes them to the Custom Data of this block, "usun 3" deletes number 3.
+        static readonly bool DepositMarks = true;
+        const double DepositMinKg = 100;        // less ore than this makes no bookmark
+        const double DepositMergeM = 150;       // the same ore nearer than this is the same bookmark
+        const int DepositMax = 60;
+        static readonly bool CockpitHud = true;
+        // Seat screens: state, hydrogen, battery, keys, cargo, fuel (-1 = off).
+        static readonly int[] ScreenNo = { 0, 1, 2, 3, 4, 5 };
+        // ----------------------
+
+        IMyShipController _pit;
+        IMyShipConnector _con;
+        readonly List<IMyTerminalBlock> _tmp = new List<IMyTerminalBlock>();
+        readonly List<IMyThrust> _thr = new List<IMyThrust>();
+        readonly List<IMyShipDrill> _drills = new List<IMyShipDrill>();
+        readonly List<IMyCargoContainer> _boxes = new List<IMyCargoContainer>();
+        readonly List<IMyCargoContainer> _dst = new List<IMyCargoContainer>();
+        readonly List<IMyShipConnector> _cons = new List<IMyShipConnector>();
+        readonly List<IMyBatteryBlock> _bats = new List<IMyBatteryBlock>();
+        readonly List<IMyGasTank> _tanks = new List<IMyGasTank>();   // hydrogen only
+        readonly List<IMyGasGenerator> _gens = new List<IMyGasGenerator>();
+        readonly List<IMyPowerProducer> _engs = new List<IMyPowerProducer>();
+        readonly List<IMyUserControllableGun> _guns = new List<IMyUserControllableGun>();
+        readonly List<IMyTerminalBlock> _inv = new List<IMyTerminalBlock>();
+        readonly List<MyInventoryItem> _items = new List<MyInventoryItem>();
+        readonly IMyTextSurface[] _scr = new IMyTextSurface[6];
+        readonly StringBuilder _sb = new StringBuilder(), _hb = new StringBuilder();
+
+        int _run;
+        double _time;
+        string _status = "", _missing = "", _setupRep = "";
+        double _msSum, _msAvg; int _msN;
+
+        double _h2 = -1, _h2L, _h2Cap, _batPct = -1, _batNet;
+        double _mass, _speed, _stopM, _engMW;
+        double _oreKg, _stoneKg, _ice, _iceGen, _fill;
+        int _drillsOn, _gensOn;
+        readonly List<string> _kind = new List<string>();   // cargo by item type, heaviest first
+        readonly List<double> _kindKg = new List<double>();
+
+        bool _dump = DumpStone, _auto = AutoUnload;
+        bool _genOn, _engOn, _docked, _wasDocked, _throw, _stock, _noGas, _noPow, _empty;
+        double _dumpKg, _dumpT, _dumpHold = -1, _gasT, _gasLast, _powT;
+        int _gunNo;
+        IMyBatteryBlock _chg;
+        string _dock = "";
+
+        class Dep { public string Ore; public Vector3D Pos; public double Kg; }
+        readonly List<Dep> _deps = new List<Dep>();
+        readonly Dictionary<string, double> _oreNow = new Dictionary<string, double>(), _orePrev = new Dictionary<string, double>();
+        class Pend { public double Kg, T; public Vector3D Pos; }   // ore that came in, not yet enough for a bookmark
+        readonly Dictionary<string, Pend> _gain = new Dictionary<string, Pend>();
+        readonly HashSet<long> _invIds = new HashSet<long>();
+        bool _oreBase, _depDirty;
+        double _digT = -1e9;                        // last time ore came in
+        readonly int[] _near = new int[4];          // the nearest bookmarks
+        readonly double[] _nearM = new double[4];
+        int _nearN;
+
+        static string Sig
+        {
+            get
+            {
+                return ShipName + AntennaRange + AntennaBroadcast + BeaconRange + BeaconOn + OreRange + OreShare + TurretRange
+                    + TurretCharacters + TurretNeutrals + TurretMeteors + TurretIdleTurn;
+            }
+        }
+
+        public Program()
+        {
+            Runtime.UpdateFrequency = UpdateFrequency.Update10;
+            string[] a = (Storage ?? "").Split('\n');
+            bool known = a.Length >= 2 && a[0] == Sig;
+            if (a.Length >= 2 && a[1].Length >= 3) { _dump = a[1][0] == '1'; _auto = a[1][1] == '1'; _wasDocked = a[1][2] == '1'; }
+            if (a.Length >= 2 && a[1].Length >= 5) { _genOn = a[1][3] == '1'; _engOn = a[1][4] == '1'; }
+            for (int i = 2; i < a.Length; i++)
+            {
+                string[] z = a[i].Split('|'); double x, y, w, kg;
+                if (z.Length == 6 && z[0] == "Z" && z[1].Length > 0 && double.TryParse(z[2], out x) && double.TryParse(z[3], out y) && double.TryParse(z[4], out w)
+                    && double.TryParse(z[5], out kg) && _deps.Count < DepositMax)
+                    _deps.Add(new Dep { Ore = z[1], Pos = new Vector3D(x, y, w), Kg = kg });
+            }
+            Refresh();
+            ThrowOut(false);   // the game keeps Throw Out over a reload; an open connector would throw ore
+            if (!known) { Setup(); Save(); }
+            Measure(); CountCargo(); OreBase();
+        }
+
+        public void Save()
+        {
+            var b = new StringBuilder();
+            b.Append(Sig).Append('\n').Append(_dump ? '1' : '0').Append(_auto ? '1' : '0').Append(_docked ? '1' : '0').Append(_genOn ? '1' : '0').Append(_engOn ? '1' : '0');
+            // Whole meters and kilograms: no decimal mark, so the language of the computer does not matter.
+            for (int i = 0; i < _deps.Count; i++)
+                b.Append("\nZ|").Append(_deps[i].Ore).Append('|').Append(Whole(_deps[i].Pos.X)).Append('|').Append(Whole(_deps[i].Pos.Y)).Append('|')
+                    .Append(Whole(_deps[i].Pos.Z)).Append('|').Append(Whole(_deps[i].Kg));
+            Storage = b.ToString(); _depDirty = false;
+        }
+
+        public void Main(string arg, UpdateType u)
+        {
+            _run++;
+            _time += Runtime.TimeSinceLastRun.TotalSeconds;
+            if (!string.IsNullOrEmpty(arg)) Command(arg.Trim().ToLower());
+            bool sec = _run % 6 == 0;
+            if (_run % 360 == 0) { Refresh(); if (_depDirty) Save(); }   // a rebuilt ship is picked up within a minute
+            Dock();
+            if (sec) { Measure(); CountCargo(); DepositTick(); GenTick(); EngineTick(); DrillStop(); }
+            if (_docked) DockTick(sec);
+            StoneTick(sec);
+            if (sec) Show();
+            _msSum += Runtime.LastRunTimeMs; _msN++;
+            if (_msN >= 60) { _msAvg = _msSum / _msN; _msSum = 0; _msN = 0; }
+        }
+
+        void Command(string arg)
+        {
+            if (arg == "setup") { Refresh(); Setup(); Drills(false); ThrowOut(false); Save(); _status = "setup zrobiony"; }
+            else if (arg == "kamien") { _dump = !_dump; _dumpHold = -1; if (!_dump) ThrowOut(false); Save(); _status = _dump ? "kamien: wyrzucam" : "kamien: zabieram"; }
+            else if (arg == "rozladuj") { _auto = !_auto; _empty = false; _refused.Clear(); _again = false; Save(); _status = _auto ? "rozladunek w porcie: tak" : "rozladunek w porcie: nie"; }
+            else if (arg == "stop") { Drills(false); ThrowOut(false); _dumpHold = _time + 60; _status = "stop: wiertla i wyrzut wylaczone"; }
+            else if (arg == "refresh") { Refresh(); _status = "bloki odswiezone"; }
+            else if (arg == "gps") GpsOut();
+            else if (arg.StartsWith("usun"))
+            {
+                int n;
+                if (int.TryParse(arg.Substring(4).Trim(), out n) && n >= 1 && n <= _deps.Count)
+                {
+                    _status = "usunieta zakladka #" + n + ": " + _deps[n - 1].Ore;
+                    _deps.RemoveAt(n - 1); Save(); Nearest();
+                }
+                else _status = _deps.Count == 0 ? "usun: nie ma zakladek" : "usun: podaj numer 1-" + _deps.Count;
+            }
+            else _status = "nieznany argument: " + arg;
+        }
+
+        static bool Ignored(IMyTerminalBlock b) { return b.CustomName.Contains("Ignore"); }
+
+        void Drills(bool on)
+        {
+            for (int i = 0; i < _drills.Count; i++) if (!_drills[i].Closed && _drills[i].Enabled != on) _drills[i].Enabled = on;
+        }
+
+        // =====================================================================
+        // Blocks
+        // =====================================================================
+
+        void Refresh()
+        {
+            _tmp.Clear();
+            GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
+            _thr.Clear(); _drills.Clear(); _boxes.Clear(); _cons.Clear(); _bats.Clear(); _tanks.Clear(); _gens.Clear(); _engs.Clear(); _guns.Clear(); _inv.Clear();
+            _pit = null;
+            for (int i = 0; i < _tmp.Count; i++)
+            {
+                var b = _tmp[i];
+                if (Ignored(b)) continue;
+                var pit = b as IMyShipController;
+                if (pit != null && pit.CanControlShip && (_pit == null || pit.IsMainCockpit)) _pit = pit;
+                if (b is IMyThrust) _thr.Add((IMyThrust)b);
+                else if (b is IMyShipDrill) _drills.Add((IMyShipDrill)b);
+                else if (b is IMyCargoContainer) _boxes.Add((IMyCargoContainer)b);
+                else if (b is IMyShipConnector) _cons.Add((IMyShipConnector)b);
+                else if (b is IMyBatteryBlock) _bats.Add((IMyBatteryBlock)b);
+                else if (b is IMyGasTank) { if (b.BlockDefinition.SubtypeId.Contains("Hydrogen")) _tanks.Add((IMyGasTank)b); }
+                else if (b is IMyGasGenerator) { if (!b.BlockDefinition.SubtypeId.Contains("Irrigation")) _gens.Add((IMyGasGenerator)b); }
+                else if (b is IMyUserControllableGun) _guns.Add((IMyUserControllableGun)b);
+                else if (b is IMyPowerProducer && b.BlockDefinition.TypeIdString.Contains("HydrogenEngine")) _engs.Add((IMyPowerProducer)b);
+                if (b.HasInventory && !(b is IMyUserControllableGun) && !(b is IMyPowerProducer) && !(b is IMyGasTank)) _inv.Add(b);
+            }
+            _missing = "";
+            if (_pit == null) _missing += "BRAK FOTELA\n";
+            if (_cons.Count == 0) _missing += "BRAK KONEKTORA\n";
+            if (_tanks.Count == 0) _missing += "BRAK ZBIORNIKA H2\n";
+            // Another set of inventories: its ore is not ore that was dug. The count starts again.
+            bool same = _inv.Count == _invIds.Count;
+            for (int i = 0; i < _inv.Count && same; i++) same = _invIds.Contains(_inv[i].EntityId);
+            if (!same)
+            {
+                _invIds.Clear();
+                for (int i = 0; i < _inv.Count; i++) _invIds.Add(_inv[i].EntityId);
+                CountCargo(); OreBase();
+            }
+            Screens();
+        }
+
+        void Screens()
+        {
+            for (int i = 0; i < 6; i++) _scr[i] = null;
+            var p = _pit as IMyTextSurfaceProvider;
+            if (!CockpitHud || p == null) return;
+            for (int i = 0; i < 6; i++)
+            {
+                if (ScreenNo[i] < 0 || ScreenNo[i] >= p.SurfaceCount) continue;
+                var s = p.GetSurface(ScreenNo[i]);
+                s.ContentType = ContentType.SCRIPT; s.Script = ""; s.ScriptBackgroundColor = Color.Black;
+                _scr[i] = s;
+            }
+        }
+
+        // What the blocks really took is read back: the game cuts a value that is out of range.
+        void Setup()
+        {
+            _sb.Clear();
+            _sb.Append("Setup:\n");
+            for (int i = 0; i < _tmp.Count; i++)
+            {
+                var b = _tmp[i];
+                if (Ignored(b)) continue;
+                var ant = b as IMyRadioAntenna;
+                if (ant != null)
+                {
+                    ant.Enabled = true; ant.Radius = AntennaRange; ant.EnableBroadcasting = AntennaBroadcast;
+                    if (ShipName.Length > 0) ant.HudText = ShipName;
+                    _sb.Append("antena ").Append(ant.Radius.ToString("0")).Append(ant.EnableBroadcasting ? " m\n" : " m, cicha\n");
+                }
+                var bea = b as IMyBeacon;
+                if (bea != null)
+                {
+                    bea.Radius = BeaconRange; bea.Enabled = BeaconOn;
+                    if (ShipName.Length > 0) bea.HudText = ShipName;
+                    _sb.Append("beacon ").Append(bea.Enabled ? bea.Radius.ToString("0") + " m\n" : "wylaczony\n");
+                }
+                var ore = b as IMyOreDetector;
+                if (ore != null)
+                {
+                    ore.Enabled = true; ore.BroadcastUsingAntennas = OreShare;
+                    // No setter for the range in the PB API: it goes through the terminal slider.
+                    if (ore.GetProperty("Range") != null) { ore.SetValueFloat("Range", OreRange); _sb.Append("detektor ").Append(ore.GetValueFloat("Range").ToString("0")).Append(" m\n"); }
+                    else _sb.Append("detektor: brak suwaka zasiegu, ").Append(ore.Range.ToString("0")).Append(" m\n");
+                }
+                var tur = b as IMyLargeTurretBase;
+                if (tur != null)
+                {
+                    tur.Enabled = true; tur.Range = TurretRange;
+                    tur.TargetEnemies = true; tur.TargetCharacters = TurretCharacters; tur.TargetNeutrals = TurretNeutrals; tur.TargetMeteors = TurretMeteors;
+                    tur.TargetMissiles = tur.TargetSmallGrids = tur.TargetLargeGrids = tur.TargetStations = true;
+                    tur.EnableIdleRotation = TurretIdleTurn;
+                    _sb.Append("wiezyczka ").Append(tur.Range.ToString("0")).Append(" m\n");
+                }
+                var bat = b as IMyBatteryBlock;
+                if (bat != null) { bat.Enabled = true; if (!_docked) bat.ChargeMode = ChargeMode.Auto; }
+                var tank = b as IMyGasTank;
+                if (tank != null) { tank.Enabled = true; if (!_docked) tank.Stockpile = false; }
+                var gen = b as IMyGasGenerator;
+                if (gen != null) { gen.UseConveyorSystem = true; gen.AutoRefill = true; }
+                var con = b as IMyShipConnector;
+                if (con != null) { con.Enabled = true; con.ThrowOut = false; con.CollectAll = false; }
+                var dr = b as IMyShipDrill;
+                if (dr != null) dr.UseConveyorSystem = true;
+                var th = b as IMyThrust;
+                if (th != null) { th.Enabled = true; th.ThrustOverride = 0; }
+                var gy = b as IMyGyro;
+                if (gy != null) { gy.Enabled = true; gy.GyroOverride = false; gy.GyroPower = 1; }
+            }
+            _throw = false;
+            _sb.Append("wiertla ").Append(_drills.Count).Append(", zbiorniki ").Append(_tanks.Count).Append(", generatory ").Append(_gens.Count)
+                .Append(", silniki H2 ").Append(_engs.Count).Append(", baterie ").Append(_bats.Count).Append('\n');
+            _setupRep = _sb.ToString();
+        }
+
+        // =====================================================================
+        // Measurements, once a second
+        // =====================================================================
+
+        void Measure()
+        {
+            double cap = 0, gas = 0;
+            for (int i = 0; i < _tanks.Count; i++)
+            {
+                var t = _tanks[i];
+                if (t.Closed || !t.IsFunctional) continue;
+                cap += t.Capacity; gas += t.Capacity * t.FilledRatio;
+            }
+            _h2Cap = cap; _h2L = gas; _h2 = cap > 0 ? gas / cap : -1;
+
+            double cur = 0, max = 0, net = 0;
+            for (int i = 0; i < _bats.Count; i++)
+            {
+                var b = _bats[i];
+                if (b.Closed || !b.IsFunctional) continue;
+                cur += b.CurrentStoredPower; max += b.MaxStoredPower; net += b.CurrentInput - b.CurrentOutput;
+            }
+            _batPct = max > 0 ? cur / max : -1; _batNet = net;
+
+            _engMW = 0;
+            for (int i = 0; i < _engs.Count; i++) if (!_engs[i].Closed) _engMW += _engs[i].CurrentOutput;
+            _drillsOn = 0;
+            for (int i = 0; i < _drills.Count; i++) if (!_drills[i].Closed && _drills[i].Enabled) _drillsOn++;
+            _gensOn = 0;
+            for (int i = 0; i < _gens.Count; i++) if (!_gens[i].Closed && _gens[i].Enabled && _gens[i].IsFunctional) _gensOn++;
+
+            _mass = _speed = _stopM = 0;
+            if (_pit == null || _pit.Closed) return;
+            _mass = _pit.CalculateShipMass().PhysicalMass;
+            Vector3D vel = _pit.GetShipVelocities().LinearVelocity;
+            _speed = vel.Length();
+            if (_speed < 0.5 || _mass <= 0) return;
+            // Thrust that can work against the present velocity: the way the ship needs to stop.
+            Vector3D back = -vel / _speed; double force = 0;
+            for (int i = 0; i < _thr.Count; i++)
+            {
+                var t = _thr[i];
+                if (t.Closed || !t.IsWorking) continue;
+                double d = Vector3D.Dot(t.WorldMatrix.Backward, back);
+                if (d > 0.1) force += t.MaxEffectiveThrust * d;
+            }
+            _stopM = force > 0 ? _speed * _speed / (2 * force / _mass) : -1;
+        }
+
+        static bool IsStone(MyInventoryItem it) { return it.Type.SubtypeId == "Stone" && it.Type.TypeId.EndsWith("_Ore"); }
+
+        void CountCargo()
+        {
+            _kind.Clear(); _kindKg.Clear(); _oreNow.Clear(); _oreKg = _stoneKg = _ice = _iceGen = 0;
+            for (int i = 0; i < _inv.Count; i++)
+            {
+                if (_inv[i].Closed) continue;
+                bool gen = _inv[i] is IMyGasGenerator;
+                for (int k = 0; k < _inv[i].InventoryCount; k++)
+                {
+                    _items.Clear(); _inv[i].GetInventory(k).GetItems(_items);
+                    for (int j = 0; j < _items.Count; j++)
+                    {
+                        var it = _items[j]; double kg = (double)it.Amount;   // ore and ingots: 1 unit = 1 kg
+                        string ty = it.Type.TypeId;
+                        if (!ty.EndsWith("_Ore") && !ty.EndsWith("_Ingot")) continue;
+                        if (ty.EndsWith("_Ore")) { double q; _oreNow.TryGetValue(it.Type.SubtypeId, out q); _oreNow[it.Type.SubtypeId] = q + kg; }
+                        if (it.Type.SubtypeId == "Ice" && ty.EndsWith("_Ore")) { _ice += kg; if (gen) { _iceGen += kg; continue; } }
+                        if (IsStone(it)) _stoneKg += kg;
+                        _oreKg += kg;
+                        string n = ty + "/" + it.Type.SubtypeId; int a = _kind.IndexOf(n);
+                        if (a < 0) { _kind.Add(n); _kindKg.Add(kg); } else _kindKg[a] += kg;
+                    }
+                }
+            }
+            for (int i = 1; i < _kind.Count; i++)
+                for (int j = i; j > 0 && _kindKg[j] > _kindKg[j - 1]; j--)
+                {
+                    double q = _kindKg[j]; _kindKg[j] = _kindKg[j - 1]; _kindKg[j - 1] = q;
+                    string z = _kind[j]; _kind[j] = _kind[j - 1]; _kind[j - 1] = z;
+                }
+            double cur = 0, max = 0;
+            for (int i = 0; i < _boxes.Count; i++)
+                if (!_boxes[i].Closed) { var v = _boxes[i].GetInventory(0); cur += (double)v.CurrentVolume; max += (double)v.MaxVolume; }
+            for (int i = 0; i < _drills.Count; i++)
+                if (!_drills[i].Closed) { var v = _drills[i].GetInventory(0); cur += (double)v.CurrentVolume; max += (double)v.MaxVolume; }
+            _fill = max > 0 ? cur / max : 0;
+        }
+
+        // =====================================================================
+        // Deposit bookmarks. The block API cannot read the ore detector, so the cargo tells: ore that comes in
+        // while the ship is not docked was dug here. (The idea is from Minerek by Zbig281, github.com/Zbig281/SEAI.)
+        // =====================================================================
+
+        static string Whole(double v) { return Math.Round(v).ToString("0"); }
+        static string Far(double m) { return m < 1000 ? m.ToString("0") + " m" : m < 100000 ? (m / 1000).ToString("0.0") + " km" : (m / 1000).ToString("0") + " km"; }
+        Vector3D Here { get { return Me.CubeGrid.WorldVolume.Center; } }
+        bool DepScreen { get { return DepositMarks && _deps.Count > 0 && !_docked && _drillsOn == 0 && _time - _digT > 15; } }
+
+        void DepositTick()
+        {
+            if (!DepositMarks) return;
+            if (_oreBase && !_docked)
+                foreach (var p in _oreNow)
+                {
+                    double was; _orePrev.TryGetValue(p.Key, out was);
+                    if (p.Value < was + 0.5) continue;
+                    _digT = _time;
+                    if (p.Key != "Stone") Learn(p.Key, p.Value - was);
+                }
+            _orePrev.Clear();
+            foreach (var p in _oreNow) _orePrev[p.Key] = p.Value;
+            _oreBase = true;
+            Nearest();
+        }
+
+        // What is aboard now is the starting point: nothing of it counts as dug.
+        void OreBase()
+        {
+            _orePrev.Clear();
+            foreach (var p in _oreNow) _orePrev[p.Key] = p.Value;
+            _oreBase = true; _gain.Clear();
+        }
+
+        void Learn(string ore, double kg)
+        {
+            Vector3D pos = Here; Dep best = null; double bd = DepositMergeM;
+            for (int i = 0; i < _deps.Count; i++)
+            {
+                if (_deps[i].Ore != ore) continue;
+                double d = Vector3D.Distance(_deps[i].Pos, pos);
+                if (d < bd) { bd = d; best = _deps[i]; }
+            }
+            if (best != null) { best.Kg += kg; _depDirty = true; return; }
+            // Crumbs from different places or times do not add up to a deposit.
+            Pend g; _gain.TryGetValue(ore, out g);
+            if (g == null || _time - g.T > 60 || Vector3D.Distance(g.Pos, pos) >= DepositMergeM) { g = new Pend { Pos = pos }; _gain[ore] = g; }
+            g.Kg += kg; g.T = _time;
+            if (g.Kg < DepositMinKg) return;
+            _gain.Remove(ore);
+            if (_deps.Count >= DepositMax) { _status = "zakladki pelne (" + DepositMax + "): usun <nr>"; return; }
+            _deps.Add(new Dep { Ore = ore, Pos = g.Pos, Kg = g.Kg });
+            _status = "zakladka #" + _deps.Count + ": " + ore;
+            Save();
+        }
+
+        void Nearest()
+        {
+            Vector3D me = Here;
+            for (_nearN = 0; _nearN < 4 && _nearN < _deps.Count; _nearN++)
+            {
+                int pick = -1; double bd = double.MaxValue;
+                for (int i = 0; i < _deps.Count; i++)
+                {
+                    bool used = false;
+                    for (int k = 0; k < _nearN; k++) if (_near[k] == i) used = true;
+                    double d = Vector3D.Distance(_deps[i].Pos, me);
+                    if (!used && d < bd) { bd = d; pick = i; }
+                }
+                _near[_nearN] = pick; _nearM[_nearN] = bd;
+            }
+        }
+
+        // All the bookmarks as GPS lines into the Custom Data of this block, in a section of their own.
+        void GpsOut()
+        {
+            const string B = "[ZLOZA GPS]", E = "[/ZLOZA GPS]";
+            var b = new StringBuilder();
+            b.Append(B).Append('\n');
+            for (int i = 0; i < _deps.Count; i++)
+                b.Append("GPS:").Append(_deps[i].Ore).Append(" #").Append(i + 1).Append(' ').Append(Whole(_deps[i].Kg / 1000)).Append("t:")
+                    .Append(Whole(_deps[i].Pos.X)).Append(':').Append(Whole(_deps[i].Pos.Y)).Append(':').Append(Whole(_deps[i].Pos.Z)).Append(":#FF75C9F1:\n");
+            b.Append(E);
+            // The marks count only as whole lines, one pair of them. Anything else is left for the player to mend.
+            string d = Me.CustomData ?? "", res;
+            string[] line = d.Split('\n');
+            int x = -1, y = -1, nb = 0, ne = 0;
+            for (int i = 0; i < line.Length; i++)
+            {
+                string t = line[i].Trim();
+                if (t == B) { nb++; x = i; } else if (t == E) { ne++; y = i; }
+            }
+            if (nb == 0 && ne == 0) res = d + (d.Length > 0 && !d.EndsWith("\n") ? "\n" : "") + b;
+            else if (nb == 1 && ne == 1 && y > x)
+            {
+                var r = new StringBuilder();
+                for (int i = 0; i < x; i++) r.Append(line[i]).Append('\n');
+                r.Append(b);
+                for (int i = y + 1; i < line.Length; i++) r.Append('\n').Append(line[i]);
+                res = r.ToString();
+            }
+            else { _status = "gps: popraw sekcje [ZLOZA GPS] w Custom Data"; return; }
+            // The game cuts Custom Data at 64000 characters without a word.
+            if (res.Length > 64000) { _status = "gps: Custom Data za pelne, nic nie zapisane"; return; }
+            Me.CustomData = res;
+            _status = "gps: " + _deps.Count + " zloz w Custom Data PB";
+        }
+
+        // =====================================================================
+        // Generators, hydrogen engines, drills
+        // =====================================================================
+
+        void GenTick()
+        {
+            if (!GenControl || _gens.Count == 0) return;
+            if (_h2 < 0) _genOn = false;
+            else if (_h2 < GenOnPct) _genOn = true;
+            else if (_h2 >= GenOffPct) _genOn = false;
+            // Docked, the station fills the tanks. Own ice only when it gives nothing.
+            bool want = _genOn && _ice >= 1 && (!_docked || _noGas || !DockCharge);
+            for (int i = 0; i < _gens.Count; i++)
+                if (!_gens[i].Closed && _gens[i].Enabled != want) _gens[i].Enabled = want;
+            if (want && _ice - _iceGen >= 1) IceFeed();
+        }
+
+        // One stack of ice from the cargo into a generator that has room. The rest next second.
+        void IceFeed()
+        {
+            for (int i = 0; i < _gens.Count; i++)
+            {
+                var g = _gens[i];
+                if (g.Closed || !g.IsFunctional || !g.HasInventory) continue;
+                var to = g.GetInventory(0); double was = (double)to.CurrentVolume;
+                if (was > (double)to.MaxVolume * 0.9) continue;
+                for (int k = 0; k < _inv.Count; k++)
+                {
+                    if (_inv[k].Closed || _inv[k] is IMyGasGenerator) continue;
+                    var from = _inv[k].GetInventory(0);
+                    _items.Clear(); from.GetItems(_items);
+                    for (int j = _items.Count - 1; j >= 0; j--)
+                    {
+                        if (_items[j].Type.SubtypeId != "Ice") continue;
+                        from.TransferItemTo(to, _items[j], null);
+                        if ((double)to.CurrentVolume > was) return;
+                    }
+                }
+            }
+        }
+
+        void EngineTick()
+        {
+            if (!EngineControl || _engs.Count == 0) return;
+            if (_batPct < 0 || _docked || _h2 <= EngMinH2) _engOn = false;
+            else if (_batPct < EngOnPct && _h2 > EngMinH2 + 0.02) _engOn = true;
+            else if (_batPct >= EngOffPct) _engOn = false;
+            for (int i = 0; i < _engs.Count; i++)
+                if (!_engs[i].Closed && _engs[i].Enabled != _engOn) _engs[i].Enabled = _engOn;
+        }
+
+        bool DumpNow { get { return _dump && !_docked && _con != null && _time >= _dumpHold && (_throw ? _stoneKg >= 1 : _stoneKg >= DumpMinKg); } }
+
+        void DrillStop()
+        {
+            if (_drillsOn == 0 || _fill < MaxFill) return;
+            Drills(false);
+            _status = "ladownia pelna - wiertla wylaczone";
+        }
+
+        // =====================================================================
+        // Stone out through the connector
+        // =====================================================================
+
+        void ThrowOut(bool on)
+        {
+            _throw = on;
+            for (int i = 0; i < _cons.Count; i++)
+                if (!_cons[i].Closed && _cons[i].ThrowOut != (on && _cons[i] == _con)) _cons[i].ThrowOut = on && _cons[i] == _con;
+        }
+
+        void StoneTick(bool sec)
+        {
+            if (!DumpNow)
+            {
+                if (_throw) { ThrowOut(false); if (_dump && !_docked && _time >= _dumpHold) _status = "kamien wyrzucony"; }
+                _dumpKg = 1e18;
+                return;
+            }
+            if (!_con.IsFunctional) { ThrowOut(false); _dumpHold = _time + 60; _status = "konektor uszkodzony - kamien zostaje"; return; }
+            if (_con.CollectAll) { ThrowOut(false); _con.CollectAll = false; return; }   // it could pull ore in while open
+            var ci = _con.GetInventory(0); bool pure = true, stuck = false;
+            _items.Clear(); ci.GetItems(_items);
+            // Anything but stone goes back first: an open connector throws all it holds.
+            for (int i = _items.Count - 1; i >= 0; i--)
+            {
+                if (IsStone(_items[i])) continue;
+                pure = false;
+                double was = (double)ci.CurrentVolume;
+                for (int k = 0; k < _boxes.Count && (double)ci.CurrentVolume >= was; k++) if (!_boxes[k].Closed) ci.TransferItemTo(_boxes[k].GetInventory(0), _items[i], null);
+                for (int k = 0; k < _drills.Count && (double)ci.CurrentVolume >= was; k++) if (!_drills[k].Closed) ci.TransferItemTo(_drills[k].GetInventory(0), _items[i], null);
+                if ((double)ci.CurrentVolume >= was) stuck = true;
+            }
+            if (pure != _throw) ThrowOut(pure);
+            if ((pure || stuck) && (double)ci.CurrentVolume < (double)ci.MaxVolume * (pure ? 0.8 : 0.99))
+            {
+                bool moved = false;
+                for (int i = 0; i < _inv.Count && !moved; i++)
+                {
+                    if (_inv[i].Closed || _inv[i] is IMyShipConnector) continue;
+                    var inv = _inv[i].GetInventory(0);
+                    _items.Clear(); inv.GetItems(_items);
+                    for (int j = 0; j < _items.Count && !moved; j++) if (IsStone(_items[j])) moved = inv.TransferItemTo(ci, _items[j], null);
+                }
+            }
+            if (!sec) return;
+            _status = "wyrzucam kamien";
+            if (_stoneKg < _dumpKg - 1) { _dumpKg = _stoneKg; _dumpT = _time; }
+            else if (_time - _dumpT > 20) { ThrowOut(false); _dumpHold = _time + 60; _status = "kamien nie wylatuje - przerwa 60 s"; }
+        }
+
+        // =====================================================================
+        // Docked: unload, refuel, recharge, rearm
+        // =====================================================================
+
+        void Dock()
+        {
+            bool docked = false; _con = null;
+            for (int i = 0; i < _cons.Count; i++)
+            {
+                var c = _cons[i];
+                if (c.Closed || !c.IsFunctional) continue;
+                if (_con == null) _con = c;
+                if (c.Status == MyShipConnectorStatus.Connected) { _con = c; docked = true; break; }
+            }
+            if (docked && !_docked) { _docked = true; DockBegin(); }
+            else if (!docked && (_docked || _wasDocked)) { _docked = false; DockEnd(); }
+            _wasDocked = false;
+        }
+
+        void DockBegin()
+        {
+            var o = _con.OtherConnector;
+            _dst.Clear();
+            if (o != null) GridTerminalSystem.GetBlocksOfType(_dst, b => b.IsSameConstructAs(o) && !Ignored(b));
+            Drills(false); ThrowOut(false);
+            Measure(); CountCargo();
+            _empty = _noGas = _noPow = false; _gunNo = 0; _chg = null;
+            // A reload may have left one on Recharge: with a second one chosen now, nothing would power the ship.
+            for (int i = 0; i < _bats.Count; i++) if (!_bats[i].Closed && _bats[i].ChargeMode != ChargeMode.Auto) _bats[i].ChargeMode = ChargeMode.Auto;
+            _gasT = _powT = _time; _gasLast = _h2; _refused.Clear(); _again = false;
+            // A reload in the port: refuelling that was going on is taken over.
+            _stock = false;
+            for (int i = 0; i < _tanks.Count; i++) if (!_tanks[i].Closed && _tanks[i].Stockpile) _stock = true;
+            if (_stock) Stock(DockCharge && _h2 >= 0 && _h2 < 0.99);   // all the tanks the same way
+            _gain.Clear();
+            _dock = ""; _status = "podlaczony";
+            Save();
+        }
+
+        // Also after a reload that found the ship undocked with the tanks still on Stockpile.
+        void DockEnd()
+        {
+            Stock(false);
+            for (int i = 0; i < _bats.Count; i++) if (!_bats[i].Closed && _bats[i].ChargeMode != ChargeMode.Auto) _bats[i].ChargeMode = ChargeMode.Auto;
+            _chg = null; _dock = ""; _status = "odlaczony";
+            CountCargo(); OreBase();   // what the port gave in the last second is not ore that was dug
+            Save();
+        }
+
+        readonly List<MyInventoryItem> _iceItems = new List<MyInventoryItem>();
+
+        // Ice the port may take, counted this very moment: what is above the reserve. Ice in the generators counts
+        // towards the reserve. The game lets the generators eat in batches (100 ticks at once), so one batch is held back.
+        double IceSpare()
+        {
+            double all = 0, gen = 0;
+            for (int i = 0; i < _inv.Count; i++)
+            {
+                if (_inv[i].Closed) continue;
+                for (int k = 0; k < _inv[i].InventoryCount; k++)
+                {
+                    _iceItems.Clear(); _inv[i].GetInventory(k).GetItems(_iceItems);
+                    for (int j = 0; j < _iceItems.Count; j++)
+                    {
+                        if (_iceItems[j].Type.SubtypeId != "Ice" || !_iceItems[j].Type.TypeId.EndsWith("_Ore")) continue;
+                        double kg = (double)_iceItems[j].Amount;
+                        all += kg; if (_inv[i] is IMyGasGenerator) gen += kg;
+                    }
+                }
+            }
+            return Math.Max(0, all - Math.Max(IceKeepKg + _gens.Count * 45, gen));
+        }
+
+        void Stock(bool on)
+        {
+            _stock = on;
+            for (int i = 0; i < _tanks.Count; i++) if (!_tanks[i].Closed && _tanks[i].Stockpile != on) _tanks[i].Stockpile = on;
+        }
+
+        void DockTick(bool sec)
+        {
+            if (_auto && !_empty)
+            {
+                int r = MoveOne();
+                if (r == 1) { _empty = true; _dock = "rozladowany"; }
+                else if (r == 3) { _empty = true; _dock = "port nie przyjal: " + _left + " stosow"; }
+            }
+            if (!sec) return;
+            if (DockRearm && _gunNo < _guns.Count)
+            {
+                var g = _guns[_gunNo];
+                if (g.Closed || !g.HasInventory || !Feed(g.GetInventory(0))) _gunNo++;
+            }
+            if (!DockCharge) return;
+            if (_h2 >= 0)
+            {
+                if (_stock)
+                {
+                    if (_h2 > _gasLast + 0.0005) { _gasLast = _h2; _gasT = _time; }
+                    if (_h2 >= 0.99) Stock(false);
+                    else if (_time - _gasT > 15) { Stock(false); _noGas = _h2 < 0.98; }
+                }
+                else if (!_noGas && _h2 < 0.98) { Stock(true); _gasLast = _h2; _gasT = _time; }
+            }
+            Charge();
+        }
+
+        // Another battery that can carry the ship: working, on Auto, not empty.
+        bool Spare(IMyBatteryBlock not)
+        {
+            for (int i = 0; i < _bats.Count; i++)
+            {
+                var b = _bats[i];
+                if (b != not && !b.Closed && b.IsWorking && b.ChargeMode == ChargeMode.Auto && b.CurrentStoredPower > b.MaxStoredPower * 0.05) return true;
+            }
+            return false;
+        }
+
+        // One battery on Recharge, the weakest first; the others stay on Auto and keep the ship and this block alive.
+        void Charge()
+        {
+            // Taken off Recharge by hand: let go of it, the choice is made again.
+            if (_chg != null && !_chg.Closed && _chg.ChargeMode != ChargeMode.Recharge) { _chg = null; return; }
+            if (_chg != null && (_noPow || _chg.Closed || !_chg.IsFunctional || !_chg.Enabled || _chg.CurrentStoredPower >= _chg.MaxStoredPower * 0.99 || !Spare(_chg)))
+            {
+                if (!_chg.Closed) _chg.ChargeMode = ChargeMode.Auto;
+                _chg = null;
+            }
+            if (_noPow) return;
+            if (_chg == null)
+            {
+                IMyBatteryBlock pick = null; double low = 0.98; bool other = false;
+                for (int i = 0; i < _bats.Count; i++)
+                {
+                    var b = _bats[i];
+                    if (b.Closed) continue;
+                    // Never two on Recharge: one set by hand goes back to Auto first, the choice is made next second.
+                    if (b.ChargeMode != ChargeMode.Auto) { b.ChargeMode = ChargeMode.Auto; other = true; }
+                    // An empty battery is not "working" for the game, and it needs the charge most.
+                    if (!b.IsFunctional || !b.Enabled || b.MaxStoredPower <= 0) continue;
+                    double f = b.CurrentStoredPower / b.MaxStoredPower;
+                    if (f < low) { low = f; pick = b; }
+                }
+                if (other || pick == null || !Spare(pick)) return;
+                _chg = pick; _chg.ChargeMode = ChargeMode.Recharge; _powT = _time;
+                return;
+            }
+            // The other batteries pay for it: the port gives no power, charging would only move it around.
+            double others = 0;
+            for (int i = 0; i < _bats.Count; i++) if (_bats[i] != _chg && !_bats[i].Closed) others += _bats[i].CurrentOutput - _bats[i].CurrentInput;
+            if (_chg.CurrentInput < 0.05 || others < _chg.CurrentInput * 0.5) _powT = _time;
+            else if (_time - _powT > 5) { _chg.ChargeMode = ChargeMode.Auto; _chg = null; _noPow = true; }
+        }
+
+        // Ammunition from the other ship into one gun. False = this gun takes no more.
+        bool Feed(IMyInventory to)
+        {
+            double was = (double)to.CurrentVolume;
+            for (int i = 0; i < _dst.Count; i++)
+            {
+                if (_dst[i].Closed) continue;
+                var inv = _dst[i].GetInventory(0);
+                _items.Clear(); inv.GetItems(_items);
+                for (int j = 0; j < _items.Count; j++)
+                {
+                    // CanItemsBeAdded also tells whether this gun takes this ammunition.
+                    if (!_items[j].Type.TypeId.EndsWith("_AmmoMagazine") || !to.CanItemsBeAdded(1, _items[j].Type)) continue;
+                    inv.TransferItemTo(to, _items[j], null);
+                    if ((double)to.CurrentVolume > was + 1e-6) return true;   // not moved: that container may be off the conveyors
+                }
+            }
+            return false;
+        }
+
+        // Stacks the port refused, by block, inventory and item: the order of the cargo changes, these do not.
+        readonly HashSet<string> _refused = new HashSet<string>();
+        bool _again;   // the refused ones got their second try
+        int _left;     // refused stacks still aboard
+
+        // One stack of ore or ingots per run. 0 = moved, 1 = nothing left, 2 = that stack was refused, the next one
+        // next run, 3 = only refused stacks are left.
+        int MoveOne()
+        {
+            double spare = -1;   // ice above the reserve, counted when the first ice comes up
+            _left = 0;
+            for (int i = 0; i < _inv.Count; i++)
+            {
+                if (_inv[i].Closed || _inv[i] is IMyGasGenerator) continue;
+                for (int k = 0; k < _inv[i].InventoryCount; k++)
+                {
+                    var inv = _inv[i].GetInventory(k);
+                    _items.Clear(); inv.GetItems(_items);
+                    for (int j = 0; j < _items.Count; j++)
+                    {
+                        var it = _items[j];
+                        string ty = it.Type.TypeId;
+                        if (!ty.EndsWith("_Ore") && !ty.EndsWith("_Ingot")) continue;
+                        if (!UnloadStone && IsStone(it)) continue;
+                        bool ice = it.Type.SubtypeId == "Ice" && ty.EndsWith("_Ore");
+                        if (ice)
+                        {
+                            if (spare < 0) spare = IceSpare();
+                            if (spare < 1) continue;
+                        }
+                        string key = _inv[i].EntityId + ":" + k + ":" + it.ItemId;
+                        if (_refused.Contains(key)) { _left++; continue; }
+                        for (int b = 0; b < _dst.Count; b++)
+                        {
+                            if (_dst[b].Closed) continue;
+                            var to = _dst[b].GetInventory(0);
+                            if ((double)to.CurrentVolume > (double)to.MaxVolume * 0.995) continue;
+                            double was = (double)inv.CurrentVolume;
+                            inv.TransferItemTo(to, it, ice ? (MyFixedPoint)Math.Min((double)it.Amount, spare) : (MyFixedPoint?)null);
+                            if ((double)inv.CurrentVolume < was - 1e-6) return 0;
+                        }
+                        _refused.Add(key);
+                        return 2;
+                    }
+                }
+            }
+            if (_left == 0) return 1;
+            // Room may have come free meanwhile: one more round for the refused ones.
+            if (!_again) { _again = true; _refused.Clear(); return 2; }
+            return 3;
+        }
+
+        // =====================================================================
+        // Screens
+        // =====================================================================
+
+        string Title
+        {
+            get
+            {
+                if (_docked) return _auto && !_empty ? "ROZLADOWUJE" : "PODLACZONY";
+                return _throw ? "WYRZUCA KAMIEN" : _drillsOn > 0 ? "KOPIE" : _speed > 1 ? "LECI" : "STOI";
+            }
+        }
+
+        string Warn
+        {
+            get
+            {
+                if (_missing.Length > 0) return _missing.Split('\n')[0];
+                if (_h2 >= 0 && _h2 < LowH2) return "MALO H2";
+                if (_batPct >= 0 && _batPct < LowBat) return "SLABA BATERIA";
+                if (_fill >= MaxFill) return "LADOWNIA PELNA";
+                return "";
+            }
+        }
+
+        string DockLine
+        {
+            get
+            {
+                string t = _dock.Length > 0 ? _dock + ", " : "";
+                t += _noGas ? "port nie daje H2" : _stock ? "tankuje H2" : "H2 pelne";
+                return t + (_noPow ? ", port nie daje pradu" : _chg != null ? ", laduje baterie" : "");
+            }
+        }
+
+        void Show()
+        {
+            string warn = Warn;
+            _sb.Clear();
+            _sb.Append("HydroSpaceMiner: ").Append(Title).Append('\n');
+            if (warn.Length > 0) _sb.Append(warn).Append('\n');
+            if (_status.Length > 0) _sb.Append(_status).Append('\n');
+            if (_docked) _sb.Append(DockLine).Append('\n');
+            _sb.Append("H2 ").Append(Pct(_h2)).Append(" (").Append((_h2L / 1e6).ToString("0.0")).Append(" ML), bateria ").Append(Pct(_batPct)).Append('\n');
+            _sb.Append("Ladownia ").Append(Pct(_fill)).Append(", ladunek ").Append(Tons(_oreKg)).Append(", kamien ").Append(Tons(_stoneKg)).Append(_dump ? ": wyrzucam\n" : ": zabieram\n");
+            _sb.Append("Lod ").Append(Tons(_ice)).Append(", generatory ").Append(_gensOn).Append('/').Append(_gens.Count).Append(", silniki H2 ").Append(_engOn ? "wl " : "wyl ").Append(_engMW.ToString("0.0")).Append(" MW\n");
+            _sb.Append("Masa ").Append(Tons(_mass)).Append(", ").Append(_speed.ToString("0")).Append(" m/s");
+            if (_speed >= 0.5) _sb.Append(", stop ").Append(_stopM < 0 ? "-" : _stopM.ToString("0") + " m");
+            _sb.Append('\n');
+            if (_nearN > 0) _sb.Append("Zloza ").Append(_deps.Count).Append(":\n");
+            for (int i = 0; i < _nearN; i++)
+                _sb.Append(" #").Append(_near[i] + 1).Append(' ').Append(_deps[_near[i]].Ore).Append(' ').Append(Far(_nearM[i])).Append(", ").Append(Tons(_deps[_near[i]].Kg)).Append('\n');
+            string text = _sb.ToString();
+            var pb = Me.GetSurface(0);
+            if (pb != null) { pb.ContentType = ContentType.TEXT_AND_IMAGE; pb.WriteText(text); }
+            Echo(text + _setupRep + "Runtime sr. " + _msAvg.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
+            if (_scr[0] != null) HudState(_scr[0], warn);
+            if (_scr[1] != null) HudOne(_scr[1], "IconHydrogen", _h2, H2Color());
+            if (_scr[2] != null) HudOne(_scr[2], "IconEnergy", _batPct, BatColor());
+            if (_scr[3] != null) HudKeys(_scr[3]);
+            if (_scr[4] != null) { if (DepScreen) HudDeposits(_scr[4]); else HudCargo(_scr[4]); }
+            if (_scr[5] != null) HudFuel(_scr[5]);
+        }
+
+        static readonly Color CGreen = new Color(60, 220, 90), CYellow = new Color(255, 200, 40), CRed = new Color(255, 60, 45),
+            CCyan = new Color(70, 190, 255), CWhite = new Color(220, 230, 235), CGray = new Color(110, 120, 125),
+            CSteel = new Color(90, 130, 175), CBarBg = new Color(35, 40, 45), CRock = new Color(150, 120, 90), COrange = new Color(255, 130, 20);
+
+        static Color Lvl(double v, double yellow, double red) { return v <= red ? CRed : v <= yellow ? CYellow : CGreen; }
+        static string Tons(double kg) { return Math.Abs(kg) < 9950 ? (kg / 1000).ToString("0.0") + " t" : (kg / 1000).ToString("0") + " t"; }
+        static string Pct(double v) { return v < 0 ? "-" : (v * 100).ToString("0") + "%"; }
+        Color H2Color() { return _h2 < 0 ? CGray : Lvl(_h2, LowH2 * 2, LowH2); }
+        Color BatColor() { return _batPct < 0 ? CGray : Lvl(_batPct, LowBat * 2, LowBat); }
+
+        Color ModeColor()
+        {
+            if (_docked) return CCyan;
+            return _throw ? COrange : _drillsOn > 0 ? CGreen : _speed > 1 ? CYellow : CGray;
+        }
+
+        void HudState(IMyTextSurface s, string warn)
+        {
+            RectangleF v; float h;
+            var f = Frame(s, Title, warn.Length > 0 ? CRed : ModeColor(), 3, out v, out h);
+            float pad = v.Width * 0.04f, ic = h * 0.75f, y = v.Y + h / 2, half = v.Width / 2;
+            string msg = warn.Length > 0 ? warn : _docked ? DockLine : _status;
+            Txt(f, s, msg, v.Center.X, y, v.Width * 0.94f, h * 0.6f, warn.Length > 0 ? CRed : CWhite, TextAlignment.CENTER);
+            y += h;
+            CrateIcon(f, v.X + pad + ic / 2, y, ic);
+            Txt(f, s, Pct(_fill), v.X + pad * 1.5f + ic, y, half - ic - pad * 2, h * 0.75f, Lvl(1 - _fill, 0.2, 1 - MaxFill), TextAlignment.LEFT);
+            Box(f, "MyObjectBuilder_Ore/Stone", v.X + half + pad + ic / 2, y, ic, ic, Color.White);
+            Txt(f, s, _dump ? "precz" : "biore", v.X + half + pad * 1.5f + ic, y, half - ic - pad * 2, h * 0.6f, _dump ? COrange : CGray, TextAlignment.LEFT);
+            y += h;
+            Txt(f, s, _speed.ToString("0") + " m/s", v.X + pad, y, half - pad * 2, h * 0.75f, CWhite, TextAlignment.LEFT);
+            if (_speed >= 0.5)
+                Txt(f, s, _stopM < 0 ? "stop -" : "stop " + (_stopM < 1000 ? _stopM.ToString("0") + " m" : (_stopM / 1000).ToString("0.0") + " km"),
+                    v.Right - pad, y, half - pad, h * 0.75f, _stopM < 0 || _stopM > 2000 ? CRed : _stopM > 800 ? CYellow : CCyan, TextAlignment.RIGHT);
+            f.Dispose();
+        }
+
+        // Small screen: icon, value, bar.
+        void HudOne(IMyTextSurface s, string icon, double ratio, Color c)
+        {
+            var v = new RectangleF((s.TextureSize - s.SurfaceSize) / 2f, s.SurfaceSize);
+            var f = NewFrame(s);
+            float ic = v.Height * 0.5f, pad = v.Width * 0.05f, y = v.Y + v.Height * 0.36f;
+            Box(f, icon, v.X + pad + ic / 2, y, ic, ic, CWhite);
+            Txt(f, s, Pct(ratio), v.Right - pad, y, v.Width - ic - pad * 3, v.Height * 0.5f, c, TextAlignment.RIGHT);
+            float bw = v.Width - pad * 2, bh = v.Height * 0.16f, by = v.Y + v.Height * 0.82f, r = (float)MathHelper.Clamp(ratio, 0, 1) * bw;
+            Box(f, "SquareSimple", v.Center.X, by, bw, bh, CBarBg);
+            if (r > 0.5f) Box(f, "SquareSimple", v.X + pad + r / 2, by, r, bh, c);
+            f.Dispose();
+        }
+
+        void HudCargo(IMyTextSurface s)
+        {
+            RectangleF v; float h;
+            var f = Frame(s, "LADUNEK " + Tons(_oreKg), CSteel, 5, out v, out h);
+            float pad = v.Width * 0.03f, ic = h * 0.85f, ix = v.X + pad + ic / 2, x = v.X + pad * 2 + ic, w = v.Right - pad - x, y = v.Y + h / 2;
+            CrateIcon(f, ix, y, ic);
+            IconBar(f, s, x, y, w, h, _fill, Lvl(1 - _fill, 0.2, 1 - MaxFill), Pct(_fill));
+            for (int i = 0; i < 4; i++)
+            {
+                y += h;
+                if (i >= _kind.Count) continue;
+                bool stone = _kind[i].EndsWith("_Ore/Stone");
+                Box(f, _kind[i], ix, y, ic, ic, Color.White);
+                IconBar(f, s, x, y, w, h, _oreKg > 0 ? _kindKg[i] / _oreKg : 0, stone ? CRock : CCyan, Tons(_kindKg[i]));
+            }
+            f.Dispose();
+        }
+
+        // The four nearest bookmarks: ore, which way from the seat, number and distance, how much came out of it.
+        void HudDeposits(IMyTextSurface s)
+        {
+            RectangleF v; float h;
+            var f = Frame(s, "ZLOZA " + _deps.Count, CSteel, 4, out v, out h);
+            float pad = v.Width * 0.03f, ic = h * 0.8f, x = v.X + pad + ic / 2, y = v.Y + h / 2, tx = v.X + pad * 3 + ic * 2, w = v.Right - pad - tx;
+            Vector3D me = Here;
+            for (int i = 0; i < _nearN; i++, y += h)
+            {
+                var d = _deps[_near[i]];
+                Box(f, "MyObjectBuilder_Ore/" + d.Ore, x, y, ic, ic, Color.White);
+                if (_pit != null && !_pit.Closed && _nearM[i] > 1)
+                {
+                    MatrixD m = _pit.WorldMatrix; Vector3D to = (d.Pos - me) / _nearM[i];
+                    double fw = Vector3D.Dot(to, m.Forward);
+                    // Straight ahead: a dot. Otherwise an arrow to turn towards, orange when the place is behind.
+                    if (fw > 0.97) Box(f, "Circle", x + pad + ic, y, ic * 0.5f, ic * 0.5f, CGreen);
+                    else Box(f, "Triangle", x + pad + ic, y, ic * 0.6f, ic * 0.7f, fw > 0 ? CCyan : COrange, Math.Atan2(Vector3D.Dot(to, m.Right), Vector3D.Dot(to, m.Up)));
+                }
+                Txt(f, s, "#" + (_near[i] + 1) + " " + Far(_nearM[i]), tx, y, w * 0.62f, h * 0.65f, CWhite, TextAlignment.LEFT);
+                Txt(f, s, Tons(d.Kg), v.Right - pad, y, w * 0.35f, h * 0.6f, CGray, TextAlignment.RIGHT);
+            }
+            f.Dispose();
+        }
+
+        void HudFuel(IMyTextSurface s)
+        {
+            RectangleF v; float h;
+            var f = Frame(s, "PALIWO " + (_h2L / 1e6).ToString("0.0") + " ML", H2Color() == CRed ? CRed : CSteel, 4, out v, out h);
+            float pad = v.Width * 0.03f, ic = h * 0.75f, ix = v.X + pad + ic / 2, x = v.X + pad * 2 + ic, w = v.Right - pad - x, y = v.Y + h / 2;
+            Box(f, "IconHydrogen", ix, y, ic, ic, CWhite);
+            IconBar(f, s, x, y, w, h, _h2, H2Color(), Pct(_h2), GenControl ? GenOnPct : -1);   // tick = the generators start below it
+            y += h;
+            Box(f, "IconEnergy", ix, y, ic, ic, _batNet >= 0 ? CGreen : CYellow);
+            IconBar(f, s, x, y, w, h, _batPct, BatColor(), Pct(_batPct), EngineControl ? EngOnPct : -1);
+            y += h;
+            Box(f, "MyObjectBuilder_Ore/Ice", ix, y, ic, ic, Color.White);
+            Txt(f, s, Tons(_ice), x, y, w * 0.45f, h * 0.65f, _ice >= 1 ? CWhite : CGray, TextAlignment.LEFT);
+            Txt(f, s, "GEN " + _gensOn + "/" + _gens.Count, v.Right - pad, y, w * 0.5f, h * 0.65f, _gensOn > 0 ? CCyan : CGray, TextAlignment.RIGHT);
+            y += h;
+            Txt(f, s, "SILNIK H2", v.X + pad, y, w * 0.55f, h * 0.6f, _engOn ? CYellow : CGray, TextAlignment.LEFT);
+            Txt(f, s, _engOn ? _engMW.ToString("0.0") + " MW" : "wyl", v.Right - pad, y, w * 0.4f, h * 0.65f, _engOn ? CYellow : CGray, TextAlignment.RIGHT);
+            f.Dispose();
+        }
+
+        static readonly string[] KeyWord = { "KAMIEN", "ROZLADUJ", "GEN", "SILNIK H2", "WIERTLA", "PORT" };
+
+        // Six lamps: lit = on.
+        void HudKeys(IMyTextSurface s)
+        {
+            var v = new RectangleF((s.TextureSize - s.SurfaceSize) / 2f, s.SurfaceSize);
+            var f = NewFrame(s);
+            float cw = v.Width / 2, ch = v.Height / 3;
+            for (int i = 0; i < 6; i++)
+            {
+                bool on = i == 0 ? _dump : i == 1 ? _auto : i == 2 ? _gensOn > 0 : i == 3 ? _engOn : i == 4 ? _drillsOn > 0 : _docked;
+                float cx = v.X + cw * (i % 2 + 0.5f), cy = v.Y + ch * (i / 2 + 0.5f);
+                Color c = i == 0 ? COrange : i == 1 ? CCyan : i == 2 ? CCyan : i == 3 ? CYellow : i == 4 ? CGreen : CWhite;
+                if (on) Box(f, "SquareSimple", cx, cy, cw * 0.92f, ch * 0.84f, c);
+                Txt(f, s, KeyWord[i], cx, cy, cw * 0.8f, ch * 0.55f, on ? Color.Black : new Color(c.R / 2, c.G / 2, c.B / 2), TextAlignment.CENTER);
+            }
+            f.Dispose();
+        }
+
+        // Header strip + n equal rows below it.
+        MySpriteDrawFrame Frame(IMyTextSurface s, string title, Color bg, int rows, out RectangleF view, out float rowH)
+        {
+            view = new RectangleF((s.TextureSize - s.SurfaceSize) / 2f, s.SurfaceSize);
+            var f = NewFrame(s);
+            float hh = view.Height * 0.2f;
+            Box(f, "SquareSimple", view.Center.X, view.Y + hh / 2, view.Width * 0.98f, hh * 0.9f, bg);
+            Txt(f, s, title, view.X + view.Width * 0.04f, view.Y + hh / 2, view.Width * 0.9f, hh * 0.75f, Color.Black, TextAlignment.LEFT);
+            rowH = (view.Height - hh) / rows;
+            view = new RectangleF(view.X, view.Y + hh, view.Width, view.Height - hh);
+            return f;
+        }
+
+        // SE bug: a client can lose sprites and they stay gone while the list does not change.
+        // An empty sprite first, every other 3 s, makes the game resend the whole frame.
+        MySpriteDrawFrame NewFrame(IMyTextSurface s)
+        {
+            var f = s.DrawFrame();
+            if (_run / 18 % 2 == 1) f.Add(new MySprite());
+            return f;
+        }
+
+        // Text fitted into maxW x maxH, vertically centered on cy.
+        void Txt(MySpriteDrawFrame f, IMyTextSurface s, string t, float x, float cy, float maxW, float maxH, Color c, TextAlignment a)
+        {
+            if (t.Length == 0) return;
+            _hb.Clear(); _hb.Append(t);
+            Vector2 one = s.MeasureStringInPixels(_hb, "White", 1f);
+            if (one.X <= 0 || one.Y <= 0 || maxW <= 0) return;
+            float sc = Math.Min(maxW / one.X, maxH / one.Y);
+            f.Add(new MySprite(SpriteType.TEXT, t, new Vector2(x, cy - one.Y * sc / 2), null, c, "White", a, sc));
+        }
+
+        void Box(MySpriteDrawFrame f, string sprite, float cx, float cy, float w, float h, Color c, double rot = 0)
+        {
+            f.Add(new MySprite(SpriteType.TEXTURE, sprite, new Vector2(cx, cy), new Vector2(w, h), c, null, TextAlignment.CENTER, (float)rot));
+        }
+
+        void CrateIcon(MySpriteDrawFrame f, float cx, float cy, float sz)
+        {
+            Box(f, "SquareSimple", cx, cy, sz * 0.8f, sz * 0.66f, CSteel);
+            Box(f, "SquareSimple", cx, cy, sz * 0.66f, sz * 0.52f, Color.Black);
+            Box(f, "SquareSimple", cx, cy, sz * 0.8f, sz * 0.1f, CSteel);
+        }
+
+        // Bar with the value on the right; mark >= 0 = white tick on the bar.
+        void IconBar(MySpriteDrawFrame f, IMyTextSurface s, float x, float cy, float w, float h, double ratio, Color c, string text, double mark = -1)
+        {
+            float bw = w * 0.56f, bh = h * 0.5f, r = (float)MathHelper.Clamp(ratio, 0, 1) * bw;
+            Box(f, "SquareSimple", x + bw / 2, cy, bw, bh, CBarBg);
+            if (r > 0.5f) Box(f, "SquareSimple", x + r / 2, cy, r, bh, c);
+            if (mark > 0) Box(f, "SquareSimple", x + (float)Math.Min(mark, 1) * bw, cy, Math.Max(2f, bw * 0.015f), bh * 1.4f, CWhite);
+            Txt(f, s, text, x + w, cy, w * 0.41f, h * 0.75f, c, TextAlignment.RIGHT);
+        }
+
+        //Copy to here
+    }
+}
