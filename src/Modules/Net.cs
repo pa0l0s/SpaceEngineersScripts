@@ -64,7 +64,7 @@ namespace ScriptingClass
         }
 
         // Numbers look the same whatever language the server speaks.
-        static readonly IFormatProvider NetAny = System.Globalization.CultureInfo.InvariantCulture;
+        static readonly System.Globalization.CultureInfo NetAny = System.Globalization.CultureInfo.InvariantCulture;
         static string NetPut(string key, double v) { return key + "=" + v.ToString("0.##", NetAny) + ";"; }
         static string NetPut(string key, Vector3D v)
         {

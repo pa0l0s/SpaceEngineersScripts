@@ -19,7 +19,7 @@ namespace ScriptingClass
         readonly Dictionary<long, NetCall> _nwCalls = new Dictionary<long, NetCall>();
         long _nwFor, _nwBase;
         bool _nwDuty, _nwFree;                     // on duty; could come now
-        bool _nwGuests;                            // helps other ships too, not only its base
+        bool _nwGuests = false;                            // helps other ships too, not only its base
         double _nwBusy;                            // m added to its distance: one with nothing to do is better
         double _nwHeard, _nwSaid;
         Vector3D _nwAt, _nwHome;

@@ -1416,7 +1416,9 @@ namespace ScriptingClass
                 else if (other != null && b.IsSameConstructAs(other))
                 {
                     if (b is IMyCargoContainer) _store.Add(b.GetInventory(0));
-                    if (b is IMyCargoContainer || b is IMyShipConnector) _base.Insert(0, b.GetInventory(0));
+                    // Containers first: what the drone gives back must not fill the connectors.
+                    if (b is IMyCargoContainer) _base.Insert(0, b.GetInventory(0));
+                    else if (b is IMyShipConnector) _base.Add(b.GetInventory(0));
                     else if (b is IMyAssembler) { _base.Add(((IMyAssembler)b).OutputInventory); _makers.Add((IMyAssembler)b); }
                 }
             }
@@ -1551,7 +1553,7 @@ namespace ScriptingClass
             for (int i = 0; i < must.Count; i++)
             {
                 int lack = must[i].Count - Have(must[i].Part);
-                if (lack > 0) { _short += (_short.Length > 0 ? ", " : "") + must[i].Part + " " + lack; }
+                if (lack > 0) { _short += (_short.Length > 0 ? ", " : "") + must[i].Part + " " + lack + (lack < must[i].Count ? " z " + must[i].Count : ""); }
             }
             // The building goes on meanwhile; the ship gives this block again later.
             if (ok || !_fix || _block != _lackB) { _lackB = _block; _lack0 = _t; }
