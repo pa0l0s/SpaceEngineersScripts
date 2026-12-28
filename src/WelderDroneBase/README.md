@@ -25,6 +25,8 @@ Na starcie skrypt sam włącza `Keep Projection`, antenę stacji (2 km), beacon 
 
 `Do postawienia teraz: 4 (projektor: 4)`: obie liczby powinny być takie same.
 
+Buduje jeden dron naraz, ten, który pierwszy poprosi. Następny przejmuje budowę, gdy tamten milczy 60 s.
+
 `Dron: spawa ...` / `leci` / `nie melduje pracy`: ostatni meldunek drona. Komenda `reset` w PB kasuje zapamiętane niedospawane i nieudane bloki.
 
 ## Plan budowy

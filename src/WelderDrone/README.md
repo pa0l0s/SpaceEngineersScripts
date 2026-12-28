@@ -66,6 +66,7 @@ Ruch klawiszem albo myszą podczas sterowania przez Remote Control też przejmuj
 - Dokuje tylko wtedy, gdy słyszy port i baza potwierdziła, że się nie obraca. Gdy w trakcie zgubi sygnał albo baza ruszy, cofa się i czeka.
 - Pamięta swoją bazę, a connector podaje mu baza. Gdy nie zna żadnej albo jego baza milczy 10 s po komendzie `dock`, bierze pierwszą, która odpowie. Bazę zmienisz też, dokując go ręcznie do nowej.
 - Port zajęty przez inny statek albo bez prądu: czeka obok.
+- Drugi dron: wklej ten sam skrypt, nic nie zmieniaj, kanał też nie. Baza daje każdemu inny connector, a stacja wpuszcza do budowy jednego naraz. Pozostałe po `start` czekają w portach (`buduje inny dron, czekam na kolej`) i przejmują budowę, gdy tamten milczy minutę, np. bo się ładuje.
 - Po 5 nieudanych podejściach albo poniżej 12% baterii w drodze do portu zatrzymuje się i woła o pomoc (`AWARIA`). Komenda `dock` próbuje od nowa.
 - Bez sygnału portu przez 30 s leci z ostatnią prędkością bazy, potem staje. **Nie widzi bazy bez radia:** gdy dryfująca baza straci łączność i zaraz zmieni prędkość, może w niego wlecieć. Dokuj, gdy baza stoi.
 - Sam wraca przy baterii 35% albo uszkodzonym silniku.

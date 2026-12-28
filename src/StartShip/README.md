@@ -93,27 +93,30 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 - Skrypt nie odróżnia koparki od innego małego statku. Kogo sensor w ogóle zgłasza, decydują jego przełączniki `Detect Neutral` i `Detect Enemy`.
 - Obrót sterowany ręcznie i ucieczka bloku AI działają jak zawsze. `NearControl = false` wyłącza całość.
 
-### Port drona spawającego
+### Porty dronów spawających
 
-Nic nie ustawiasz: baza sama daje dronowi z `src/WelderDrone` connector i mówi mu, gdzie on jest.
+Nic nie ustawiasz: baza sama daje każdemu dronowi z `src/WelderDrone` jego własny connector i mówi mu, gdzie on jest.
+
+- **Dronów może być kilka, na tym samym kanale.** Baza rozpoznaje każdego po jego PB i connectorze i odpowiada tylko jemu. Potrzeba tylu connectorów, ile dronów i statków ma stać naraz.
+- Port drona, który odleciał, czeka na niego. Drugi dron dostaje go dopiero, gdy nie ma innego wolnego.
 
 - Nie musisz dokować ręcznie, żeby je poznać. Dron pyta, baza odpowiada pozycją portu. Oba PB muszą mieć tego samego właściciela albo frakcję.
 - Gdy inny statek zajmie port drona, baza wybiera inny wolny connector i od razu podaje go dronowi. Jeśli dron jest już tuż przed portem, najpierw się wycofuje.
 - Baza wybiera tylko sprawne, włączone, pełnowymiarowe connectory na tym samym gridzie co kokpit, z wolnym wylotem (sprawdza swój kadłub i zadokowane statki). Connector z `Ignore` w nazwie pomija. Wylot sprawdza też przed odlotem i w trakcie podejścia: gdy obok zadokuje statek, który go zasłania, dron nie rusza, wycofuje się albo, gdy droga powrotna też jest zasłonięta, staje i czeka. Statków, które tylko obok latają albo stoją, **nie widzi**.
 - Zadokowany statek innego gracza, do którego nie masz dostępu, baza widzi tylko częściowo: sam grid z connectorem, bez części na tłokach i rotorach.
 - Blok po skosie tuż przy connectorze (np. czujnik) nie przeszkadza, dron ustawia się równo z kratką statku. Gdy blok wystaje z boku albo dalej, baza da ten connector dopiero, gdy raz ręcznie zadokujesz tam drona. Dron pamięta do 10 takich portów.
-- Gdy nie ma wolnego portu, linia `Port drona:` mówi, co jest nie tak z pozostałymi (`zajety`, `wylaczony`, `uszkodzony`, `ma zasloniety wylot`). Zwolniony port dron dostaje w kilka sekund.
+- Gdy nie ma wolnego portu, linia `Port dla ...:` mówi, co jest nie tak z pozostałymi (`zajety`, `wylaczony`, `uszkodzony`, `ma zasloniety wylot`). Zwolniony port dron dostaje w kilka sekund.
 - **Po przebudowie statku kliknij Recompile.** Nowych connectorów, rotorów i tłoków skrypt sam nie szuka.
 - Gdy dron prosi o miejsce, baza przestaje obracać statek do słońca. Nie daje zgody, gdy sterujesz statkiem albo leci nim blok AI.
-- Linia `Port drona:` na panelu PB pokazuje wybrany connector i powód, jeśli dron czeka.
+- Każdy dron ma na panelu PB swoją linię `Port dla <nazwa grida>:` z connectorem i powodem, jeśli czeka. Zanim pierwszy raz zadokuje, nazywa się tam po prostu `drona`.
 - Antena dostaje co najmniej 2 km zasięgu (`DroneRange`) na starcie i przy Recompile, chyba że ma `Ignore` w nazwie. Kanał (`DroneChannel`) musi być taki sam jak `Channel` w skrypcie drona. `DronePort = false` wyłącza port drona.
 
 ### Porty dla innych statków
 
-Baza podaje wolny port każdemu Twojemu statkowi, którego skrypt pyta na kanale `PaoloDock` (najwyżej 8 statków). Opis dla autora takiego skryptu: [docs/dock-protocol.md](../../docs/dock-protocol.md).
+Baza podaje wolny port każdemu Twojemu statkowi, którego skrypt pyta na kanale `PaoloDock` (razem z dronami najwyżej 12). Opis dla autora takiego skryptu: [docs/dock-protocol.md](../../docs/dock-protocol.md).
 
 - Zasady wyboru są te same co dla drona, tylko baza sprawdza wylot na szerokość i długość danego statku.
-- Port, który ma dron, nie jest dawany innym, dopóki baza słyszy drona. Dwa connectory to miejsce dla drona i jednego statku.
+- Port, który ma dron, nie jest dawany innym, dopóki baza słyszy drona. Dwa drony i koparka to trzy connectory.
 - Dokuje albo odlatuje jeden statek naraz, pozostałe czekają. Kto przez 2 min nie wejdzie w korytarz, traci kolej.
 - Linia `Port dla <statek>:` na panelu PB mówi, który port dostał i dlaczego czeka. `DockPort = false` wyłącza całość.
 

@@ -4,7 +4,7 @@ Instrukcja dla agenta, który pisze skrypt statku dokującego (koparka, cysterna
 
 Cel: statek pyta bazę o wolny connector i dostaje jego pozycję. Gracz niczego nie taguje i **nie dokuje ręcznie, żeby sparować statki**.
 
-Zmieniaj tylko skrypt swojego statku. Baza (`src/StartShip/Program.cs`, metody `Dock...`) już to obsługuje. Kanału `PaoloWelder` nie używaj, jest dla drona spawającego. Wzór lotu i dokowania: `src/WelderDrone/Program.cs` (`Listen`, `Corridor`, `StandDist`, `Magnet`). Ograniczenia kompilatora gry (C# 6) i komendy budowania są w `CLAUDE.md`.
+Zmieniaj tylko skrypt swojego statku. Baza (`src/StartShip/Program.cs`, metody `Dock...` i `Drone...`) już to obsługuje. Kanału `PaoloWelder` nie używaj, jest dla dronów spawających. Wzór lotu i dokowania: `src/WelderDrone/Program.cs` (`Listen`, `Corridor`, `StandDist`, `Magnet`). Ograniczenia kompilatora gry (C# 6) i komendy budowania są w `CLAUDE.md`.
 
 ## Pytanie: statek -> baza
 

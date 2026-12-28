@@ -65,7 +65,7 @@ namespace ScriptingClass
         readonly List<IMyShipWelder> _welders = new List<IMyShipWelder>();
         IMyRemoteControl _rc;
         IMyShipConnector _con;
-        readonly IMyBroadcastListener _inPort;
+        readonly IMyMessageProvider _inPort;   // the base answers this programmable block only: many drones, one channel
 
         St _st = St.Idle, _toldSt = St.Dead;
         bool _wantOut;                         // told to leave, waits until the mother ship stops turning
@@ -105,7 +105,7 @@ namespace ScriptingClass
 
         public Program()
         {
-            _inPort = IGC.RegisterBroadcastListener(Channel + ".port");
+            _inPort = IGC.UnicastListener;
             Scan();
             int s;
             // Built from a blueprint, it brings the memory of another drone: that base and those ports are not here.
@@ -214,6 +214,7 @@ namespace ScriptingClass
             Listen();
             ListenJob();
             Remind();
+            AskTurn();
             if (_t - _scanT > 10) Scan();
             // Just let go of the port, by hand or by itself: the measured mass is still that of both ships.
             bool held = Attached;
@@ -250,7 +251,7 @@ namespace ScriptingClass
             // Near the port it runs often: the position of a moving port comes by radio and must not be old.
             _close = (_st == St.Dock || _st == St.Undock) && (!_hasPort || Out() < 15);
             Runtime.UpdateFrequency = _close ? UpdateFrequency.Update1
-                : _st == St.Idle || _st == St.Docked && !_wantOut && !_auto ? UpdateFrequency.Update100 : UpdateFrequency.Update10;
+                : _st == St.Idle || _st == St.Docked && !_wantOut && (!_auto || !_turn) ? UpdateFrequency.Update100 : UpdateFrequency.Update10;
         }
 
         // The antenna sends as far as the farthest one that has to hear the drone. In the port the messages go through the connector.
@@ -377,6 +378,7 @@ namespace ScriptingClass
             while (_inPort.HasPendingMessage)
             {
                 var m = _inPort.AcceptMessage();
+                if (m.Tag != Channel + ".port") continue;
                 if (!(m.Data is MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>)) { _hint = "odebrane dane sa w innym formacie, skrypt nadawcy jest z innej wersji"; _hintT = _t; continue; }
                 var d = (MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>)m.Data;
                 long id = d.Item6.Item3;
@@ -926,6 +928,8 @@ namespace ScriptingClass
         int _left, _count, _block = -1, _state, _level;   // _state as in WelderDroneBase: 0 missing, 1 armour that stands, 2 unfinished, 3 done
         double _deep, _atDeep;                          // m further in once it stands: the model of a camera or a turret begins far behind the edge of its cells
         bool _ready;                                    // the ship is finished
+        bool _shift, _turn = true;                      // the station lets one drone build at a time; it is this one
+        double _shiftT = -99;
         readonly List<Need> _need = new List<Need>(), _next = new List<Need>();
         Ph _ph;
         int _at = -1, _serial;                          // block it flies to or works on
@@ -936,7 +940,7 @@ namespace ScriptingClass
         double _phT, _workT, _moveT, _standT, _creep, _toldT = -99, _outD;
         int _stock, _oldLevel, _oldNeed;
 
-        bool HasJob { get { return _hasJob && _block >= 0 && !Left && _t - _jobT < 5; } }
+        bool HasJob { get { return _hasJob && _turn && _block >= 0 && !Left && _t - _jobT < 5; } }
 
         // The station still speaks of the block the drone has just left.
         bool Left { get { return _block == _lastDone && _side == _lastSide; } }
@@ -949,7 +953,8 @@ namespace ScriptingClass
                 if (!(m.Data is MyTuple<MatrixD, string>)) continue;
                 var d = (MyTuple<MatrixD, string>)m.Data;
                 var f = d.Item2.Split('|');
-                if (f.Length != 9 || f[0] != "W1") continue;
+                if (f.Length < 9 || f[0] != "W1") continue;
+                _shift = f.Length > 9; _turn = !_shift || f[9] == Me.EntityId.ToString();
                 _grid = d.Item1; _jobT = _t; _hasJob = true;
                 _left = int.Parse(f[1]); _count = int.Parse(f[2]); _ready = f[3] == "1"; _siteWhy = f[4];
                 var b = f[5].Split(','); _lo = Cell(b, 0); _hi = Cell(b, 3);
@@ -989,11 +994,22 @@ namespace ScriptingClass
             return false;
         }
 
+        const string OtherBuilds = "buduje inny dron, czekam na kolej";
+
+        // Asks the station for its turn. Not while it charges: then another drone may build.
+        void AskTurn()
+        {
+            if (!_shift || !_auto || _ready || _st == St.Home || _st == St.Dock || _st == St.Docked && _charge < WorkCharge || _t - _shiftT < 5) return;
+            _shiftT = _t;
+            IGC.SendBroadcastMessage(Channel + ".weld", new MyTuple<int, int, int>(-1, 10, _serial));
+        }
+
         // Why it cannot build now, null = it can.
         string Blocked()
         {
             if (!_hasJob || _t - _jobT > 10) return "nie slysze stacji budowy";
             if (_ready) { _auto = false; Save(); return "BUDOWA GOTOWA"; }
+            if (!_turn) return OtherBuilds;
             if (!HasJob) return "stacja nie daje bloku" + (_siteWhy.Length > 0 ? ": " + _siteWhy : "");
             double d = Vector3D.Distance(_site, _hull), min = _siteR + _hullR + Clearance + 15;
             if (d < min) return "stacja za blisko bazy: " + d.ToString("0") + " m, trzeba " + min.ToString("0") + " m";
@@ -1036,6 +1052,7 @@ namespace ScriptingClass
             if (!_hasJob) { _halt = true; Aim(_n, Vector3D.Zero); Drive(-_v); if (_home.Length > 0) { _why = _home; Enter(St.Home); } return; }
 
             if (_own.Count == 0 || _t - _invT > 20) { _invT = _t; Inventories(); }
+            if (_home.Length == 0 && !_turn && _t - _jobT < 5) _home = OtherBuilds;
             // The job is taken over only between two blocks.
             if (_ph == Ph.Go)
             {
@@ -1607,7 +1624,7 @@ namespace ScriptingClass
             if (_st == St.Docked)
             {
                 // Loading and charging are no trouble, unless the base gives no power.
-                bool easy = _why.Length == 0 || _why == "laduje komponenty" || _why == "bateria sie laduje" && _net > 0.0005;
+                bool easy = _why.Length == 0 || _why == OtherBuilds || _why == "laduje komponenty" || _why == "bateria sie laduje" && _net > 0.0005;
                 wait = _t - _lackT < 4 || (_auto || _wantOut) && !easy;
             }
             else wait = Flying && (_st == St.Wait ? _why.Length > 0 : _halt || _back || _charge < HomeCharge);

@@ -76,6 +76,9 @@ namespace ScriptingClass
         double _t, _heardT = -99, _sentT = -99, _weldT = -99;
         int _job = -1, _busy = -1;             // block given to the drone; the one it is at now
         int _serial;                           // last report of the drone that was counted
+        long _who;                             // programmable block of the drone that builds, 0 = none: one at a time, the others wait in their ports
+        double _whoT, _workT = -99;            // when it was heard; when it said that it is at work
+        const double WhoKeeps = 60;            // s of silence after which another drone may take over
         Vector3I _jobCell, _jobDir;
         string _sent = "";
         readonly HashSet<int> _open = new HashSet<int>();     // armour begun by the drone and not reported as finished: the game does not tell
@@ -89,7 +92,7 @@ namespace ScriptingClass
             _listErr = ReadList();
             // Marks of the drone, only for the same ship.
             var a = (Storage ?? "").Split('|');
-            if (a.Length == 4 && a[0] == _name + _blocks.Count) { Marks(a[1], _open, 1); Marks(a[2], _ban, 6); int.TryParse(a[3], out _serial); }
+            if ((a.Length == 4 || a.Length == 5) && a[0] == _name + _blocks.Count) { Marks(a[1], _open, 1); Marks(a[2], _ban, 6); int.TryParse(a[3], out _serial); if (a.Length > 4) long.TryParse(a[4], out _who); }
             GridTerminalSystem.GetBlocksOfType(_projs, b => b.CubeGrid == Me.CubeGrid);
         }
 
@@ -99,7 +102,7 @@ namespace ScriptingClass
             for (int i = 0; i < f.Length; i++) if (int.TryParse(f[i], out k) && k >= 0 && k < _blocks.Count * per) to.Add(k);
         }
 
-        public void Save() { Storage = _name + _blocks.Count + "|" + string.Join(",", _open) + "|" + string.Join(",", _ban) + "|" + _serial; }
+        public void Save() { Storage = _name + _blocks.Count + "|" + string.Join(",", _open) + "|" + string.Join(",", _ban) + "|" + _serial + "|" + _who; }
 
         public void Main(string argument, UpdateType updateSource)
         {
@@ -329,7 +332,7 @@ namespace ScriptingClass
 
         // ---------- radio ----------
 
-        // From the drone: block, what, number of the report. 1 = at work there, 2 = armour finished, 3 = cannot do it from this side, 9 = forget the marks.
+        // From the drone: block, what, number of the report. 1 = at work there, 2 = armour finished, 3 = cannot do it from this side, 9 = forget the marks, 10 = wants to build.
         void Listen()
         {
             while (_in.HasPendingMessage)
@@ -337,12 +340,17 @@ namespace ScriptingClass
                 var m = _in.AcceptMessage();
                 if (!(m.Data is MyTuple<int, int, int>)) continue;
                 var d = (MyTuple<int, int, int>)m.Data;
+                if (d.Item2 == 9) { _open.Clear(); _ban.Clear(); Save(); continue; }      // any drone may say it, it asks for no turn
+                // The first one that asks builds until it is silent; one that is already at work comes first.
+                if (m.Source != _who && (_who == 0 || _t - _whoT > WhoKeeps || d.Item2 == 1 && _t - _workT > 10)) { _who = m.Source; _busy = -1; Save(); }
+                if (m.Source != _who) continue;
+                _whoT = _t;
+                if (d.Item2 == 10) continue;
                 _heardT = _t;
                 _busy = d.Item2 == 1 ? d.Item1 : -1;
-                if (d.Item2 == 1) _weldT = _t;
+                if (d.Item2 == 1) _weldT = _workT = _t;
                 if (d.Item3 == _serial) continue;          // said again
                 _serial = d.Item3;
-                if (d.Item2 == 9) { _open.Clear(); _ban.Clear(); }
                 if (d.Item1 >= 0 && d.Item1 < _blocks.Count)
                 {
                     if (d.Item2 == 1) _open.Add(d.Item1);
@@ -358,6 +366,7 @@ namespace ScriptingClass
         // World matrix of the grid and a text:
         // W1 | blocks missing | all | 1 = finished | why there is no job | cells taken now: min, max | the same with the whole ship
         // | block;cell;side;state;progress;name;components, and ;n = go n * 10 cm deeper once it stands | components of the next blocks, one after another
+        // | the drone that may build
         void Send()
         {
             // The drone keeps its job as long as it works there.
@@ -400,6 +409,7 @@ namespace ScriptingClass
             sb.Append('|');
             for (int i = 0, n = 0; i < _soon.Count && n < 40; i++)
                 if (_soon[i] != _job && _blocks[_soon[i]].S == St.Missing) { if (n++ > 0) sb.Append(';'); Recipe(sb, _blocks[_soon[i]]); }
+            sb.Append('|').Append(_who);
             string t = sb.ToString();
             if (t == _sent && _t - _sentT < 1) return;
             _sent = t; _sentT = _t;
