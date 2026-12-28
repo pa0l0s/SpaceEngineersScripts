@@ -118,7 +118,7 @@ Statek sam znajduje swoje uszkodzone bloki i prosi drona z `src/WelderDrone` o n
 - Sprawdza bloki co 10 s, po kawałku. Kolejność: zasilanie, silniki i żyroskopy, connectory, anteny, reszta. Zadrapania poniżej 1% pomija, tak jak bloki z `Ignore` w nazwie.
 - Dron przylatuje tylko, gdy statek stoi. Gdy ruszysz albo siądziesz za sterami i zaczniesz lecieć, dron cofa się i wraca do portu.
 - Podczas naprawy statek nie obraca się do słońca, a inne statki czekają z dokowaniem. Gdy któryś czeka 3 minuty (`RepairWaitSec`), dron robi przerwę i go wpuszcza.
-- Panel PB: `Naprawa: do zespawania 3`, pod spodem blok i co robi dron. `Do naprawy recznie: ...` = dron nie ma tam jak wlecieć (blok w środku, zasłonięty przez zadokowany statek, na rotorze albo tłoku) albo brakuje części. Bez części próbuje znowu co 5 min.
+- Panel PB: `Naprawa: do zespawania 3`, pod spodem blok i co robi dron. `Do naprawy recznie: ...` podaje przy bloku powód: `(zabudowany)` = z żadnej strony nie ma wolnego przelotu, `(zaslania statek w porcie albo czesc ruchoma)`, `(dron nie dal rady)` = próbował i nic nie przybyło; bez powodu = brakuje części. Bez części próbuje znowu co 5 min. Przelot to 2 x 2 kratki (5 x 5 m): przy ścianie dron leci odsunięty od niej o 0,8 m.
 - **Uszkodzonego pancerza, który jeszcze stoi, gra nie pokazuje skryptowi.** Ten naprawiasz sam.
 - `RepairAsk = false` wyłącza całość.
 
@@ -127,7 +127,8 @@ Statek sam znajduje swoje uszkodzone bloki i prosi drona z `src/WelderDrone` o n
 - Uszkodzony blok naprawia dron tego gracza, do którego blok należy.
 - Gdy właściciel nie ma drona na dyżurze (komenda `start`) albo jego dron milczy od minuty, leci pierwszy wolny.
 - Dron kolegi się ładuje: jego bloki czekają, a Twój dron robi w tym czasie swoje. Panel: `Nazwa bloku, czeka na drona wlasciciela`.
-- Właściciel drona to właściciel jego PB. Wszystkie drony i statek muszą mieć nowe skrypty.
+- Właściciel drona to właściciel jego PB.
+- Baza i drony umawiają się na wspólnym kanale frakcji `SWFNet` ([opis](../../docs/net-protocol.md)). **Statek i wszystkie drony wgraj razem:** dron ze starym skryptem nie dostanie naprawy.
 - Zniszczony blok odbudowuje dron poprzedniego właściciela, o ile skrypt widział ten blok od ostatniego Recompile. Inaczej dron właściciela PB statku. Nowy blok należy do właściciela drona, który go postawił.
 - Pancerz nie ma właściciela, więc leci pierwszy wolny.
 

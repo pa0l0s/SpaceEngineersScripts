@@ -1,12 +1,13 @@
 """Shrink a PB script for pasting into the game.
 
 Takes the code between "/// Copy code from here" and "//Copy to here",
-drops comments, line breaks and spaces that C# does not need (string and
+drops comments, "readonly", line breaks and spaces that C# does not need (string and
 char literals are kept as they are). Comments inside the "// ------- CONFIG -------" block
 stay, so the settings remain explained in game. The result goes to the
 clipboard (Windows) and to <script>.min.cs next to the source file.
-Fields named _like_this and the methods of the script get short names (_a, _b,
-... most used first); --no-rename keeps them.
+Fields named _like_this, local variables, the methods, types and constants of the script (not those
+in CONFIG) get short names (_a, _b, ... most used first); so do public fields of its classes,
+when nothing in lib/*.xml has the same name; --no-rename keeps them.
 
 Modules: a script may be a "partial class Program" in several files. Every
 other file that the .csproj next to the script compiles and that has the same
@@ -160,10 +161,90 @@ def script_methods(spans):
     return {n for n in found if not re.search(r"\.\s*%s\b" % n, inside)}
 
 
+TYPE = re.compile(r"\b(?:class|struct|enum)\s+([A-Za-z]\w+)")
+CONST = re.compile(r"\b(?:const|static(?:\s+readonly)?)\s+[\w.]+(?:<[^=;(]*>)?(?:\[\])?\s*(?=\b[A-Za-z]\w*\s*=(?![=>]))")
+CONST_NAME = re.compile(r"([A-Za-z]\w*)\s*=(?![=>])")
+
+
+def script_names(src):
+    """Types and constants that the script declares outside CONFIG and that never follow a dot (that could be a member of the API)."""
+    if CFG_START in src:
+        pre, rest = src.split(CFG_START, 1)
+        cfg, post = rest.split(CFG_END, 1)
+    else:
+        pre, cfg, post = "", "", src
+    code = "".join(t if kind == "code" else '""' for kind, t in code_spans(pre + "\n" + post))
+    found = set(TYPE.findall(code))
+    for m in CONST.finditer(code):
+        i, depth, name = m.end(), 0, True       # const double A = 1, B = 2;
+        while i < len(code) and code[i] != ";" or depth:
+            if name:
+                n = CONST_NAME.match(code, i)
+                if not n:
+                    break
+                found.add(n.group(1))
+                i, name = n.end(), False
+                continue
+            depth += {"(": 1, "{": 1, "[": 1, ")": -1, "}": -1, "]": -1}.get(code[i], 0)
+            name = code[i] == "," and depth == 0
+            i += 1
+            while name and code[i].isspace():
+                i += 1
+    every = " ".join(p for kind, t in code_spans(src) for p in code_parts(kind, t))
+    return {n for n in found if n not in KEEP and not n.startswith("_") and not re.search(r"\.\s*%s\b" % n, every)
+            and not re.search(r"\b%s\b" % n, cfg)}
+
+
+MEMBER = re.compile(r"\bpublic\s+(?:static\s+)?(?!class\b|struct\b|enum\b|override\b|const\b)[\w.]+(?:<[^=;(]*?>)?(?:\[\])?\s+(?=[A-Z]\w{3,}\b)([^;({]*)")
+SYSTEM = {"Length", "Count", "Value", "HasValue", "Item1", "Item2", "Item3", "Item4", "Item5", "Item6", "Item7", "Item8", "Contains", "Clear",
+          "Remove", "Insert", "Append", "Split", "Trim", "Format", "Parse", "Sort", "Capacity", "Message", "Values", "Keys", "Invoke", "Data", "Source"}
+
+
+def api_names():
+    """Every member name in the documentation of the game; None without it."""
+    lib = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib")
+    names = set()
+    for f in os.listdir(lib) if os.path.isdir(lib) else []:
+        if f.endswith(".xml"):
+            names.update(re.findall(r"[.`]([A-Za-z]\w*)(?=[\"(`~])", open(os.path.join(lib, f), encoding="utf-8", errors="ignore").read()))
+    return names or None
+
+
+def script_members(spans, taken):
+    """Public fields and properties of the classes of the script whose names nothing in the game has: they may be renamed after a dot too."""
+    api = api_names()
+    if api is None:
+        return set()
+    code = "".join(t if kind == "code" else '""' for kind, t in spans)
+    found = set()
+    for m in MEMBER.finditer(code):
+        for part in m.group(1).split(","):
+            n = re.match(r"\s*([A-Z]\w{3,})\s*(=|$)", part)
+            if n:
+                found.add(n.group(1))
+    return found - api - SYSTEM - KEEP - taken
+
+
+LOCAL = re.compile(r"(?<![\w.@])[a-z][A-Za-z0-9]{2,}\b")
+KEYWORDS = set("""abstract add alias and ascending async await base bool break byte case catch char checked class const continue decimal default
+delegate descending double dynamic else enum equals event explicit extern false finally fixed float for foreach from get global goto group
+implicit int interface internal into join let lock long nameof namespace new not null object operator orderby out override params partial
+private protected public readonly ref remove return sbyte sealed select set short sizeof stackalloc static string struct switch this throw
+true try typeof uint ulong unchecked unsafe ushort using value var virtual void volatile when where while yield""".split())
+
+
+def script_locals(spans):
+    """Local variables and parameters: whatever begins with a small letter, is no word of C# and never follows a dot."""
+    every = " ".join(p for kind, t in spans for p in code_parts(kind, t))
+    return {n for n in LOCAL.findall(every) if n not in KEYWORDS and not re.search(r"\.\s*%s\b" % n, every)}
+
+
 def rename_fields(src):
     spans = list(code_spans(src))
-    methods = script_methods(spans)
-    field = re.compile("|".join([FIELD.pattern] + [r"(?<![\w.])%s(?!\w)" % n for n in sorted(methods)]))
+    methods = script_methods(spans) | script_names(src)
+    methods |= script_locals(spans)
+    members = script_members(spans, methods)
+    field = re.compile("|".join([FIELD.pattern] + [r"(?<![\w.])%s(?!\w)" % n for n in sorted(methods)] + [r"\b%s\b" % n for n in sorted(members)]))
     count, dotted = collections.Counter(), set()
     for kind, t in spans:
         for part in code_parts(kind, t):
@@ -225,6 +306,8 @@ def squeeze(src):
             continue
         if re.search(r"^\s*#", t, re.M):
             sys.exit("pbmin: a line with # (preprocessor) cannot be squeezed")
+        # Only the compiler on the PC needs it. CONFIG does not come through here.
+        t = re.sub(r"\breadonly\s+", "", t)
         for piece in re.findall(r"\s+|\w+|[^\w\s]", t):
             if piece.isspace():
                 gap = True
@@ -244,7 +327,7 @@ def body_of(path):
         return "", "", body
     pre, rest = body.split(CFG_START, 1)
     cfg, post = rest.split(CFG_END, 1)
-    return pre, "\n".join(l.strip() for l in cfg.split("\n") if l.strip()), post
+    return pre, "\n".join(re.sub(r";\s{2,}//", "; //", l.strip()) for l in cfg.split("\n") if l.strip()), post
 
 
 def modules(path):

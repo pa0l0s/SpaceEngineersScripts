@@ -1,6 +1,6 @@
 # SWFNet: wspólny kanał frakcji
 
-Dla każdego, kto pisze skrypt statku lub drona we frakcji. Stan 2026-12-28: moduły radia są gotowe i sprawdzone w symulatorze. **StartShip i WelderDrone jeszcze ich nie używają**, więc na prośbę o naprawę nikt teraz nie odpowie.
+Dla każdego, kto pisze skrypt statku lub drona we frakcji. Stan 2026-12-28: StartShip i WelderDrone umawiają się na naprawę tym kanałem, sprawdzone w symulatorze. **Dron pomaga na razie tylko własnej bazie** (`_nwGuests = false`), prośby innych statków pomija.
 
 Wiadomości dostają tylko PB tego samego właściciela albo frakcji, w zasięgu anteny.
 
@@ -24,13 +24,15 @@ Tag `SWFNet`, dane `MyTuple<long, long, string, string>`:
 
 | Kto | Rodzaj | Treść | Kiedy |
 |---|---|---|---|
-| statek do wszystkich | `NAPRAWA` | `poz`, `promien` (m), `bloki` (ile) | co 10 s, dopóki nie ma drona |
-| dron do statku | `MOGE` | `daleko` (m) | tylko wolny dron |
-| statek do drona | `BIERZ` | - | po 3 s, do najbliższego; powtarza co 2 s do `LECE` i odpowiada nim na każde `LECE` |
+| statek do wszystkich | `NAPRAWA` | `poz`, `promien` (m), `bloki` (ile) | co 10 s, dopóki nie ma drona; potem co 30 s z `ma=1`, żeby znać pozostałe drony |
+| dron do statku | `MOGE` | `daleko` (m), `wlasciciel` (`OwnerId` PB drona), `gotowy` (1 = może lecieć teraz, 0 = ładuje się albo zajęty) | każdy dron na dyżurze |
+| statek do drona | `BIERZ` | - | po 3 s, do najbliższego gotowego, który pasuje (`_nhFits`); powtarza co 2 s do `LECE` i odpowiada nim na każde `LECE` |
 | dron do statku | `LECE` | - | od razu po `BIERZ`, potem co 5 s aż do końca |
 | obie strony | `KONIEC` | `powod` | naprawione, dron zajęty albo rezygnuje |
 
 - Dron pracuje dla jednego statku. Pozostałe drony czekają na inne prośby.
+- `ma=1` nie liczy się jako czekająca prośba.
+- Dron, który buduje, dolicza sobie 1000 m: pierwszeństwo ma ten bez pracy.
 - Kolejność drona: własna baza, potem najbliższy statek, najdalej 2 km od bazy.
 - Wybrany dron nie odpowie w 10 s: statek pyta od nowa i pomija go przez 60 s.
 - 60 s ciszy zrywa umowę po obu stronach.
@@ -53,5 +55,5 @@ public void Main(string arg, UpdateType u)
 ```
 
 - `NetHear` zwraca `false` dla cudzych wiadomości, np. portu z `PaoloDock`. Wtedy przekaż je dalej, np. do `DockRadioHear`.
-- Statek: `_nhWho` to id drona, `0` = nikt.
-- Dron: `_netOn += WorkHear`, w każdym przebiegu `WorkTick(wolny, idBazy, gdzieDron, gdzieBaza)`. `_nwFor` to id statku. `WorkEnd(powod)` kończy pracę. `_nwBaseAsks` = własna baza prosi: dokończ blok i zawołaj `WorkEnd`.
+- Statek: `_nhWho` to id drona, `0` = nikt. `_nhFits` mówi, który dron może przylecieć, `_nhOffer` to znane drony z właścicielami.
+- Dron: `_netOn += WorkHear`, w każdym przebiegu `WorkTick(naDyzurze, wolny, idBazy, gdzieDron, gdzieBaza)`. `_nwFor` to id statku. `WorkEnd(powod)` kończy pracę. `_nwBaseAsks` = własna baza prosi: dokończ blok i zawołaj `WorkEnd`. `_nwGuests = true`: pomaga też innym statkom.

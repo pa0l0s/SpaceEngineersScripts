@@ -18,16 +18,19 @@ namespace ScriptingClass
         class NetCall { public Vector3D At; public double R, T, Mute; public int Blocks, Tries; }
         readonly Dictionary<long, NetCall> _nwCalls = new Dictionary<long, NetCall>();
         long _nwFor, _nwBase;
-        bool _nwFree;                              // may take a job
+        bool _nwDuty, _nwFree;                     // on duty; could come now
+        bool _nwGuests;                            // helps other ships too, not only its base
+        double _nwBusy;                            // m added to its distance: one with nothing to do is better
         double _nwHeard, _nwSaid;
         Vector3D _nwAt, _nwHome;
         bool _nwBaseAsks { get { NetCall c; return _nwFor != 0 && _nwFor != _nwBase && _nwCalls.TryGetValue(_nwBase, out c) && _netT - c.T < WorkFresh; } }   // its own base comes first: finish the block, then WorkEnd
 
-        // free: the drone may take a job. base0: programmable block of its base; at, home: where the drone and its base are.
-        void WorkTick(bool free, long base0, Vector3D at, Vector3D home)
+        // duty: it works for ships; free: it could come now. base0: programmable block of its base; at, home: where the drone and its base are.
+        void WorkTick(bool duty, bool free, long base0, Vector3D at, Vector3D home)
         {
-            _nwFree = free; _nwBase = base0; _nwAt = at; _nwHome = home;
+            _nwDuty = duty; _nwFree = free; _nwBase = base0; _nwAt = at; _nwHome = home;
             if (_nwFor == 0) return;
+            if (!duty) { WorkEnd("koniec dyzuru"); return; }
             if (_netT - _nwHeard > WorkSilent) { WorkEnd("nie slysze statku"); return; }
             if (_netT - _nwSaid >= 5) WorkSay();
         }
@@ -51,20 +54,23 @@ namespace ScriptingClass
             if (m.Kind == "NAPRAWA")
             {
                 Vector3D at;
-                if (!m.Vec("poz", out at) || m.From != _nwBase && Vector3D.Distance(at, _nwHome) > WorkRange) return;
+                if (!_nwDuty || !_nwGuests && m.From != _nwBase || !WorkVec(m.Get("poz"), out at) || m.From != _nwBase && Vector3D.Distance(at, _nwHome) > WorkRange) return;
                 if (c == null)
                 {
                     if (_nwCalls.Count > 20) WorkForget();
                     if (_nwCalls.Count > 20) return;
                     _nwCalls[m.From] = c = new NetCall { Mute = -1e9 };
                 }
-                c.At = at; c.T = _netT; c.R = m.Num("promien", 50); c.Blocks = (int)m.Num("bloki", 0);
-                if (_nwFor != 0 || !_nwFree || _netT < c.Mute) return;
+                // It has a drone and only wants to know the others: that does not count as a ship that waits.
+                bool has = m.Get("ma") == "1";
+                c.At = at; c.T = has ? -1e9 : _netT; c.R = m.Num("promien", 50); c.Blocks = (int)m.Num("bloki", 0);
+                bool ready = _nwFor == 0 && _nwFree;
                 foreach (var o in _nwCalls)
-                    if (o.Value != c && _netT - o.Value.T < WorkFresh && _netT >= o.Value.Mute && WorkRank(o.Key, o.Value) < WorkRank(m.From, c)) return;
+                    if (o.Value != c && _netT - o.Value.T < WorkFresh && _netT >= o.Value.Mute && WorkRank(o.Key, o.Value) < WorkRank(m.From, c)) ready = false;
                 // It takes others: for a while that ship does not stand in the way of the rest.
-                if (++c.Tries > 3) { c.Tries = 0; c.Mute = _netT + 60; return; }
-                NetSend(m.From, "MOGE", NetPut("daleko", Vector3D.Distance(at, _nwAt)));
+                if (ready && !has && _netT >= c.Mute && ++c.Tries > 3) { c.Tries = 0; c.Mute = _netT + 60; }
+                // Whose it is: a ship gives its blocks to the drone of their owner.
+                NetSend(m.From, "MOGE", NetPut("daleko", Vector3D.Distance(at, _nwAt) + _nwBusy) + "wlasciciel=" + Me.OwnerId + ";gotowy=" + (ready ? 1 : 0));
             }
             else if (m.All) return;
             else if (m.Kind == "BIERZ")
@@ -75,6 +81,13 @@ namespace ScriptingClass
                 WorkSay();
             }
             else if (m.Kind == "KONIEC" && m.From == _nwFor) { _nwCalls.Remove(_nwFor); _nwFor = 0; }
+        }
+
+        static bool WorkVec(string s, out Vector3D v)
+        {
+            v = Vector3D.Zero;
+            var p = s.Split(',');
+            return p.Length == 3 && NetNum(p[0], out v.X) && NetNum(p[1], out v.Y) && NetNum(p[2], out v.Z);
         }
 
         void WorkForget()

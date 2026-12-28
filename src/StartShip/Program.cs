@@ -171,6 +171,7 @@ namespace ScriptingClass
             Echo("Runtime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
         }
 
+        const MyShipConnectorStatus Locked = MyShipConnectorStatus.Connected;
         string _cmd = "";   // last command, shown in the PB panel: tells whether it arrived
 
         void Command(string arg)
@@ -327,7 +328,7 @@ namespace ScriptingClass
         string Docked()
         {
             bool any = false;
-            for (int i = 0; i < _cons.Count; i++) if (Ours(_cons[i]) && _cons[i].Status == MyShipConnectorStatus.Connected) any = true;
+            for (int i = 0; i < _cons.Count; i++) if (Ours(_cons[i]) && _cons[i].Status == Locked) any = true;
             if (!any) { _dockT = -1e9; return ""; }
             if (_time - _dockT > 5)
             {
@@ -337,14 +338,14 @@ namespace ScriptingClass
             }
             for (int i = 0; i < _cons.Count; i++)
             {
-                if (!Ours(_cons[i]) || _cons[i].Status != MyShipConnectorStatus.Connected) continue;
+                if (!Ours(_cons[i]) || _cons[i].Status != Locked) continue;
                 var o = _cons[i].OtherConnector;
                 if (!Small(o) || !_ocons.Contains(o)) return "zadokowany";
             }
             for (int i = 0; i < _ocons.Count; i++)
             {
                 var c = _ocons[i];
-                if (c.Closed || c.Status != MyShipConnectorStatus.Connected) continue;
+                if (c.Closed || c.Status != Locked) continue;
                 var o = c.OtherConnector;
                 if (!Small(c) || o == null || !o.IsSameConstructAs(Me)) return "maly statek tez zadokowany";
             }
@@ -1364,7 +1365,7 @@ namespace ScriptingClass
                 w = sv.AngularVelocity;
                 v = sv.LinearVelocity + w.Cross(m.Translation - _pit.CenterOfMass);
             }
-            var oc = port.Status == MyShipConnectorStatus.Connected ? port.OtherConnector : null;
+            var oc = port.Status == Locked ? port.OtherConnector : null;
             return new MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>(m, v, w, hull.Center, hull.Radius,
                 new MyTuple<bool, bool, long, long, long, Vector3D>(held, works, port.EntityId, oc != null ? oc.EntityId : 0, Me.EntityId, shut ? new Vector3D(b0, b1, 0) : new Vector3D(1e9, -1e9, 0)));
         }
@@ -1374,7 +1375,7 @@ namespace ScriptingClass
             for (int i = 0; i < _cons.Count; i++)
             {
                 var c = _cons[i];
-                if (c.Closed || c.Status != MyShipConnectorStatus.Connected) continue;
+                if (c.Closed || c.Status != Locked) continue;
                 var o = c.OtherConnector;
                 if (o != null && o.EntityId == con && Ours(c)) return c;
             }
@@ -1435,7 +1436,7 @@ namespace ScriptingClass
                 var l = k == 0 ? _cons : _drGCon;
                 for (int i = 0; i < l.Count; i++)
                 {
-                    if (l[i].Closed || l[i].Status != MyShipConnectorStatus.Connected) continue;
+                    if (l[i].Closed || l[i].Status != Locked) continue;
                     var o = l[i].OtherConnector;
                     sig = sig * 31 + i + (o != null ? o.EntityId : 1);
                 }
@@ -1454,7 +1455,7 @@ namespace ScriptingClass
             // Straight from the connectors: the blocks of a ship of another player are not on the list below.
             for (int i = 0; i < _cons.Count; i++)
             {
-                if (_cons[i].Closed || _cons[i].Status != MyShipConnectorStatus.Connected) continue;
+                if (_cons[i].Closed || _cons[i].Status != Locked) continue;
                 var o = _cons[i].OtherConnector;
                 if (o != null && !o.IsSameConstructAs(Me)) _drGuests.Add(o.CubeGrid);
             }
@@ -1471,7 +1472,7 @@ namespace ScriptingClass
             {
                 if (DroneGone(con[i])) continue;
                 _drGuests.Add(con[i].CubeGrid);
-                var o = con[i].Status == MyShipConnectorStatus.Connected ? con[i].OtherConnector : null;
+                var o = con[i].Status == Locked ? con[i].OtherConnector : null;
                 if (o != null && !o.IsSameConstructAs(Me)) _drGuests.Add(o.CubeGrid);
             }
             for (int i = 0; i < mech.Count; i++) if (!DroneGone(mech[i])) { _drGuests.Add(mech[i].CubeGrid); if (mech[i].TopGrid != null) _drGuests.Add(mech[i].TopGrid); }
@@ -1689,7 +1690,7 @@ namespace ScriptingClass
         // Another ship stands there, or one that asks was first.
         bool DockTaken(IMyShipConnector c, Dock s)
         {
-            if (c.Status == MyShipConnectorStatus.Connected) { var o = c.OtherConnector; return o == null || o.EntityId != s.Con; }
+            if (c.Status == Locked) { var o = c.OtherConnector; return o == null || o.EntityId != s.Con; }
             bool asks = DockAsks(s);
             for (int i = 0; i < _docks.Count; i++)
             {
@@ -1706,7 +1707,7 @@ namespace ScriptingClass
             for (int i = 0; i < _docks.Count; i++)
             {
                 var o = _docks[i];
-                if (o != s && o.Drone && o.P == c && _time - o.Heard < 60 && c.Status != MyShipConnectorStatus.Connected) return true;
+                if (o != s && o.Drone && o.P == c && _time - o.Heard < 60 && c.Status != Locked) return true;
             }
             return false;
         }
@@ -2046,8 +2047,8 @@ namespace ScriptingClass
                 var b = _hurt[i].Value;
                 Color c = b.IsFunctional ? CYellow : CRed;   // red = does not work
                 float cy = v.Y + h * (7.5f + i);
-                Txt(f, s, b.CustomName, v.X + v.Width * 0.03f, cy, v.Width * 0.72f, h * 0.62f, c, TextAlignment.LEFT);
-                Txt(f, s, Pct(_hurt[i].Key), v.Right - v.Width * 0.03f, cy, v.Width * 0.18f, h * 0.62f, c, TextAlignment.RIGHT);
+                Txt(f, s, b.CustomName, v.X + v.Width * 0.03f, cy, v.Width * 0.72f, h * 0.62f, c, AtLeft);
+                Txt(f, s, Pct(_hurt[i].Key), v.Right - v.Width * 0.03f, cy, v.Width * 0.18f, h * 0.62f, c, AtRight);
             }
             f.Dispose();
         }
@@ -2058,7 +2059,7 @@ namespace ScriptingClass
             RectangleF v;
             var f = Open(s, out v);
             Color line = new Color(40, 78, 93);
-            Txt(f, s, "ZAPASY STATKU", v.Center.X, v.Y + v.Height * 0.065f, v.Width * 0.93f, v.Height * 0.075f, CWhite, TextAlignment.CENTER);
+            Txt(f, s, "ZAPASY STATKU", v.Center.X, v.Y + v.Height * 0.065f, v.Width * 0.93f, v.Height * 0.075f, CWhite);
             Box(f, "SquareSimple", v.Center.X, v.Y + v.Height * 0.13f, v.Width * 0.92f, 2, line);
             Box(f, "SquareSimple", v.Center.X, v.Y + v.Height * 0.55f, v.Width * 0.92f, 2, line);
             Box(f, "SquareSimple", v.Center.X, v.Y + v.Height * 0.56f, 2, v.Height * 0.8f, line);
@@ -2075,9 +2076,9 @@ namespace ScriptingClass
             float x = v.X + v.Width * (n % 2 == 0 ? 0.26f : 0.74f), y = v.Y + v.Height * (n < 2 ? 0.2f : 0.62f), w = v.Width * 0.43f, h = v.Height;
             if (state > 0) { name = name.Substring(0, name.IndexOf(' ')) + (state == 2 ? " / NIE DZIALA" : " / STOCKPILE"); if (c != CRed) c = CYellow; }
             if (value == "-") c = CGray;
-            Txt(f, s, name, x, y, w, h * 0.068f, state > 0 ? CYellow : CWhite, TextAlignment.CENTER);
-            Txt(f, s, value, x, y + h * 0.13f, w, h * 0.18f, c, TextAlignment.CENTER);
-            Txt(f, s, note, x, y + h * 0.265f, w, h * 0.073f, CGray, TextAlignment.CENTER);
+            Txt(f, s, name, x, y, w, h * 0.068f, state > 0 ? CYellow : CWhite);
+            Txt(f, s, value, x, y + h * 0.13f, w, h * 0.18f, c);
+            Txt(f, s, note, x, y + h * 0.265f, w, h * 0.073f, CGray);
         }
 
         void HudFlight(IMyTextSurface s)
@@ -2128,9 +2129,9 @@ namespace ScriptingClass
             }
             float x = v.X + v.Width * 0.52f, w = v.Width * 0.46f;
             double r = _light;
-            Txt(f, s, Pct(r), x, v.Y + h * 0.8f, w, h * 1.3f, r > 0.9 ? CGreen : r > 0.5 ? CYellow : CRed, TextAlignment.LEFT);
-            Txt(f, s, ang < 0 ? "kat ?" : "kat " + ang.ToString("0") + "\u00b0", x, v.Y + h * 2.1f, w, h * 0.8f, CWhite, TextAlignment.LEFT);
-            Txt(f, s, _on ? _sunMsg : "wylaczone", v.Center.X, v.Y + h * 3.5f, v.Width * 0.94f, h * 0.75f, _on ? CWhite : CGray, TextAlignment.CENTER);
+            Txt(f, s, Pct(r), x, v.Y + h * 0.8f, w, h * 1.3f, r > 0.9 ? CGreen : r > 0.5 ? CYellow : CRed, AtLeft);
+            Txt(f, s, ang < 0 ? "kat ?" : "kat " + ang.ToString("0") + "\u00b0", x, v.Y + h * 2.1f, w, h * 0.8f, CWhite, AtLeft);
+            Txt(f, s, _on ? _sunMsg : "wylaczone", v.Center.X, v.Y + h * 3.5f, v.Width * 0.94f, h * 0.75f, _on ? CWhite : CGray);
             f.Dispose();
         }
 
@@ -2178,7 +2179,7 @@ namespace ScriptingClass
                 SunIcon(f, cx - ic * 0.45f, cy - ic * 0.27f, ic * 0.46f, CSun);
             }
             else Box(f, icon, cx, cy, ic, ic, CWhite);
-            Txt(f, s, text, cx, y + h * 0.75f, iw * 0.94f, h * 0.42f, c, TextAlignment.CENTER);
+            Txt(f, s, text, cx, y + h * 0.75f, iw * 0.94f, h * 0.42f, c);
         }
 
         // Everything in parts of one farm cycle (1 = a whole piece), so the strength of the light does not matter.
@@ -2242,7 +2243,7 @@ namespace ScriptingClass
             var f = Open(s, out view);
             float hh = view.Height * 0.18f;
             Box(f, "SquareSimple", view.Center.X, view.Y + hh / 2, view.Width * 0.98f, hh * 0.9f, bg);
-            Txt(f, s, title, view.X + view.Width * 0.04f, view.Y + hh / 2, view.Width * 0.92f, hh * 0.8f, Color.Black, TextAlignment.LEFT);
+            Txt(f, s, title, view.X + view.Width * 0.04f, view.Y + hh / 2, view.Width * 0.92f, hh * 0.8f, Color.Black, AtLeft);
             view = new RectangleF(view.X, view.Y + hh, view.Width, view.Height - hh);
             rowH = view.Height / rows;
             return f;
@@ -2255,9 +2256,9 @@ namespace ScriptingClass
             if (icon == "SUN") SunIcon(f, x + ic / 2, cy, ic, CSun);
             else if (icon.Length > 0) Box(f, icon, x + ic / 2, cy, ic, ic, CWhite);
             if (icon.Length > 0) x += ic + pad;
-            if (label.Length > 0) x += Txt(f, s, label, x, cy, v.Width * 0.33f, h * 0.5f, CGray, TextAlignment.LEFT) + pad;
+            if (label.Length > 0) x += Txt(f, s, label, x, cy, v.Width * 0.33f, h * 0.5f, CGray, AtLeft) + pad;
             float vw = ratio >= 0 ? v.Width * 0.32f : end - x;
-            Txt(f, s, text, end, cy, vw, h * 0.68f, c, TextAlignment.RIGHT);
+            Txt(f, s, text, end, cy, vw, h * 0.68f, c, AtRight);
             float bw = end - vw - pad - x;
             if (ratio < 0 || bw < 8) return;
             Box(f, "SquareSimple", x + bw / 2, cy, bw, h * 0.42f, CBarBg);
@@ -2266,7 +2267,8 @@ namespace ScriptingClass
         }
 
         // Text fitted into maxW x maxH, vertically centered on cy; returns its width.
-        float Txt(MySpriteDrawFrame f, IMyTextSurface s, string t, float x, float cy, float maxW, float maxH, Color c, TextAlignment a)
+        const TextAlignment AtLeft = TextAlignment.LEFT, AtRight = TextAlignment.RIGHT;
+        float Txt(MySpriteDrawFrame f, IMyTextSurface s, string t, float x, float cy, float maxW, float maxH, Color c, TextAlignment a = TextAlignment.CENTER)
         {
             _hb.Clear(); _hb.Append(t);
             Vector2 one = s.MeasureStringInPixels(_hb, "White", 1f);

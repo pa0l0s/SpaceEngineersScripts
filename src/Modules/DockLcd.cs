@@ -109,7 +109,7 @@ namespace ScriptingClass
             for (int i = 0; i < _cons.Count; i++)
             {
                 var p = _cons[i]; if (p == null || !Ours(p)) continue;
-                if (p.Status != MyShipConnectorStatus.Connected)
+                if (p.Status != Locked)
                 {
                     _atcOpen++;
                     continue;
@@ -195,9 +195,9 @@ namespace ScriptingClass
             {
                 float w = v.Width, h = v.Height, x = v.X, y = v.Y;
                 Color dim = new Color(135, 161, 181), line = new Color(30, 65, 85), card = new Color(10, 23, 35);
-                Txt(frame, screen, "KONTROLA DOKOW", x + w * .04f, y + h * .055f, w * .76f, h * .055f, CCyan, TextAlignment.LEFT);
+                Txt(frame, screen, "KONTROLA DOKOW", x + w * .04f, y + h * .055f, w * .76f, h * .055f, CCyan, AtLeft);
                 AtcIcon(frame, 2, x + w * .92f, y + h * .055f, Math.Min(w * .065f, h * .06f), _time - _atcRx < 5 ? CGreen : CGray);
-                Txt(frame, screen, "MATKA / " + (DockPort ? DockChannel : "DOK RADIO WYL"), x + w * .04f, y + h * .105f, w * .9f, h * .027f, dim, TextAlignment.LEFT);
+                Txt(frame, screen, "MATKA / " + (DockPort ? DockChannel : "DOK RADIO WYL"), x + w * .04f, y + h * .105f, w * .9f, h * .027f, dim, AtLeft);
                 string[] labels = { "POLACZONE", "PODEJSCIE", "CZEKAJA" };
                 int[] counts = { _atcConnected, _atcApproach, _atcWaiting };
                 Color[] colors = { CGreen, CCyan, CYellow };
@@ -206,12 +206,12 @@ namespace ScriptingClass
                     float cx = x + w * (.19f + i * .31f);
                     Box(frame, "SquareSimple", cx, y + h * .205f, w * .285f, h * .14f, card);
                     AtcIcon(frame, i == 0 ? 1 : 0, cx - w * .077f, y + h * .185f, Math.Min(w * .047f, h * .055f), colors[i]);
-                    Txt(frame, screen, counts[i].ToString(), cx + w * .015f, y + h * .185f, w * .13f, h * .071f, colors[i], TextAlignment.CENTER);
-                    Txt(frame, screen, labels[i], cx, y + h * .245f, w * .26f, h * .027f, dim, TextAlignment.CENTER);
+                    Txt(frame, screen, counts[i].ToString(), cx + w * .015f, y + h * .185f, w * .13f, h * .071f, colors[i]);
+                    Txt(frame, screen, labels[i], cx, y + h * .245f, w * .26f, h * .027f, dim);
                 }
                 int pages = Math.Max(1, (_atcShips.Count + 2) / 3), page = (int)(_time / 8) % pages;
-                Txt(frame, screen, "STATKI / " + (page + 1) + "/" + pages, x + w * .04f, y + h * .307f, w * .53f, h * .028f, dim, TextAlignment.LEFT);
-                Txt(frame, screen, "NIEPOLACZONE: " + _atcOpen, x + w * .96f, y + h * .307f, w * .4f, h * .025f, dim, TextAlignment.RIGHT);
+                Txt(frame, screen, "STATKI / " + (page + 1) + "/" + pages, x + w * .04f, y + h * .307f, w * .53f, h * .028f, dim, AtLeft);
+                Txt(frame, screen, "NIEPOLACZONE: " + _atcOpen, x + w * .96f, y + h * .307f, w * .4f, h * .025f, dim, AtRight);
                 for (int row = 0; row < 3; row++)
                 {
                     int index = page * 3 + row; float cy = y + h * (.39f + row * .123f);
@@ -220,7 +220,7 @@ namespace ScriptingClass
                         if (_atcShips.Count == 0 && row == 1)
                         {
                             AtcIcon(frame, 2, x + w * .5f, cy - h * .04f, h * .05f, CGray);
-                            Txt(frame, screen, "OCZEKIWANIE NA STATKI", x + w * .5f, cy + h * .02f, w * .83f, h * .044f, dim, TextAlignment.CENTER);
+                            Txt(frame, screen, "OCZEKIWANIE NA STATKI", x + w * .5f, cy + h * .02f, w * .83f, h * .044f, dim);
                         }
                         continue;
                     }
@@ -228,23 +228,23 @@ namespace ScriptingClass
                     Box(frame, "SquareSimple", x + w * .5f, cy, w * .92f, h * .11f, card);
                     Box(frame, "SquareSimple", x + w * .044f, cy, w * .007f, h * .11f, c);
                     AtcIcon(frame, ship.Connected ? 1 : 0, x + w * .09f, cy - h * .006f, Math.Min(w * .055f, h * .05f), c);
-                    Txt(frame, screen, AtcName(ship), x + w * .145f, cy - h * .029f, w * .53f, h * .033f, CWhite, TextAlignment.LEFT);
-                    Txt(frame, screen, "RX " + AtcAge(ship.Rx), x + w * .935f, cy - h * .029f, w * .24f, h * .025f, dim, TextAlignment.RIGHT);
-                    Txt(frame, screen, state, x + w * .145f, cy + h * .003f, w * .77f, h * .032f, c, TextAlignment.LEFT);
+                    Txt(frame, screen, AtcName(ship), x + w * .145f, cy - h * .029f, w * .53f, h * .033f, CWhite, AtLeft);
+                    Txt(frame, screen, "RX " + AtcAge(ship.Rx), x + w * .935f, cy - h * .029f, w * .24f, h * .025f, dim, AtRight);
+                    Txt(frame, screen, state, x + w * .145f, cy + h * .003f, w * .77f, h * .032f, c, AtLeft);
                     string note = ship.Port == null || ship.Port.Closed ? "PORT: --" : AtcShort(ship.Port.CustomName, 34);
                     if (!ship.Connected && _time - ship.Rx < 5 && !ship.Grant && ship.Reason.Length > 0) note = AtcShort(ship.Reason, 45);
-                    Txt(frame, screen, note, x + w * .145f, cy + h * .035f, w * .77f, h * .025f, dim, TextAlignment.LEFT);
+                    Txt(frame, screen, note, x + w * .145f, cy + h * .035f, w * .77f, h * .025f, dim, AtLeft);
                 }
                 Box(frame, "SquareSimple", x + w * .5f, y + h * .704f, w * .92f, 1, line);
-                Txt(frame, screen, "RX " + _atcReceived + " / " + AtcAge(_atcRx), x + w * .04f, y + h * .737f, w * .43f, h * .032f, _time - _atcRx < 5 ? CGreen : dim, TextAlignment.LEFT);
-                Txt(frame, screen, "TX " + _atcSent + " / " + AtcAge(_atcTx), x + w * .96f, y + h * .737f, w * .43f, h * .032f, _time - _atcTx < 5 ? CCyan : dim, TextAlignment.RIGHT);
-                Txt(frame, screen, "RX: ZGLOSZENIA   TX: ODPOWIEDZI / BLAD " + _atcFailed, x + w * .5f, y + h * .778f, w * .91f, h * .023f, dim, TextAlignment.CENTER);
+                Txt(frame, screen, "RX " + _atcReceived + " / " + AtcAge(_atcRx), x + w * .04f, y + h * .737f, w * .43f, h * .032f, _time - _atcRx < 5 ? CGreen : dim, AtLeft);
+                Txt(frame, screen, "TX " + _atcSent + " / " + AtcAge(_atcTx), x + w * .96f, y + h * .737f, w * .43f, h * .032f, _time - _atcTx < 5 ? CCyan : dim, AtRight);
+                Txt(frame, screen, "RX: ZGLOSZENIA   TX: ODPOWIEDZI / BLAD " + _atcFailed, x + w * .5f, y + h * .778f, w * .91f, h * .023f, dim);
                 for (int i = 0; i < 2; i++)
                 {
                     string e = i < _atcEvents.Count ? AtcAge(_atcEventTimes[i]) + " / " + AtcShort(_atcEvents[i], 57) : i == 0 ? "BRAK ZDARZEN W TEJ SESJI" : "";
-                    Txt(frame, screen, e, x + w * .04f, y + h * (.834f + i * .051f), w * .92f, h * .031f, i == 0 ? CWhite : dim, TextAlignment.LEFT);
+                    Txt(frame, screen, e, x + w * .04f, y + h * (.834f + i * .051f), w * .92f, h * .031f, i == 0 ? CWhite : dim, AtLeft);
                 }
-                Txt(frame, screen, "TX = NADANO / POLACZENIE = KONEKTOR", x + w * .5f, y + h * .954f, w * .92f, h * .024f, dim, TextAlignment.CENTER);
+                Txt(frame, screen, "TX = NADANO / POLACZENIE = KONEKTOR", x + w * .5f, y + h * .954f, w * .92f, h * .024f, dim);
             }
             finally { frame.Dispose(); }
         }

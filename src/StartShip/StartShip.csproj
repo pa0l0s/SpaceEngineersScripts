@@ -75,6 +75,8 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
+    <Compile Include="..\Modules\Net.cs" />
+    <Compile Include="..\Modules\NetHelp.cs" />
     <Compile Include="..\Modules\DockLcd.cs" />
     <Compile Include="..\Modules\Service.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />

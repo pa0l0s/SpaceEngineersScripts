@@ -14,7 +14,7 @@ namespace ScriptingClass
     // Space welder drone with thrust in all six directions. Leaves the port of the mother ship
     // (StartShip broadcasts it), welds the blocks that the station with the projector
     // (WelderDroneBase) gives it, fetches components and docks tail first by itself.
-    public class Program : MyGridProgram
+    public partial class Program : MyGridProgram
     {
         /// Copy code from here
         // ------- CONFIG -------
@@ -52,6 +52,7 @@ namespace ScriptingClass
         static readonly string[] Names = { "STOI", "W PORCIE", "ODLATUJE", "CZEKA OBOK", "WRACA", "DOKUJE", "AWARIA", "BUDUJE" };
         const double WattPerNewton = 13.9;     // ion thruster: 200 kW / 14.4 kN
         const double Kick = 0.3;               // m/s2, enough to get a standing drone moving
+        const double KickMax = 1.5;            // m/s2, the most when that is not enough
         const double LaneTau = 0.4;            // the same beside the blocks it builds
         const double Tau = 0.8;                // s, how fast a velocity error is worked off
 
@@ -106,6 +107,7 @@ namespace ScriptingClass
         public Program()
         {
             _inPort = IGC.UnicastListener;
+            _netOn += WorkHear;
             Scan();
             int s;
             // Built from a blueprint, it brings the memory of another drone: that base and those ports are not here.
@@ -382,7 +384,7 @@ namespace ScriptingClass
             while (_inPort.HasPendingMessage)
             {
                 var m = _inPort.AcceptMessage();
-                if (m.Tag != Channel + ".port") continue;
+                if (NetHear(m) || m.Tag != Channel + ".port") continue;
                 if (!(m.Data is MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>)) { _hint = "odebrane dane sa w innym formacie, skrypt nadawcy jest z innej wersji"; _hintT = _t; continue; }
                 var d = (MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>)m.Data;
                 long id = d.Item6.Item3;
@@ -856,8 +858,12 @@ namespace ScriptingClass
             Vector3D a = dv / _tau;
             // The game holds a ship that stands still against a weak push (seen: 4% of the thrust does nothing, 7% moves it):
             // short stronger ones until it gets there.
-            if (_v.Length() < 0.01 && _wish.Length() > 0.01 && _t >= _kickT) _kickT = _t + 0.15;
-            if (_t < _kickT && a.Length() < Kick && _wish.Length() > 0.01) a = Vector3D.Normalize(_wish) * Kick;
+            double wish = _wish.Length(), push = Kick;
+            if (_v.Length() < 0.01 && wish > 0.01 && _t >= _kickT) _kickT = _t + 0.15;
+            // At a block even 0.35 m/s2 did not move it (seen at the algae farm and the magnetic plate, 2 m of free space ahead): more and more until it goes.
+            if (_st != St.Build || wish < 0.03 || Vector3D.Dot(_v, _wish) > 0.2 * wish * wish) _goesT = _t;
+            else if (_t - _goesT > 0.4) { push = Math.Min(KickMax, Kick + 1.2 * (_t - _goesT - 0.4)); _kickT = _t + 0.15; }
+            if (_t < _kickT && a.Length() < push && wish > 0.01) a = Vector3D.Normalize(_wish) * push;
             double mw = 0;
             for (int k = 0; k < 6; k++)
             {
@@ -925,7 +931,7 @@ namespace ScriptingClass
         IMyBroadcastListener _inJob, _inFix;            // from the building station; from the ship that wants to be repaired (src/Modules/Service.cs)
 
         // The last frame of each of the two.
-        class Feed { public MatrixD Grid; public string[] F; public double T = -99, FreeT; public bool New, Shift, Mine, Free, Job; }
+        class Feed { public MatrixD Grid; public string[] F; public double T = -99; public bool New, Shift, Mine, Free, Job; }
         readonly Feed _build = new Feed(), _repair = new Feed();
         bool _fix;                                      // works for the ship, not for the station
         bool _deepIn;                                   // beside the hull of the ship, inside her sphere
@@ -946,13 +952,14 @@ namespace ScriptingClass
         double _deep, _atDeep;                          // m further in once it stands: the model of a camera or a turret begins far behind the edge of its cells
         bool _ready;                                    // the ship is finished
         bool _shift, _turn = true;                      // the station lets one drone build at a time; it is this one
-        double _shiftT = -99, _dutyT = -99;
+        double _shiftT = -99, _freeT;
         readonly List<Need> _need = new List<Need>(), _next = new List<Need>();
         Ph _ph;
         int _at = -1, _serial;                          // block it flies to or works on
         int _lastDone = -1, _lastWhat;                  // block it has left from _lastSide, and what it said about it
         Vector3I _lastSide;
-        Vector3I _atCell, _atSide;
+        Vector3I _atCell, _atSide, _aside, _atAside;    // aside: over which neighbour of the cell the drone keeps away from a wall
+        const double AsideM = 0.8;                      // m, the same as in src/Modules/Service.cs
         Vector3D _up;
         double _phT, _workT, _moveT, _standT, _creep, _toldT = -99, _outD;
         int _stock, _oldLevel, _oldNeed;
@@ -983,9 +990,7 @@ namespace ScriptingClass
                 j.Grid = d.Item1; j.F = f; j.T = _t; j.New = true;
                 j.Shift = f.Length > 9; j.Mine = !j.Shift || f[9] == Me.EntityId.ToString(); j.Job = f[7].Split(';').Length > 6;
                 // The ship wants a drone of the owner of the block.
-                bool free = j.Shift && f[9] == "0" && j.Job && (f.Length < 12 || f[11] == "0" || f[11] == Me.OwnerId.ToString());
-                if (free && !j.Free) j.FreeT = _t;
-                j.Free = free;
+                j.Free = j.Shift && f[9] == "0" && j.Job && (f.Length < 12 || f[11] == "0" || f[11] == Me.OwnerId.ToString());
                 if (ship) continue;
                 var b = f[6].Split(',');
                 Vector3D lo = Vector3D.Transform((Vector3D)Cell(b, 0) * 2.5, j.Grid), hi = Vector3D.Transform((Vector3D)Cell(b, 3) * 2.5, j.Grid);
@@ -998,8 +1003,8 @@ namespace ScriptingClass
         {
             if (_st == St.Build && (_ph != Ph.Go || _blind)) return;
             bool heard = _t - _repair.T < 5;
-            // A drone that builds leaves the repair to one that has nothing to do.
-            bool want = heard && _repair.Job && (_repair.Mine || _repair.Free && (_st != St.Build || _t - _repair.FreeT > 5));
+            // A drone that builds goes on until the ship takes it.
+            bool want = heard && _repair.Job && (_repair.Mine || _repair.Free && (_st != St.Build || _fix));
             if (want) _fixT = _t;
             bool fix = _auto && (want || _fix && _t - _fixT < 10 && (!heard || _repair.Mine || _repair.Free));
             if (fix == _fix) return;
@@ -1030,6 +1035,7 @@ namespace ScriptingClass
                 _block = int.Parse(b[0]); _cell = Cell(b[1].Split(','), 0); _side = Cell(b[2].Split(','), 0);
                 _state = int.Parse(b[3]); _level = int.Parse(b[4]); _jobName = b[5];
                 Parts(b[6], _need); _deep = b.Length > 7 ? int.Parse(b[7]) / 10.0 : 0;
+                _aside = b.Length > 8 ? Cell(b[8].Split(','), 0) : Vector3I.Zero;
             }
             if (_block != was) _lastDone = -1;
             _next.Clear();
@@ -1056,19 +1062,23 @@ namespace ScriptingClass
 
         const string OtherBuilds = "buduje inny dron, czekam na kolej", OtherFixes = "czekam na kolej do naprawy";
 
-        // Asks the station or the ship for its turn. Not while it charges: then another drone may build.
+        // Asks the station for its turn. Not while it charges: then another drone may build. With the ship it agrees on the common channel (NetWork.cs).
         void AskTurn()
         {
-            // On duty: blocks of its owner wait for it. 12 = could come now.
-            if (_auto && _pair != 0 && _t - _dutyT > 20)
-            {
-                _dutyT = _t;
-                string no = NotReady();
-                if (Welder() && (no == null || no == Charging) && _st != St.Idle && _st != St.Dead) Say(true, -1, no == null && _st != St.Home && _st != St.Dock && (_st != St.Docked || _charge >= WorkCharge) ? 12 : 11);
-            }
-            if (!_shift || !_auto || _ready || _fix && !_repair.Job || _st == St.Home || _st == St.Dock || _st == St.Docked && _charge < WorkCharge || _t - _shiftT < 5) return;
+            NetTick(_dt);
+            string no = NotReady();
+            bool free = no == null && _st != St.Home && _st != St.Dock && (_st != St.Docked || _charge >= WorkCharge);
+            if (free) _freeT = _t;
+            bool duty = _auto && _pair != 0 && _st != St.Idle && _st != St.Dead && Welder() && (no == null || no == Charging || _nwFor != 0 && _st != St.Docked);
+            // The drone was reloaded, the ship was not: she still counts on it.
+            if (_nwFor == 0 && duty && _t < 15 && _t - _repair.T < 2 && _repair.Mine) { _nwFor = _pair; _nwHeard = _netT; }
+            // A long charge: another drone may come.
+            if (_t - _freeT > 60) WorkEnd("laduje baterie");
+            _nwBusy = _st == St.Build ? 1000 : 0;
+            WorkTick(duty, free, _pair, _p, _hull);
+            if (!_shift || !_auto || _ready || _fix || !free || _t - _shiftT < 5) return;
             _shiftT = _t;
-            Say(_fix, -1, 10);
+            Say(false, -1, 10);
         }
 
         // Why it cannot build now, null = it can.
@@ -1104,8 +1114,7 @@ namespace ScriptingClass
 
         void Say(bool ship, int block, int what)
         {
-            if (ship) IGC.SendBroadcastMessage(Channel + ".fixed", what < 10 ? new MyTuple<long, int, int, int>(_pair, block, what, _serial)
-                : new MyTuple<long, int, int, int>(_pair, (int)(Me.OwnerId >> 32), what, (int)Me.OwnerId));      // whose drone it is
+            if (ship) IGC.SendBroadcastMessage(Channel + ".fixed", new MyTuple<long, int, int, int>(_pair, block, what, _serial));
             else IGC.SendBroadcastMessage(Channel + ".weld", new MyTuple<int, int, int>(block, what, _serial));
         }
 
@@ -1159,9 +1168,9 @@ namespace ScriptingClass
                 if (_home.Length == 0 && HasJob && !Enough()) _home = "po komponenty";
                 if (_home.Length > 0) { _why = _home; _home = ""; Enter(St.Home); return; }
                 if (!HasJob) { _halt = true; Aim(_n, Vector3D.Zero); Drive(sv - _v); return; }
-                if (_block != _at || _cell != _atCell || _side != _atSide)
+                if (_block != _at || _cell != _atCell || _side != _atSide || _aside != _atAside)
                 {
-                    _at = _block; _atDeep = _deep; _atCell = _cell; _atSide = _side; _phT = _t;
+                    _at = _block; _atDeep = _deep; _atCell = _cell; _atSide = _side; _atAside = _aside; _phT = _t;
                     // Square to the blocks, the nearest of the four ways.
                     Vector3D f0 = Vector3D.TransformNormal((Vector3D)_atSide, _grid), best = Vector3D.Zero;
                     double most = -9;
@@ -1178,7 +1187,7 @@ namespace ScriptingClass
             }
 
             Vector3D f = Vector3D.TransformNormal((Vector3D)_atSide, _grid);            // out, away from the block
-            Vector3D face = At(_atCell) + f * 1.25;
+            Vector3D face = At(_atCell) + f * 1.25 + Vector3D.TransformNormal((Vector3D)_atAside, _grid) * AsideM;
             Vector3D goal = MassFor(face + f * (WeldGap + BallIn - _creep), f, _up);
             // Height of the highest cell in this direction above the face of the block.
             Vector3D far = (Vector3D)_atSide;
@@ -1223,7 +1232,7 @@ namespace ScriptingClass
                     break;
 
                 case Ph.In:
-                    if (_home.Length > 0 || HasJob && (_block != _at || _side != _atSide || _cell != _atCell)) { Phase(Ph.Out); break; }
+                    if (_home.Length > 0 || HasJob && (_block != _at || _side != _atSide || _cell != _atCell || _aside != _atAside)) { Phase(Ph.Out); break; }
                     if (_t - _phT > 150) { _why = "nie moge podejsc do bloku"; Leave(3); break; }
                     Aim(f, _up);
                     bool lined = straight && off < (open ? 0.3 : 0.05 + 0.05 * Math.Max(0, d - 2));
@@ -1296,12 +1305,14 @@ namespace ScriptingClass
             // Its model may fill only a part of the cell (a magnetic plate, a screen, a lamp at the far side): slowly in, until the middle
             // of the cell is the middle of the working sphere, which then reaches all of it. A model in the way of the drone
             // is welded long before the drone touches it, and then this stops.
-            if (_atDeep == 0 && _creep < FlatDeep)
+            // Beside a wall only up to the face of the block: behind it the welder would run into its neighbour.
+            double deepest = _atAside == Vector3I.Zero ? FlatDeep : WeldGap - 0.1;
+            if (_atDeep == 0 && _creep < deepest)
             {
                 if (_creep > WeldGap - 0.1 && _missOff > 0.05 && idle < 40) return;      // straight above the hole first
                 _flatT = _t;
                 // Something holds it up: the block is there, but cannot be welded.
-                if (_missD < 0.35) { _creep = Math.Min(FlatDeep, _creep + 0.2 * _dt); _holdT = _t; }
+                if (_missD < 0.35) { _creep = Math.Min(deepest, _creep + 0.2 * _dt); _holdT = _t; }
                 else if (_t - _holdT > 2) Leave(3);
                 return;
             }
@@ -1627,7 +1638,7 @@ namespace ScriptingClass
         bool _logNew;
         double _logT = -99, _slowSince = -1, _stuckT;
         Vector3D _miss, _missF, _wish;                  // from the goal in the axes of the station; out of the block; the wanted velocity
-        double _missD, _missOff, _kickT, _tau = Tau;
+        double _missD, _missOff, _kickT, _goesT, _tau = Tau;
 
         void OpenLog()
         {

@@ -26,12 +26,7 @@ namespace ScriptingClass
             public readonly Dictionary<string, string> F = new Dictionary<string, string>();
             public string Get(string key) { string v; return F.TryGetValue(key, out v) ? v : ""; }
             public double Num(string key, double other) { double v; return NetNum(Get(key), out v) ? v : other; }
-            public bool Vec(string key, out Vector3D v)
-            {
-                v = Vector3D.Zero;
-                var p = Get(key).Split(',');
-                return p.Length == 3 && NetNum(p[0], out v.X) && NetNum(p[1], out v.Y) && NetNum(p[2], out v.Z);
-            }
+            public long Id(string key) { long v; return long.TryParse(Get(key), out v) ? v : 0; }
         }
 
         IMyBroadcastListener _netIn;
@@ -69,15 +64,15 @@ namespace ScriptingClass
         }
 
         // Numbers look the same whatever language the server speaks.
-        static string NetPut(string key, double v) { return key + "=" + v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + ";"; }
+        static readonly IFormatProvider NetAny = System.Globalization.CultureInfo.InvariantCulture;
+        static string NetPut(string key, double v) { return key + "=" + v.ToString("0.##", NetAny) + ";"; }
         static string NetPut(string key, Vector3D v)
         {
-            var c = System.Globalization.CultureInfo.InvariantCulture;
-            return key + "=" + v.X.ToString("0.#", c) + "," + v.Y.ToString("0.#", c) + "," + v.Z.ToString("0.#", c) + ";";
+            return key + "=" + v.X.ToString("0.#", NetAny) + "," + v.Y.ToString("0.#", NetAny) + "," + v.Z.ToString("0.#", NetAny) + ";";
         }
         static bool NetNum(string s, out double v)
         {
-            return double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) && !double.IsNaN(v) && !double.IsInfinity(v);
+            return double.TryParse(s, System.Globalization.NumberStyles.Float, NetAny, out v) && !double.IsNaN(v) && !double.IsInfinity(v);
         }
 
         //Copy to here

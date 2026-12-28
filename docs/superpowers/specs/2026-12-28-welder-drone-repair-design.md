@@ -95,7 +95,7 @@ Warianty:
 Kroki:
 
 1. Moduły `Net`, `NetHelp` (statek) i `NetWork` (dron): radio i negocjacja, bez zmian w działających skryptach.
-2. StartShip i WelderDrone przechodzą na negocjację, dalej tylko własna baza. Zlecenia idą do wybranego drona, nie do wszystkich.
+2. StartShip i WelderDrone przechodzą na negocjację, dalej tylko własna baza. Ramki z blokiem idą na razie dalej do wszystkich dronów na kanale `DroneChannel`: po nich dron na dyżurze wie, że słyszy bazę. Wysyłka do jednego drona przechodzi do kroku 3.
 3. Dron zna osobno pozycję, prędkość i zgodę naprawianego statku, omija też kulę bazy. Skrypt `ShipService`.
 
 Dokowanie zostaje na `PaoloDock` bez zmian: używa go koparka Zbiga. Wszystkie moduły StartShip muszą się zmieścić w jednym PB (P); przed krokiem 2 wolne jest 2,7 tys. znaków.
