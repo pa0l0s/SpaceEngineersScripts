@@ -34,6 +34,7 @@ Na starcie skrypt sam włącza `Keep Projection`, antenę stacji (2 km), beacon 
 - Plan zależy od stacji. Po przesunięciu projekcji albo przebudowie stacji zapisz jej blueprint jeszcze raz, zrób nową listę i kliknij Recompile.
 - Spawarka stawia też sąsiednie bloki, których dotyka, więc kolejność w praktyce odbiega od planu. Skrypt wybiera wtedy stronę, z której dotknie ich najmniej, i pilnuje, żeby dokończyć też ten postawiony przy okazji pancerz.
 - Kamerę dron spawa od strony, w którą ona patrzy, i wjeżdża spawarką 1,6 m w głąb jej bloku. Zostaw przed kamerą wolne miejsce.
+- Wieżyczkę Gatling i rakietową (duża siatka, 3x3x3) dron spawa tylko z góry, środkiem. Gdy już stoi, zjeżdża spawarką w głąb: 2,6 m przy zwykłym Gatlingu, 1,8 m przy Gatlingu Reskin i zwykłej rakietowej. Sam dron przesuwa się o 0,5 m więcej, bo zaczyna pół metra nad blokiem. Budowany model wieżyczki kończy się daleko pod górną ścianą obszaru 3x3x3. Zostaw nad nią wolne miejsce.
 - W dziurę głęboką na jeden blok dron też wchodzi, bo spawarka ma tylko 1,5 m szerokości.
 - **Licz się z tym, że kilka bloków dokończysz ręcznie.** W symulatorze zwykle 2-3, w najgorszym przebiegu 10 ze 172. Bloki bez dojścia skrypt wypisze w `BEZ DOJSCIA DLA DRONA`.
 - Bez podania stacji lista nie ma planu, a skrypt układa kolejność sam, warstwami. Dla Minnera zabudowuje wtedy 5 bloków.

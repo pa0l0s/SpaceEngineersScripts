@@ -33,6 +33,7 @@ namespace ScriptingClass
             public int[] Near;                 // blocks it can hang on
             public St S;
             public Vector3I Look, Front;       // where its front points: in the list, in the grid
+            public Vector3I Head, Up;          // the same for its top
             public bool Start;                 // it stands at the station itself
             public int Turn = -1;              // its number in the plan of building, -1 = no plan
             public Vector3I PlanCell, PlanDir; // as in the list: where to weld it and from which side
@@ -154,7 +155,7 @@ namespace ScriptingClass
                     else if (f[0] == "B")
                     {
                         var q = f[1].Split(';');
-                        _blocks.Add(new Block { K = _kinds[int.Parse(q[0])], P = Vec(q[1]), Lo = Vec(q[2]), Hi = Vec(q[3]), Near = Ints(q[5]), Look = Dirs[Math.Max(0, Array.IndexOf(DirNames, q[4].Split(' ')[0]))] });
+                        _blocks.Add(new Block { K = _kinds[int.Parse(q[0])], P = Vec(q[1]), Lo = Vec(q[2]), Hi = Vec(q[3]), Near = Ints(q[5]), Look = Way(q[4], 0), Head = Way(q[4], 1) });
                     }
                     else if (f[0] == "O")
                     {
@@ -175,6 +176,9 @@ namespace ScriptingClass
                 for (int j = 0; j < _blocks[i].Near.Length; j++) if (_blocks[i].Near[j] < 0 || _blocks[i].Near[j] >= count) return "LISTA USZKODZONA, wklej ja jeszcze raz";
             return "";
         }
+
+        // "Forward Up": front and top of a block.
+        Vector3I Way(string s, int i) { return Dirs[Math.Max(0, Array.IndexOf(DirNames, s.Split(' ')[i]))]; }
 
         Vector3I Vec(string s) { var a = Ints(s); return new Vector3I(a[0], a[1], a[2]); }
 
@@ -228,7 +232,7 @@ namespace ScriptingClass
                 b.Pos = zero + x * b.P.X + y * b.P.Y + z * b.P.Z;
                 Vector3I a = zero + x * b.Lo.X + y * b.Lo.Y + z * b.Lo.Z, c = zero + x * b.Hi.X + y * b.Hi.Y + z * b.Hi.Z;
                 b.Min = Vector3I.Min(a, c); b.Max = Vector3I.Max(a, c);
-                b.S = St.Missing; b.Start = false; b.Front = x * b.Look.X + y * b.Look.Y + z * b.Look.Z;
+                b.S = St.Missing; b.Start = false; b.Front = x * b.Look.X + y * b.Look.Y + z * b.Look.Z; b.Up = x * b.Head.X + y * b.Head.Y + z * b.Head.Z;
                 b.Cell = zero + x * b.PlanCell.X + y * b.PlanCell.Y + z * b.PlanCell.Z; b.Dir = x * b.PlanDir.X + y * b.PlanDir.Y + z * b.PlanDir.Z;
                 lo = Vector3I.Min(lo, b.Min); hi = Vector3I.Max(hi, b.Max);
                 Vector3I v;
@@ -353,7 +357,7 @@ namespace ScriptingClass
 
         // World matrix of the grid and a text:
         // W1 | blocks missing | all | 1 = finished | why there is no job | cells taken now: min, max | the same with the whole ship
-        // | block;cell;side;state;progress;name;components, and ;1 = go deep into the cell | components of the next blocks, one after another
+        // | block;cell;side;state;progress;name;components, and ;n = go n * 10 cm deeper once it stands | components of the next blocks, one after another
         void Send()
         {
             // The drone keeps its job as long as it works there.
@@ -391,7 +395,7 @@ namespace ScriptingClass
                         sb.Append(first ? "" : ",").Append(c).Append('*').Append(n); first = false; _need.Remove(c);
                     }
                 }
-                if (Flat(b) && _jobDir == b.Front) sb.Append(";1");
+                if (Deep(b) > 0) sb.Append(';').Append(Deep(b));
             }
             sb.Append('|');
             for (int i = 0, n = 0; i < _soon.Count && n < 40; i++)
@@ -462,9 +466,10 @@ namespace ScriptingClass
         {
             var b = _blocks[i];
             // A camera is a small thing at the back of its cell: the welder reaches it only from the front, deep inside the cell.
-            if (Flat(b))
+            // A turret has nothing at the edges of its cells: only from above, down the middle.
+            if (Deep(b) > 0)
             {
-                cell = b.Pos; dir = b.Front;
+                dir = Flat(b) ? b.Front : b.Up; cell = Flat(b) ? b.Pos : (b.Min + b.Max) / 2 + dir;
                 int n = Array.IndexOf(Dirs, dir);
                 return !_ban.Contains(i * 6 + n) && Free(cell, n, hole);
             }
@@ -492,6 +497,16 @@ namespace ScriptingClass
         static bool Hollow(Block b, Vector3I d) { return b.K.Type == "Drill" && d == b.Front; }
 
         static bool Flat(Block b) { return b.K.Type == "CameraBlock"; }
+
+        // How much deeper the drone has to go, in 10 cm, by the models of the game. It starts with the tip 0.5 m outside (WeldGap of the
+        // drone), so 31 puts the tip 2.6 m into the block. While it is built, the gatling turret ends 3.5 m
+        // below the top of its 3 x 3 x 3 cells, the missile turret 2.6 m, a camera 2.3 m from the front of its cell.
+        static int Deep(Block b)
+        {
+            if (Flat(b)) return 21;
+            if (b.Max - b.Min != new Vector3I(2)) return 0;
+            return b.K.Type == "LargeGatlingTurret" ? b.K.Sub == "" ? 31 : 23 : b.K.Type == "LargeMissileTurret" && b.K.Sub == "" ? 23 : 0;
+        }
 
         // The welder also places what it touches beside the block. calm 2: nothing there that is missing and has something to hang on;
         // 1: no missing block that is two cells or more along the drone.

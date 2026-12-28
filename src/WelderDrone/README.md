@@ -8,7 +8,12 @@ Skrypt drona `IonWelderDrone`, który buduje statek z projekcji: ładuje kompone
 2. Na bazie (PaoloStartShip) potrzebny jest skrypt StartShip z portem dla drona i antena.
 3. Daj `dock`. Nie musisz wcześniej dokować ręcznie ani wpisywać nic w nazwy: baza sama daje mu connector, a gdy inny statek go zajmie, wybiera inny wolny. Miejsce przed portem musi być wolne na ok. 40-50 m: **obcych statków, które tam tylko stoją, ani dron, ani baza nie widzą**.
 
-Na starcie i przy każdym Recompile skrypt sam ustawia: antena włączona, 2 km; beacon 1 km; spawarka wyłączona; moc żyroskopu 100%; connector bez wyrzucania. Zasięgi zmienisz w CONFIG (`AntennaRange`, `BeaconRange`, 0 = beacon wyłączony).
+Na starcie i przy każdym Recompile skrypt sam ustawia bloki drona pod serwer PvP:
+
+- **Beacon:** wyłączony (`BeaconRange = 0`).
+- **Antena:** nadaje tylko tak daleko, jak trzeba, żeby słyszała go baza i stacja, plus 200 m (`AntennaSpare`), najwyżej 2 km (`AntennaRange`). W porcie nie nadaje. Na pełne 2 km nadaje w stanie AWARIA i wtedy, gdy nie słyszy bazy.
+- **Lot i prąd:** gyro 100%, autopilot wyłączony, baterie i reaktor włączone, spawarka wyłączona, connector bez wyrzucania i zbierania.
+- **Widoczność:** reflektory wyłączone, bloki ukryte na HUD, antena bez opisu stanu (`HudStatus`). Światła stanu gasi `StatusLights = false`.
 
 ## Komendy
 
@@ -74,6 +79,7 @@ Ruch klawiszem albo myszą podczas sterowania przez Remote Control też przejmuj
 - **Czego baza nie ma, na to czeka** i pisze, np. `baza nie ma: Medical 3`. StartShip pilnuje stałego zapasu, a dron zleca to, czego brakuje ponad ten zapas. Oba liczą to, co już jest w kolejkach, więc nic się nie dubluje.
 - **Stacja musi stać daleko od bazy.** Jeśli jest za blisko, dron poda, ile metrów brakuje, i nie wystartuje.
 - Gdy w bazie brakuje komponentów, zleca je montowni bazy: tylko tyle, ile brakuje ponad zapas i to, co już jest w kolejkach. Pomija montownie z `Ignore` w nazwie, z włączonym powtarzaniem, w trybie współpracy albo rozbiórki. Powód czekania mówi, czy montownia pracuje, stoi, czy nie umie zrobić części. Wyłączysz to przez `OrderParts = false` w konfiguracji.
+- **Złom z napraw** oddaje w porcie do kontenerów bazy. Gdy nie ma tam miejsca, po wylocie odsuwa się ponad 50 m od bazy i stacji i wyrzuca go przez connector. Innych statków w pobliżu nie widzi. `ScrapToBase = false` wyrzuca go zawsze.
 - Podlatuje tylko wolną drogą, spawarką do przodu, 0,5 m przed blok. Rusza do pracy przy baterii 60%, wraca przy 35%.
 - Pancerz uznaje za gotowy, gdy przez 3-5 s (zależnie od liczby płyt) nie ubył żaden komponent, bo gra nie podaje jego stanu. Bloki z terminalem potwierdza stacja.
 - Gdy blok się nie daje, próbuje z innej strony. Gdy nie da się z żadnej, zgłasza go do ręcznego spawania.

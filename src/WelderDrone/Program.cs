@@ -20,8 +20,12 @@ namespace ScriptingClass
         // ------- CONFIG -------
         const string Channel = "PaoloWelder";  // the same text in all scripts of the drone; change it on a public server
 
-        const float AntennaRange = 2000;       // m, set on every start and recompile
-        const float BeaconRange = 1000;        // m, set on every start and recompile; 0 = beacon off
+        // Everybody within these ranges sees the drone. All of it is set on every start and recompile.
+        const float AntennaRange = 2000;       // m, at most: it sends only as far as it has to, in the port not at all
+        const float AntennaSpare = 200;        // m added to the distance to the one it talks to
+        static readonly float BeaconRange = 0;           // m, 0 = beacon off
+        static readonly bool StatusLights = true;    // interior lights show the state; false = dark
+        static readonly bool HudStatus = false;      // state in the name of the antenna signal; in trouble always
 
         const double Cruise = 20;              // m/s, relative to the mother ship
         const double CorridorSpeed = 6;        // m/s, in front of the port
@@ -37,6 +41,7 @@ namespace ScriptingClass
         const double ConnectorFace = 0.5;      // m from the centre of the drone's connector to its face
 
         const double MaxCargoKg = 10000;       // kg of components taken along
+        static readonly bool ScrapToBase = true; // scrap from repairs goes to the mother ship, out into space only when she has no room; false = always out
         static readonly bool OrderParts = true; // orders missing components from the assemblers of the mother ship
         const double WorkCharge = 0.60;        // battery level needed to go to work
         const double WeldGap = 0.5;            // m between the tip of the welder and the block
@@ -167,7 +172,16 @@ namespace ScriptingClass
         // Runs on every start and recompile: sets the blocks up, whatever the blueprint or the player left in them.
         void Setup(bool lane)
         {
-            for (int i = 0; i < _ants.Count; i++) { _ants[i].Enabled = true; _ants[i].EnableBroadcasting = true; _ants[i].Radius = AntennaRange; }
+            for (int i = 0; i < _all.Count; i++)
+            {
+                var b = _all[i];
+                if (!b.IsSameConstructAs(Me)) continue;
+                b.ShowOnHUD = false;
+                if (b is IMyReflectorLight) ((IMyReflectorLight)b).Enabled = false;
+                else if (b is IMyBatteryBlock || b is IMyReactor) ((IMyFunctionalBlock)b).Enabled = true;
+            }
+            for (int i = 0; i < _ants.Count; i++) { _ants[i].Enabled = true; _ants[i].EnableBroadcasting = !Attached; _ants[i].Radius = AntennaRange; }
+            if (Ok(_rc)) _rc.SetAutoPilotEnabled(false);
             for (int i = 0; i < _beacons.Count; i++)
             {
                 _beacons[i].Enabled = BeaconRange > 0;
@@ -216,6 +230,7 @@ namespace ScriptingClass
             if (Flying) Watch();
             Step();
             Magnet();
+            if (sec || _st != _radioSt) Radio();
             Note(argument);
             // The mother ship stops turning while it hears this.
             // Without asking it only says that it is here: the base finds out where it is docked and keeps a connector for it.
@@ -238,6 +253,31 @@ namespace ScriptingClass
                 : _st == St.Idle || _st == St.Docked && !_wantOut && !_auto ? UpdateFrequency.Update100 : UpdateFrequency.Update10;
         }
 
+        // The antenna sends as far as the farthest one that has to hear the drone. In the port the messages go through the connector.
+        void Radio()
+        {
+            _radioSt = _st;
+            bool on = _st != St.Docked || _wantOut;
+            double r = AntennaRange;
+            if (_st != St.Dead && _hasPort && _t - _portT < 10)
+            {
+                r = Vector3D.Distance(_p, _hull) + _hullR;
+                if (_st == St.Build || _st == St.Wait && _auto) r = _hasJob && _t - _jobT < 10 ? Math.Max(r, Vector3D.Distance(_p, _site) + _siteR) : AntennaRange;
+                r = Math.Min(AntennaRange, Math.Ceiling((r + AntennaSpare) / 100) * 100);
+            }
+            for (int i = 0; i < _ants.Count; i++)
+            {
+                var a = _ants[i];
+                if (!Ok(a)) continue;
+                if (a.EnableBroadcasting != on) a.EnableBroadcasting = on;
+                // Farther at once, nearer now and then: every change goes over the network.
+                if (!on || r <= a.Radius + 1 && (r >= a.Radius - 1 || _t - _rangeT < 5)) continue;
+                a.Radius = (float)r; _rangeT = _t;
+            }
+        }
+        St _radioSt = St.Idle;
+        double _rangeT = -99;
+
         bool _close;
         int _tick;
         double _wait;                          // time since the last run that did something
@@ -254,9 +294,10 @@ namespace ScriptingClass
             _oddT = -1;
             _st = s; _stT = _t; _back = false; _missT = 0; _magT = -1; _stallT = 0; _in = _lined = false;
             if (s != St.Docked) _wantOut = false;
+            if (Ok(_con) && _con.ThrowOut) _con.ThrowOut = false;
             Release(s != St.Docked);
             if (s == St.Build) { _ph = Ph.Go; _phT = _idleT = _t; _at = -1; _creep = 0; _blind = false; _outD = 0; }
-            if (s == St.Docked) { _loadT = _t; _invT = -99; _loadNext = 0; }
+            if (s == St.Docked) { _loadT = _t; _invT = -99; _loadNext = 0; _clean = false; }
             if (Flying && Ok(_rc)) { _rc.SetAutoPilotEnabled(false); _rc.DampenersOverride = false; }
             if (s == St.Docked) _tries = 0;
             Save();
@@ -578,6 +619,7 @@ namespace ScriptingClass
 
                 case St.Docked:
                     if (!Ok(_con) || _con.Status != MyShipConnectorStatus.Connected) { _why = "odpiety recznie"; Enter(St.Idle); break; }
+                    if (!_clean) { if (_t >= _scrapT) { _scrapT = _t + 0.5; _clean = !Scrap(); } if (!_clean) break; }
                     // One kind after another without a break; with nothing to load a look once a second.
                     if (_auto && !_wantOut && _t >= _loadNext) { _moved = false; Load(); _loadNext = _moved ? 0 : _t + 0.9; }
                     if (!_wantOut) break;
@@ -606,6 +648,7 @@ namespace ScriptingClass
 
                 case St.Wait:
                     if (Attached) { _why = ""; Enter(St.Docked); break; }
+                    if (_junk && Dump()) break;
                     if (_auto && _t - _stT > 0.1)
                     {
                         string bad2 = Blocked();
@@ -869,7 +912,6 @@ namespace ScriptingClass
         enum Ph { Go, In, Work, Out }
         const double BallIn = 0.171, BallR = 1.3;       // m: the centre of the working sphere of the small welder lies that deep behind its tip; its radius
         const double WelderHalf = 1.5;                  // m from the centre of the welder to its tip
-        const double DeepIn = 2.1;                      // m further in for a camera: it is 0.2 m thick, behind 2.3 m of nothing
         const double Lift = 3;                          // m above everything built: here it flies sideways to the next block
 
         class Need { public string Part; public int Count; }
@@ -882,7 +924,7 @@ namespace ScriptingClass
         Vector3D _site;                                 // sphere around the station and the whole ship to be built
         Vector3I _lo, _hi, _cell, _side;                // cells taken now; the block to weld and the side it is reached from
         int _left, _count, _block = -1, _state, _level;   // _state as in WelderDroneBase: 0 missing, 1 armour that stands, 2 unfinished, 3 done
-        bool _deep, _atDeep;                            // a flat block at the far end of its cell, reached from the open side
+        double _deep, _atDeep;                          // m further in once it stands: the model of a camera or a turret begins far behind the edge of its cells
         bool _ready;                                    // the ship is finished
         readonly List<Need> _need = new List<Need>(), _next = new List<Need>();
         Ph _ph;
@@ -921,7 +963,7 @@ namespace ScriptingClass
                 {
                     _block = int.Parse(b[0]); _cell = Cell(b[1].Split(','), 0); _side = Cell(b[2].Split(','), 0);
                     _state = int.Parse(b[3]); _level = int.Parse(b[4]); _jobName = b[5];
-                    Parts(b[6], _need); _deep = b.Length > 7;
+                    Parts(b[6], _need); _deep = b.Length > 7 ? int.Parse(b[7]) / 10.0 : 0;
                 }
                 if (_block != was) _lastDone = -1;
                 _next.Clear();
@@ -1038,7 +1080,7 @@ namespace ScriptingClass
             _miss = Vector3D.TransformNormal(x, MatrixD.Transpose(_grid)); _missD = d; _missOff = off; _missF = f;
 
             // Nothing built stands higher than the face of the block: nothing to scrape along.
-            bool open = top <= 0 && !_atDeep;
+            bool open = top <= 0 && _atDeep == 0;
             if (_ph != Ph.Go) _tau = LaneTau;
 
             switch (_ph)
@@ -1086,7 +1128,7 @@ namespace ScriptingClass
 
                 case Ph.Work:
                     Aim(f, _up);
-                    Drive(f * (_atDeep ? MathHelper.Clamp(-d, -0.4, 0.4) : MathHelper.Clamp(-d * 0.6, -0.15, 0.15)) + side - _v);
+                    Drive(f * (_atDeep > 0 ? MathHelper.Clamp(-d, -0.4, 0.4) : MathHelper.Clamp(-d * 0.6, -0.15, 0.15)) + side - _v);
                     Weld(true);
                     Report(_at, 1, true);
                     if (_home.Length > 0) { Phase(Ph.Out); break; }
@@ -1124,7 +1166,7 @@ namespace ScriptingClass
             }
             if (_standT < 0) { _standT = _t; if (_moveT < _t) _moveT = _t; }
             // Only when it stands: the game does not place a block where the drone is.
-            if (_atDeep && _state == 2 && _creep < DeepIn) { _creep = Math.Min(DeepIn, _creep + 0.4 * _dt); _moveT = _t; }
+            if (_state == 2 && _creep < _atDeep) { _creep = Math.Min(_atDeep, _creep + 0.4 * _dt); _moveT = _t; }
             double idle = _t - _moveT;
             if (_state == 1)
             {
@@ -1139,7 +1181,7 @@ namespace ScriptingClass
             for (int i = 0; i < _need.Count && !some; i++) some = Have(_need[i].Part) > 0;
             if (!some) { _home = "po komponenty"; return; }
             // Its model may fill only a part of the cell: closer, but the tip stays outside the cell.
-            if (!_atDeep) _creep = Math.Min(WeldGap - 0.05, _creep + 0.1 * _dt);
+            if (_atDeep == 0) _creep = Math.Min(WeldGap - 0.05, _creep + 0.1 * _dt);
             if (idle > 12) Leave(3);
         }
 
@@ -1222,7 +1264,7 @@ namespace ScriptingClass
 
         void Inventories()
         {
-            _own.Clear(); _base.Clear(); _makers.Clear(); _hold = null;
+            _own.Clear(); _base.Clear(); _store.Clear(); _makers.Clear(); _hold = null;
             var other = Attached ? _con.OtherConnector : null;
             GridTerminalSystem.GetBlocks(_tmp);
             for (int i = 0; i < _tmp.Count; i++)
@@ -1239,6 +1281,7 @@ namespace ScriptingClass
                 // Only the mother ship itself, not other ships docked to it.
                 else if (other != null && b.IsSameConstructAs(other))
                 {
+                    if (b is IMyCargoContainer) _store.Add(b.GetInventory(0));
                     if (b is IMyCargoContainer || b is IMyShipConnector) _base.Insert(0, b.GetInventory(0));
                     else if (b is IMyAssembler) { _base.Add(((IMyAssembler)b).OutputInventory); _makers.Add((IMyAssembler)b); }
                 }
@@ -1246,6 +1289,73 @@ namespace ScriptingClass
         }
 
         // In the port: one kind of component each run. Leaves when it has enough.
+        // ---------- scrap ----------
+
+        // Welding a damaged block leaves scrap in the welder.
+        bool _junk, _clean, _noDump;                    // some is on board; looked at in this port; it cannot be thrown out
+        double _scrapT;
+        readonly List<IMyInventory> _store = new List<IMyInventory>();      // containers of the mother ship
+
+        static bool Junk(MyInventoryItem it) { return it.Type.SubtypeId == "Scrap"; }
+
+        // In the port: one lot of scrap to the mother ship. False = nothing more to do.
+        bool Scrap()
+        {
+            if (_t - _invT > 20) { _invT = _t; Inventories(); }
+            _junk = false;
+            for (int i = 0; i < _own.Count; i++)
+            {
+                _items.Clear(); _own[i].GetItems(_items);
+                for (int k = 0; k < _items.Count; k++)
+                {
+                    if (!Junk(_items[k])) continue;
+                    for (int j = 0; j < _store.Count && ScrapToBase; j++)
+                        if (_store[j].CanItemsBeAdded(_items[k].Amount, _items[k].Type) && _own[i].CanTransferItemTo(_store[j], _items[k].Type) && _own[i].TransferItemTo(_store[j], _items[k])) return true;
+                    _junk = true;
+                }
+            }
+            if (_junk) Log(ScrapToBase ? "ZLOM: baza nie ma miejsca, wyrzuce w locie" : "ZLOM: wyrzuce w locie");
+            return false;
+        }
+
+        // Away from the port: flies 50 m clear of the mother ship and the station (it knows of no others), turns the connector outwards and throws the scrap out. False = done.
+        bool Dump()
+        {
+            if (_noDump || !Ok(_con) || _hold == null) { _junk = false; return false; }
+            if (_t - _stT > 120) { _noDump = true; _junk = false; _con.ThrowOut = false; _stT = _t; Log("ZLOM: nie moge wyrzucic, oproznij spawarke recznie"); return false; }
+            _halt = true; _why = "wyrzuca zlom";
+            if (!Fresh) { if (_con.ThrowOut) _con.ThrowOut = false; Lost(); return true; }
+            double far = _hullR + 55;
+            Vector3D u = Vector3D.Normalize(_off), s = _site - _hull;
+            if (_hasJob && s.Length() > 1)
+            {
+                double d = s.Length(); s /= d;
+                // Beside the line to the station, or behind the mother ship when that is too near.
+                u = Math.Sqrt(d * d + far * far) - _siteR > 55 ? Perp(u, s) : -s;
+            }
+            Vector3D q = _hull + u * far, qv = PointV(_hull);
+            GoTo(q, qv);
+            Aim(u, Vector3D.Zero);
+            bool there = Vector3D.Distance(_p, q) < 3 && Vector3D.Dot(_n, u) > 0.99 && (_v - qv).Length() < 0.5;
+            if (!there) { if (_con.ThrowOut) _con.ThrowOut = false; return true; }
+            if (_t < _scrapT) return true;
+            _scrapT = _t + 0.5;
+            // The connector throws out all it holds: only scrap may be in it.
+            var c = _con.GetInventory(0); bool any = false, good = true;
+            _items.Clear(); c.GetItems(_items);
+            for (int i = 0; i < _items.Count; i++) if (Junk(_items[i])) any = true; else if (!c.TransferItemTo(_hold, _items[i])) good = false;
+            for (int i = 0; i < _own.Count; i++)
+            {
+                if (_own[i] == c) continue;
+                _items.Clear(); _own[i].GetItems(_items);
+                for (int k = 0; k < _items.Count; k++) if (Junk(_items[k])) { any = true; _own[i].TransferItemTo(c, _items[k]); }
+            }
+            if (_con.ThrowOut != (any && good)) _con.ThrowOut = any && good;
+            if (any) return true;
+            _junk = false; _why = ""; _stT = _t; Log("ZLOM wyrzucony");
+            return false;
+        }
+
         bool _moved;
         double _loadNext;
 
@@ -1270,6 +1380,7 @@ namespace ScriptingClass
             for (int i = 0; i < _items.Count; i++)
             {
                 var it = _items[i]; int w = 0;
+                if (Junk(it)) continue;             // Scrap() has seen to it
                 bool part = it.Type.TypeId.EndsWith("_Component");
                 if (part) _want.TryGetValue(it.Type.SubtypeId, out w);
                 int more = part ? (int)it.Amount - w : (int)Math.Ceiling((double)it.Amount);
@@ -1474,7 +1585,7 @@ namespace ScriptingClass
             sb.Append("\n\nKomendy: start wylot dock stop reset\nCzas ").Append(Runtime.LastRunTimeMs.ToString("0.00")).Append(" ms, instr. ").Append(Runtime.CurrentInstructionCount);
             _panel = sb.ToString();
             try { Draw(); } catch (Exception) { _scr = null; }      // a screen is not worth a crash in flight
-            string hud = "Dron: " + name + (_st == St.Dead ? ": " + _why : "") + (_st != St.Docked && _charge < 0.1 ? " SOS MALO PRADU" : "");
+            string hud = !HudStatus && _st != St.Dead ? "" : "Dron: " + name + (_st == St.Dead ? ": " + _why : "") + (_st != St.Docked && _charge < 0.1 ? " SOS MALO PRADU" : "");
             for (int i = 0; i < _ants.Count; i++) if (Ok(_ants[i]) && _ants[i].HudText != hud) _ants[i].HudText = hud;
         }
 
@@ -1515,7 +1626,8 @@ namespace ScriptingClass
             {
                 var l = _lights[i];
                 if (!Ok(l)) continue;
-                l.Enabled = true;
+                l.Enabled = StatusLights;
+                if (!StatusLights) continue;
                 l.Color = m == Mood.Broken ? Red : m == Mood.Wait ? Yellow : m == Mood.Rest ? Blue : Green;
                 l.BlinkIntervalSeconds = m == Mood.Broken ? 0.5f : m == Mood.Wait ? 1.5f : m == Mood.Ready ? 3 : 0;
                 l.BlinkLength = 50;
