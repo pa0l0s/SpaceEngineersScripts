@@ -154,6 +154,7 @@ Baza podaje wolny port każdemu statkowi Twojemu albo z Twojej frakcji, którego
 - `DockCheckClearance = false`: innym statkom skrypt nie odmawia portu przez zasłonięty wylot, bo zgrubny obrys odrzucał też dobre porty. Prześwit sprawdzasz sam. Drony spawające mają tę kontrolę zawsze.
 - **Ekran portów:** panel LCD z `[SEAI] DOK` w nazwie, na tym samym gridzie co PB. Pokazuje, kto stoi w porcie, kto podchodzi, kto czeka i dlaczego. Nowy panel skrypt znajduje w ciągu 10 s. Gaśnie razem z innymi, gdy nikogo nie ma na statku. Autor: Zbig281 ([SEAI](https://github.com/Zbig281/SEAI)), moduł `src/Modules/DockLcd.cs`.
 - Zasady wyboru są te same co dla drona, tylko baza sprawdza wylot na szerokość i długość danego statku.
+- Mały port (`LargeBlockInsetConnectorSmall`) dostają tylko statki z małym connectorem, np. dron z `src/AssaultDrone`, i tylko takie porty. Statki z pełnym connectorem i drony spawające małego portu nie dostaną.
 - Port, który ma dron, nie jest dawany innym, dopóki baza słyszy drona. Dwa drony i koparka to trzy connectory.
 - Dokuje albo odlatuje jeden statek naraz, pozostałe czekają. Kto przez 2 min nie wejdzie w korytarz, traci kolej.
 - Linia `Port dla <statek>:` na panelu PB mówi, który port dostał i dlaczego czeka. `DockPort = false` wyłącza całość.

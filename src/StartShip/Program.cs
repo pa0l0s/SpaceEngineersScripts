@@ -1406,10 +1406,11 @@ namespace ScriptingClass
         bool DroneFits(IMyShipConnector c) { return DroneBad(c) == ""; }
 
         // What is wrong with the connector, "" = nothing, null = it is not for the drone at all.
+        bool _sm;                              // the ship that is looked at now has a small connector (Dock.Sm)
         string DroneBad(IMyShipConnector c)
         {
             if (c.Closed || !Ours(c) || c.CustomName.Contains(IgnoreTag)) return null;
-            if (c.CubeGrid.GridSizeEnum != MyCubeSize.Large || c.BlockDefinition.SubtypeId.EndsWith("Small")) return null;
+            if (c.CubeGrid.GridSizeEnum != MyCubeSize.Large || c.BlockDefinition.SubtypeId.EndsWith("Small") != _sm) return null;
             if (c.CubeGrid != (_pit != null && !_pit.Closed ? _pit.CubeGrid : Me.CubeGrid)) return " jest na innym gridzie niz kokpit";
             return !c.IsFunctional ? " uszkodzony" : !c.IsWorking ? " wylaczony albo bez pradu" : c.ThrowOut ? " wyrzuca przedmioty" : "";
         }
@@ -1494,6 +1495,7 @@ namespace ScriptingClass
             public long Con, Src;              // its connector and its PB
             public string Name = "statek";
             public bool Drone;                 // a welder drone: talks on DroneChannel
+            public bool Sm;                    // has a small connector: gets only the small ports, the others never get one
             public double Half, Len;           // m: half of the width across the connector, length behind it
             public IMyShipConnector P;         // given to it
             public double Heard, Since, Ask = -1e9, Way = -1e9, Fix = -1e9, Sent = -1e9, Check = -1e9, ScanT = -1e9;
@@ -1542,6 +1544,7 @@ namespace ScriptingClass
             {
                 var s = _docks[i];
                 if (_time - s.Heard > 60) continue;
+                _sm = s.Sm;
                 DockPick(s);
                 if (_time - s.Sent < (DockAsks(s) || DockWay(s) ? 0.1 : 1)) continue;
                 s.Sent = _time;
@@ -1565,9 +1568,10 @@ namespace ScriptingClass
                 bool sent = IGC.SendUnicastMessage(s.Src, (s.Drone ? DroneChannel : DockChannel) + ".port", PortMsg(s.P, DroneHull(s.P.CubeGrid, DockGrid(s.Con)), ok, works, s.Shut, s.B0, s.B1));
                 AtcTransmit(s.Con, sent, s.P, ok, works, s.No);
             }
+            _sm = false;
         }
 
-        // f: 1 = wants to dock or leave, 2 = is in front of the port, 4 = has stood there, 16 = repairs this ship; 8 alone = known is one of the ports where it has stood.
+        // f: 1 = wants to dock or leave, 2 = is in front of the port, 4 = has stood there, 16 = repairs this ship, 32 = its connector is a small one; 8 alone = known is one of the ports where it has stood.
         void DockHear(bool drone, long src, long con, long home, long known, int f, double half, double len)
         {
             bool mine = home == Me.EntityId;
@@ -1586,9 +1590,10 @@ namespace ScriptingClass
             }
             if (half != s.Half || len != s.Len) { s.Half = half; s.Len = len; s.Check = -1e9; }
             s.Src = src; s.Heard = _time;
+            s.Sm = _sm = !drone && (f & 32) != 0;
             if (s.P == null || mine && (f & 2) != 0)                         // after a recompile, or it is in front of that one
                 for (int i = 0; i < _cons.Count; i++)
-                    if (_cons[i].EntityId == known && Ours(_cons[i]) && ((f & 2) != 0 || DroneFits(_cons[i]) && !DockTaken(_cons[i], s) && !DockKept(_cons[i], s))) DockGive(s, _cons[i]);
+                    if (_cons[i].EntityId == known && Ours(_cons[i]) && DroneBad(_cons[i]) != null && ((f & 2) != 0 || DroneFits(_cons[i]) && !DockTaken(_cons[i], s) && !DockKept(_cons[i], s))) DockGive(s, _cons[i]);
             if ((f & 4) != 0) s.Been.Add(known);
             // It does not know any more how it was turned there: then the blocks beside the lane count again.
             else if ((f & 1) != 0 && host == null && s.Been.Remove(known)) s.Check = -1e9;
@@ -1597,6 +1602,7 @@ namespace ScriptingClass
             if (mine && (f & 1) != 0 && s.P != null && s.P.EntityId == known) { if (_time - s.Ask > 5) s.Since = _time; s.Ask = _time; }
             else s.Ask = -1e9;
             AtcReceive(con, f, mine);
+            _sm = false;
         }
 
         // Where it stands; otherwise the one it had, as long as no other ship took it; otherwise another free one.
