@@ -47,6 +47,10 @@ python tools/bpmap.py "<blueprint name>" -o docs/<Name>-map.html --mark "<block>
 - `--mark` highlights the first block whose name, type or subtype contains the text.
 - Block sizes come from the game's `Content\Data` (`--content` points to another copy). Without it the tool prints a warning and draws every block as a single cell.
 
+## Server limits
+
+We play on the public server [EU] Alehouse PVP Vanilla. Its block limits (75,000 PCU in total, 9 welders, 9 drills, 6 pistons, 10 hydrogen tanks and so on) are in `docs/server-limits.md`. Check a ship, drone or base design against that file before proposing it.
+
 ## PB compiler constraints
 
 - **The in-game compiler is C# 6.** A normal `dotnet build` uses a newer language version and accepts syntax the game rejects, which is why the build command above pins `-p:LangVersion=6`.
