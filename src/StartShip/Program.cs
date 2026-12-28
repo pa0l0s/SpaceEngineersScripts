@@ -26,49 +26,49 @@ namespace ScriptingClass
         // ------- CONFIG -------
         const double SunDelay = 5;             // s after the pilot's last input before the ship turns to the sun
         const double TurnRate = 0.25;          // rad/s, fastest turn to the sun
-        static readonly double GyroAccel = 0.6; // rad/s2: gyro power follows the mass so that the ship speeds up its turns this hard, by hand too; more = sharper, 0 = the power is left alone
+        static readonly double GyroAccel = 0.6; // rad/s2: how hard the ship speeds up its turns, by hand too; the gyro power follows the mass; 0 = left alone
         const double ProbeDeg = 25;            // tilt of the test turns that find the sun
         const double SunRetrySec = 120;        // in a shadow: try again after this long (then 2x, up to 10 min)
-        static readonly bool GyroControl = true; // switches the gyros on when the ship is free or somebody sits at the controls, and takes off Override set by hand; Ignore in the name keeps a gyro out
+        static readonly bool GyroControl = true; // gyros on when the ship is free or somebody sits at the controls, Override set by hand comes off
         const double AttitudeSign = -1;        // SE gyro override polarity; 1 if the ship turns away
         const double GravityLimit = 0.05;      // m/s2: in more natural gravity than this the ship is never turned
         static readonly bool GenControl = true; // O2/H2 generator: on when a tank type is below GenOnPct and there is ice, off when full
         const double GenOnPct = 0.30, GenOffPct = 0.98;
         const double GenMinBat = 0.15;         // battery below this: generator off, unless O2 is below O2Alarm
-        static readonly bool ReactorControl = true; // reactors: on when the solar panels give less than the ship uses and the batteries are below ReactorOn, off at ReactorOff or when the panels are enough again
+        static readonly bool ReactorControl = true; // reactors: on when the solar panels are not enough and the batteries are below ReactorOn, off at ReactorOff or when the panels are enough
         const double ReactorOn = 0.40, ReactorOff = 0.70;
         const double H2Alarm = 0.15, O2Alarm = 0.15, BatAlarm = 0.20;
         const double StopReserve = 1.5;        // alarm when H2 is below the need for a full stop x this
         static readonly bool CabinControl = true; // pilot sits down: doors close, then air vents fill the cabin; stands up: vents pump the oxygen out
         const double CabinDelay = 2;           // s after standing up before the oxygen is pumped out
-        static readonly bool BottleControl = true; // H2 / O2 bottles from the containers go to the tanks and wait there full; Recompile and refresh turn on Auto-Refill in the tanks
-        static readonly bool AwayControl = true; // nobody in the seats and in the sensor: lights, ore detectors, LCD panels and the kitchen off, top to the sun; undone when somebody comes back
+        static readonly bool BottleControl = true; // H2 / O2 bottles from the containers go to the tanks and wait there full
+        static readonly bool AwayControl = true; // nobody in the seats and in the sensor: lights, ore detectors, LCD panels and the kitchen off, top to the sun
         const double AwayDelay = 30;           // s without anybody before that
-        const double EcoOff = 0.20, EcoOn = 0.40; // nobody aboard: refineries and assemblers work on; without uranium in the reactor they stop at this battery level and start again at EcoOn
-        static readonly bool AwayFlee = true;  // nobody aboard: AI Move blocks on, so that the AI Defensive block can fly the ship away from enemies; off when somebody comes back
+        const double EcoOff = 0.20, EcoOn = 0.40; // nobody aboard and no uranium in the reactor: refineries and assemblers stop at this battery level, start again at EcoOn
+        static readonly bool AwayFlee = true;  // nobody aboard: AI Move blocks on, so that the AI Defensive block can fly away from enemies
         const double SensorMargin = 2.5;       // m: people this close to the ship count as aboard
         static readonly bool NearControl = true; // no turning to the sun while a small ship flies near (a miner that wants to dock)
         const double NearMargin = 20;          // m around the ship; Recompile and refresh set the range of the sensor to this
         const double NearSec = 120;            // s without a move: that ship is parked, turn again
-        static readonly bool DronePort = true; // welder drone: gives it a free connector by itself and does not turn the ship while it docks; Ignore in the name keeps a connector out
+        static readonly bool DronePort = true; // welder drone: gets a free connector, the ship does not turn while it docks; Ignore in the name keeps a connector out
         const string DroneChannel = "PaoloWelder";   // the same text as Channel in the script of the drone
         static readonly bool DockPort = true;  // other ships: each one that asks on DockChannel gets a free connector too (docs/dock-protocol.md)
         const string DockChannel = "PaoloDock";
-        static readonly bool DockCheckClearance = false; // true: other ships get no port whose way out is blocked. The check is rough and refused good ports; the welder drones are always checked
+        static readonly bool DockCheckClearance = false; // true: other ships get no port whose way out is blocked. The check is rough and refused good ports
         const float DroneRange = 2000;         // m, the antenna gets at least this range when there is a port for the drone
-        static readonly bool StockControl = true; // assemblers with an empty queue make the components that are missing most, as far as the ingots go
-        // One set of components. The ship keeps as many sets as fit into StockShare of its cargo containers, StockSets at most (one set = 2.4 m3, 4.5 t, so 22 t at most). 0 or removed = not made.
+        static readonly bool StockControl = true; // assemblers with nothing to do share the queue of the others, then make what is missing most
+        // One set of components (2.4 m3, 4.5 t). The ship keeps as many sets as fit into StockShare of its cargo containers, StockSets at most. 0 = not made.
         const string StockList = "SteelPlate=100, InteriorPlate=40, Construction=60, SmallTube=20, LargeTube=10, MetalGrid=20, Motor=15, Computer=30, Display=5, BulletproofGlass=10, Girder=10, PowerCell=10, SolarCell=8, Detector=2, RadioCommunication=2, Thrust=0, Medical=0, Superconductor=0, Reactor=20, GravityGenerator=0, Explosives=0";
-        static readonly bool UnloadControl = true; // products of refineries and assemblers, and ingots made by survival kits, go to the containers, so that they never fill up: once a minute, from half full every 10 s
+        static readonly bool UnloadControl = true; // products of refineries and assemblers, and ingots of survival kits, go to the containers: once a minute, from half full every 10 s
         const double StockSets = 5, StockShare = 0.10;
         // Cockpit screen for each view, -1 = none (OpenCockpitLarge: 0 middle, 1 top left, 2 top right, 3 bottom left, 4 bottom right)
         const int ScrFlight = 0, ScrEnergy = 1, ScrSun = 2, ScrGas = 4, ScrFarm = 3;
-        // Slow screens, drawn once per SlowSec to spare the server; a new alarm shows at once. The cockpit is slow too while nobody sits in it.
+        // Slow screens, drawn once per SlowSec; a new alarm shows at once. The cockpit too while nobody sits in it.
         static readonly bool PbScreen = true;      // big screen of this programmable block: state of the ship and its damaged blocks
         static readonly bool KitchenScreen = true; // food processor: the pantry
         static readonly bool KitScreen = true;     // survival kit: supplies of the ship
         const int SlowSec = 30;
-        const string IgnoreTag = "Ignore";     // generators, reactors, gyros, doors, air vents, tanks, sensors, machines, lights, AI Move blocks, survival kit screens and the bottles of containers with this in the name are left alone
+        const string IgnoreTag = "Ignore";     // blocks with this in the name are left alone, also the bottles of such containers
         // ----------------------
 
         enum Sm { Resume, Probe, Go, Hold, Wait }
@@ -773,7 +773,8 @@ namespace ScriptingClass
 
         // =====================================================================
         // Components: an assembler with nothing to do gets small batches of what is missing most,
-        // so the ingots are shared out fairly. Its queue filled by hand always goes first; nothing is ever removed from a queue.
+        // so the ingots are shared out fairly. A queue filled by hand always goes first: idle assemblers take half of it (Share).
+        // Nothing else is ever removed from a queue.
         // =====================================================================
 
         class Recipe { public string Name; public MyDefinitionId Bp; public double Set; public string[] Ing; public double[] Kg; public bool Tried; }
@@ -826,6 +827,7 @@ namespace ScriptingClass
             double sets = Math.Min(StockSets, _cargoMax * StockShare / _setM3);
             string why = _cargoUsed >= _cargoMax * 0.9 ? "ladownie pelne" : _batPct >= 0 && _batPct < BatAlarm ? "slaba bateria" : "";
             for (int i = 0; i < _recipes.Count; i++) _recipes[i].Tried = false;
+            for (int i = 0; i < _asms.Count; i++) if (Runs(_asms[i]) && _asms[i].IsQueueEmpty) Share(_asms[i]);   // before the queues take their ingots
             for (int i = 0; i < _asms.Count; i++)   // what is already queued counts as made
             {
                 if (!Ours(_asms[i])) continue;
@@ -842,8 +844,7 @@ namespace ScriptingClass
             for (int i = 0; i < _asms.Count; i++)
             {
                 var a = _asms[i];
-                bool on = Ours(a) && a.IsWorking && !a.CustomName.Contains(IgnoreTag) && a.Mode == MyAssemblerMode.Assembly;
-                if (!on || a.Repeating || a.CooperativeMode) { _asmWas.Remove(a.EntityId); continue; }
+                if (!Runs(a)) { _asmWas.Remove(a.EntityId); continue; }
                 works = true;
                 _queue.Clear(); a.GetQueue(_queue);
                 if (_queue.Count == 0)
@@ -865,6 +866,34 @@ namespace ScriptingClass
             }
             if (_stockMsg.Length == 0) _stockMsg = !works ? "assembler nie pracuje" : why.Length > 0 ? "stoi, " + why : idle && _lack.Length > 0 ? "stoi, brak surowca" : low >= Enough ? "zapas pelny" : "stoi, assembler nie umie zrobic reszty";
             if (first.Length > 0) _stockMsg += ", najmniej: " + first + " " + Pct(low);
+        }
+
+        bool Runs(IMyAssembler a) { return Ours(a) && a.IsWorking && !a.CustomName.Contains(IgnoreTag) && a.Mode == MyAssemblerMode.Assembly && !a.Repeating; }
+
+        // Half of each item from the first assembler that has something to give. The Cooperative Mode of the game picks its
+        // source at random, also the kitchen and the survival kit, so it works only now and then.
+        // Never more than the ingots allow, or both would stand still. Without a recipe here: only what is being made right now.
+        void Share(IMyAssembler a)
+        {
+            for (int i = 0; i < _asms.Count && a.IsQueueEmpty; i++)
+            {
+                var m = _asms[i];
+                if (m == a || !Runs(m)) continue;
+                _queue.Clear(); m.GetQueue(_queue);
+                for (int q = _queue.Count - 1; q >= 0; q--)
+                {
+                    var id = _queue[q].BlueprintId;
+                    var c = Find(id);
+                    double n = (double)_queue[q].Amount / 2;
+                    if (q > 0) n = Math.Ceiling(n);   // a single piece that waits goes whole
+                    if (c == null && (q > 0 || !m.IsProducing) || !a.CanUseBlueprint(id)) continue;
+                    for (int k = 0; c != null && k < c.Ing.Length; k++) n = Math.Min(n, Get(_ingots, c.Ing[k]) / 2 / c.Kg[k]);
+                    n = Math.Floor(n);
+                    if (n < 1) continue;
+                    m.RemoveQueueItem(q, n);
+                    a.InsertQueueItem(0, id, n);
+                }
+            }
         }
 
         const double Enough = 0.95;   // of the target: no batch for every single plate used
