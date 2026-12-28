@@ -76,7 +76,7 @@ Ruch klawiszem albo myszą podczas sterowania przez Remote Control też przejmuj
 
 ## Budowa
 
-- **Ładunek:** do 10 t (`MaxCargoKg`) na bloki, które są następne w planie. Blok, który się nie mieści, robi w kilku kursach. Niepotrzebne rzeczy oddaje do bazy.
+- **Ładunek:** bloki, które są następne w planie, ile się zmieści. Dron liczy to z aktualnych ustawień serwera: pojemność kontenera i konektora razem, a waga do 10 t (`MaxCargoKg`) razy mnożnik ekwipunku bloków, bo gra dzieli przez niego wagę ładunku. Wynik jest na panelu (`Ladunek 45% z 13.3 m3, 30.0 t`) i w dzienniku. Blok, który się nie mieści, robi w kilku kursach. Niepotrzebne rzeczy oddaje do bazy.
 - **Czego baza nie ma, na to czeka** i pisze, np. `baza nie ma: Medical 3`. StartShip pilnuje stałego zapasu, a dron zleca to, czego brakuje ponad ten zapas. Oba liczą to, co już jest w kolejkach, więc nic się nie dubluje.
 - **Stacja musi stać daleko od bazy.** Jeśli jest za blisko, dron poda, ile metrów brakuje, i nie wystartuje.
 - Gdy w bazie brakuje komponentów, zleca je montowni bazy: tylko tyle, ile brakuje ponad zapas i to, co już jest w kolejkach. Pomija montownie z `Ignore` w nazwie, z włączonym powtarzaniem, w trybie współpracy albo rozbiórki. Powód czekania mówi, czy montownia pracuje, stoi, czy nie umie zrobić części. Wyłączysz to przez `OrderParts = false` w konfiguracji.

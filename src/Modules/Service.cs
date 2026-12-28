@@ -588,7 +588,7 @@ namespace ScriptingClass
             }
             sb.Append('|');
             // Parts for the next blocks.
-            for (int i = 0, n = 0; i < _fxList.Count && n < 10; i++)
+            for (int i = 0, n = 0; i < _fxList.Count && n < 25; i++)
             {
                 if (_fxJob != null && _fxList[i].Id == _fxJob.Id) continue;
                 var t = FixSlim(_fxList[i]);

@@ -88,6 +88,7 @@ python tools/bpmap.py "<blueprint name>" -o docs/<Name>-map.html --mark "<block>
   - Read it from the blocks at start (Recompile) and refresh it now and then: `MaxVolume`, `MaxEffectiveThrust`, `MaxStoredPower`, `MaxOutput`, `Capacity`, item mass and volume from `GetItemInfo()`.
   - The inventory multiplier for blocks: `(TotalMass - BaseMass) / (PhysicalMass - BaseMass)` from `CalculateShipMass()`, with some cargo on board.
   - Constants in CONFIG are for the user's choices (margins, limits, names). If the API does not give a value, say so in the comment next to the constant.
+  - Example: `Room`, `MaxKg` and `Times()` in `src/WelderDrone/Program.cs`.
 - **Configuration:** each script has a `// ------- CONFIG -------` block of consts at the top of the class. Newer scripts can also be configured through INI in the PB's CustomData. Blocks with `Ignore` in their name are skipped by automatic managers.
 
 ## Repo quirks

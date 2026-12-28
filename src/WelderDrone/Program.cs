@@ -40,7 +40,7 @@ namespace ScriptingClass
         const double AttitudeSign = -1;        // SE gyro override polarity; 1 if the drone turns away
         const double ConnectorFace = 0.5;      // m from the centre of the drone's connector to its face
 
-        const double MaxCargoKg = 10000;       // kg of components taken along
+        const double MaxCargoKg = 10000;       // kg of components taken along, as the thrusters feel them: with an inventory multiplier of 3 on the server that is 30 t
         static readonly bool ScrapToBase = true; // scrap from repairs goes to the mother ship, out into space only when she has no room; false = always out
         static readonly bool HelpOthers = true; // repairs other ships of the faction too, within WorkRange of its base; the base comes first
         static readonly bool OrderParts = true; // orders missing components from the assemblers of the mother ship
@@ -540,7 +540,12 @@ namespace ScriptingClass
             if (Ok(_rc) && _massT <= 0) _mass = Math.Max(1, _rc.CalculateShipMass().PhysicalMass);
             if (Mate() == 0 && _massT <= 0) { if (Ok(_rc)) _solo = _mass; else _mass = _solo; }
             if (_st == St.Docked) Charge();
+            // After a recompile, and when the settings of the server have changed.
+            if (_holds.Count == 0) Inventories(); else Times();
+            string room = Room.ToString("0.0") + " m3, " + (MaxKg / 1000).ToString("0.0") + " t";
+            if (room != _roomTxt && _holds.Count > 0) { _roomTxt = room; Log("LADOWNOSC " + room); }
         }
+        string _roomTxt = "";
 
         void Measure()
         {
@@ -1474,7 +1479,9 @@ namespace ScriptingClass
         readonly List<IMyTerminalBlock> _tmp = new List<IMyTerminalBlock>();
         readonly List<MyInventoryItem> _items = new List<MyInventoryItem>();
         readonly Dictionary<string, int> _want = new Dictionary<string, int>();
-        IMyInventory _hold;
+        IMyInventory _hold;                             // the biggest container
+        readonly List<IMyInventory> _holds = new List<IMyInventory>();      // what parts are carried in: the containers, then the connectors
+        double _times = 1;                              // inventory multiplier of the world: the game divides the weight of the cargo by it
         double _invT = -99, _loadT, _loadS = -99, _loadB;      // last part taken, last look, first look of this stop
         string _short = "";
 
@@ -1512,7 +1519,7 @@ namespace ScriptingClass
                 Add(_need[i], _need[i].Count, ref kg, ref m3);
                 if (Have(_need[i].Part) < _want[_need[i].Part]) all = false;
             }
-            return all || Cargo() > 0.85 && (kg > MaxCargoKg || m3 > Room);
+            return all || Cargo() > 0.85 && (kg > MaxKg || m3 > Room);
         }
 
         void Add(Need n, int count, ref double kg, ref double m3)
@@ -1522,19 +1529,32 @@ namespace ScriptingClass
             kg += count * f.Mass; m3 += count * f.Volume;
         }
 
-        double Room { get { return _hold != null ? (double)_hold.MaxVolume * 0.98 : 0; } }
+        // Read from the game every time: the settings of the server count, whatever they are now.
+        double Room { get { double m = 0; for (int i = 0; i < _holds.Count; i++) m += (double)_holds[i].MaxVolume; return m * 0.98; } }
+        double MaxKg { get { return MaxCargoKg * _times; } }
 
         // How full it is, by weight or by volume.
         double Cargo()
         {
-            double kg = 0;
+            double kg = 0, m3 = 0, room = Room;
             for (int i = 0; i < _own.Count; i++) kg += (double)_own[i].CurrentMass;
-            return Math.Max(kg / MaxCargoKg, _hold != null && Room > 0 ? (double)_hold.CurrentVolume / Room : 1);
+            for (int i = 0; i < _holds.Count; i++) m3 += (double)_holds[i].CurrentVolume;
+            return Math.Max(kg / MaxKg, room > 0 ? m3 / room : 1);
+        }
+
+        // The multiplier: what the cargo weighs by the scales against what the ship feels of it. In the port the cargo of the base counts too.
+        void Times()
+        {
+            if (!Ok(_rc)) return;
+            var m = _rc.CalculateShipMass();
+            double felt = m.PhysicalMass - m.BaseMass, all = m.TotalMass - m.BaseMass;
+            if (felt > 50 && all > 50) _times = MathHelper.Clamp(all / felt, 0.1, 100);
         }
 
         void Inventories()
         {
-            _own.Clear(); _base.Clear(); _store.Clear(); _makers.Clear(); _hold = null;
+            _own.Clear(); _base.Clear(); _store.Clear(); _makers.Clear(); _holds.Clear(); _hold = null;
+            Times();
             var other = Attached ? _con.OtherConnector : null;
             GridTerminalSystem.GetBlocks(_tmp);
             for (int i = 0; i < _tmp.Count; i++)
@@ -1547,6 +1567,7 @@ namespace ScriptingClass
                     var v = b.GetInventory(0);
                     _own.Add(v);
                     if (b is IMyCargoContainer && (_hold == null || v.MaxVolume > _hold.MaxVolume)) _hold = v;
+                    if (b is IMyCargoContainer) _holds.Insert(0, v); else if (b is IMyShipConnector) _holds.Add(v);
                 }
                 // Only the mother ship itself, not other ships docked to it.
                 else if (other != null && b.IsSameConstructAs(other))
@@ -1634,11 +1655,11 @@ namespace ScriptingClass
 
         void Load()
         {
-            if (_t - _invT > 20 || _hold == null) { _invT = _t; Inventories(); }
+            if (_t - _invT > 20 || _holds.Count == 0) { _invT = _t; Inventories(); }
             if (_home.Length > 0) _home = "";
             string no = Blocked();
             if (no != null) { _why = no; _loadT = _t; return; }
-            if (_hold == null) { _why = "brak kontenera"; return; }
+            if (_holds.Count == 0) { _why = "brak kontenera i konektora"; return; }
             if (!Welder()) { _why = "uszkodzona spawarka"; return; }
 
             // The block that is next, then the following ones, as much as it can carry.
@@ -1649,17 +1670,21 @@ namespace ScriptingClass
             if (!_full) Fill(_next, ref kg, ref m3);
 
             // What is not needed goes back.
-            _items.Clear(); _hold.GetItems(_items);
-            for (int i = 0; i < _items.Count; i++)
+            foreach (var h in _holds)
             {
-                var it = _items[i]; int w = 0;
-                if (Junk(it)) continue;             // Scrap() has seen to it
-                bool part = it.Type.TypeId.EndsWith("_Component");
-                if (part) _want.TryGetValue(it.Type.SubtypeId, out w);
-                int more = part ? (int)it.Amount - w : (int)Math.Ceiling((double)it.Amount);
-                if (more <= 0) continue;
-                for (int j = 0; j < _base.Count; j++)
-                    if (_base[j].CanItemsBeAdded(more, it.Type) && _hold.CanTransferItemTo(_base[j], it.Type) && _hold.TransferItemTo(_base[j], it, more)) { _moved = true; return; }
+                _items.Clear(); h.GetItems(_items);
+                for (int i = 0; i < _items.Count; i++)
+                {
+                    var it = _items[i]; int w = 0;
+                    if (Junk(it)) continue;             // Scrap() has seen to it
+                    bool part = it.Type.TypeId.EndsWith("_Component");
+                    if (part) _want.TryGetValue(it.Type.SubtypeId, out w);
+                    // All of this kind on board counts, it may lie in several places.
+                    int more = part ? Math.Min((int)it.Amount, Have(it.Type.SubtypeId) - w) : (int)Math.Ceiling((double)it.Amount);
+                    if (more <= 0) continue;
+                    for (int j = 0; j < _base.Count; j++)
+                        if (_base[j].CanItemsBeAdded(more, it.Type) && h.CanTransferItemTo(_base[j], it.Type) && h.TransferItemTo(_base[j], it, more)) { _moved = true; return; }
+                }
             }
             bool ok = true;
             for (int i = 0; i < must.Count; i++) if (Have(must[i].Part) < must[i].Count) ok = false;
@@ -1680,9 +1705,16 @@ namespace ScriptingClass
                     int there = (int)_base[j].GetItemAmount(type);
                     if (there <= 0) continue;
                     stock += there;
-                    if (!_base[j].CanTransferItemTo(_hold, type)) { path = false; continue; }
                     var item = _base[j].FindItem(type);
-                    if (item.HasValue && _base[j].TransferItemTo(_hold, item.Value, Math.Min(lack, (int)item.Value.Amount))) { _moved = true; _loadT = _t; _why = "laduje komponenty"; return; }
+                    bool way = false;
+                    foreach (var h in _holds)
+                    {
+                        if (!_base[j].CanTransferItemTo(h, type)) continue;
+                        way = true;
+                        int fit = (int)(((double)h.MaxVolume - (double)h.CurrentVolume) / type.GetItemInfo().Volume + 0.001);
+                        if (fit > 0 && item.HasValue && _base[j].TransferItemTo(h, item.Value, Math.Min(fit, Math.Min(lack, (int)item.Value.Amount)))) { _moved = true; _loadT = _t; _why = "laduje komponenty"; return; }
+                    }
+                    if (!way) path = false;
                 }
                 if (order && lack > stock) Order(w.Key, lack - stock);
             }
@@ -1744,7 +1776,7 @@ namespace ScriptingClass
             {
                 var f = Item(list[i].Part).GetItemInfo();
                 int n = list[i].Count;
-                int fit = (int)Math.Min(n, Math.Min((MaxCargoKg - kg) / f.Mass, (Room - m3) / f.Volume));
+                int fit = (int)Math.Min(n, Math.Min((MaxKg - kg) / f.Mass, (Room - m3) / f.Volume));
                 if (fit < n) _full = true;
                 if (fit > 0) Add(list[i], fit, ref kg, ref m3);
             }
@@ -1857,7 +1889,7 @@ namespace ScriptingClass
                 if (_fix) sb.Append(_away ? "\nNaprawa innego statku, uszkodzone bloki: " : "\nNaprawa bazy, uszkodzone bloki: ").Append(_left);
                 else if (_hasJob) sb.Append("\nBudowa: stoi ").Append(_count - _left).Append(" z ").Append(_count);
                 if (_st == St.Build) sb.Append("\n").Append(_ph == Ph.Go ? "leci do: " : _ph == Ph.In ? "podchodzi do: " : _ph == Ph.Work ? "spawa: " : "odsuwa sie, ").Append(_jobName);
-                sb.Append("\nLadunek ").Append((Cargo() * 100).ToString("0")).Append('%');
+                sb.Append("\nLadunek ").Append((Cargo() * 100).ToString("0")).Append("% z ").Append(_roomTxt);
             }
             sb.Append("\n\nKomendy: start wylot dock stop reset\nCzas ").Append(Runtime.LastRunTimeMs.ToString("0.00")).Append(" ms, instr. ").Append(Runtime.CurrentInstructionCount);
             _panel = sb.ToString();
