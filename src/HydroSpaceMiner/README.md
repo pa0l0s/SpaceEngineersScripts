@@ -35,10 +35,30 @@ Dla bazy ze skryptem `StartShip` (PaoloStartShip). Lecisz sam, skrypt tylko rozm
 
 - `COFNIJ PO OSI` (czerwony nagłówek): jesteś w korytarzu bez zgody - baza ją cofnęła, radio zamilkło, baza przydzieliła inny port albo sam odwołałeś prośbę. Wycofaj się po osi do wylotu. Do nowego portu ekran poprowadzi dopiero po opuszczeniu starego korytarza.
 - Korytarz liczy się jako zajęty od wejścia ze zgodą (albo od odpięcia) do chwili, gdy konektor z niego wyjdzie. Sama cisza w radiu portu nie zwalnia. Skrypt pamięta to także po Recompile i wczytaniu świata; jeśli po nim baza milczy (albo konektor manewru został zniszczony) i ekran pokazuje `brak pomiaru portu: za korytarzem dok zwalnia port`, wyleć z korytarza i uruchom `dok`.
+- Poza zasięgiem radia: skrypt pamięta, gdzie ostatnio słyszał port bazy, także po Recompile i wczytaniu świata. Po `dok` ekran pokazuje strzałkę i odległość do tego miejsca (`BAZA: NIE SLYSZE`), a `gps` dopisuje je do Custom Data jako `Baza (ostatnio)`. Skrypt sam nie leci, a baza mogła się od tamtej pory przesunąć.
 - Baza daje zgodę jednemu statkowi naraz. Jeśli zrezygnujesz, uruchom `dok` jeszcze raz, inaczej blokujesz kolejkę.
 - Zgoda nie znaczy, że droga jest wolna od statków, które tylko stoją obok bazy.
 - Oba PB muszą mieć tego samego właściciela albo frakcję.
 - Radio włącza antenę z nadawaniem i ustawia jej co najmniej 2000 m, także gdy w CONFIG jest `AntennaBroadcast = false` i po `setup`. `DockAsk = false` wyłącza całe radio portu.
+
+## Naprawa przez drona spawającego
+
+Koparka sama sprawdza integralność swoich bloków i prosi o naprawę drona spawającego (`src/WelderDrone`) bazy z frakcji. Nic nie uruchamiasz. Protokół: `docs/net-protocol.md`.
+
+1. Co 10 s skrypt przegląda bloki. Uszkodzone (poniżej 99% integralności) trafiają na listę, panel PB pokazuje `Naprawa: do zespawania N`, a ekran stanu ostrzeżenie.
+2. Koparka woła drona na kanale frakcji. Dron musi mieć dyżur (komenda `start` w dronie) i bazę najdalej 2 km od koparki.
+3. Dron przylatuje tylko do statku, który stoi: poniżej 0,5 m/s, prawie bez obrotu, silniki z tłumieniem i żyroskopy włączone, nikt nie steruje (możesz siedzieć w fotelu).
+4. Dron nie przyleci, gdy koparka wierci (także myszą i wiertłem z `Ignore`: skrypt to wykrywa, choć takich wierteł nie zatrzymuje), wyrzuca kamień (także przez Throw Out włączony ręcznie), stoi w porcie (także przez konektor z `Ignore`) albo sama nie utrzyma miejsca: żaden silnik nie pracuje, żaden żyroskop nie pracuje, żyroskop na override ma ustawiony obrót albo tłumienie jest wyłączone. Panel pokazuje powód po `czeka:`.
+5. Części dron bierze ze swojej bazy. Koparka nic nie dostarcza.
+
+- Bloki z listy `Do naprawy recznie` dostają `Show on HUD`, więc widać je przez ściany. Po naprawie skrypt sam to wyłącza (tylko tam, gdzie sam włączył). Wyłącznik: `RepairHud`.
+- Skrypt widzi tylko bloki z terminalem. Uszkodzonego pancerza, który jeszcze stoi, nie zobaczy.
+- Naprawiana jest siatka, na której stoi PB. Musi na niej być sprawny fotel albo Remote Control (główny w pierwszej kolejności); bez niego panel pokazuje `Naprawa: brak sprawnego kokpitu na siatce PB`. Ekrany mogą być na innym fotelu.
+- Blok z `Ignore` w nazwie nie jest zgłaszany.
+- Na czas naprawy antena dostaje zasięg 2000 m, potem wraca poprzedni. W tym czasie koparkę widzi każdy w zasięgu.
+- Od kuli koparki do kuli bazy drona musi być co najmniej 31 m. Koparki zadokowanej do bazy dron jeszcze nie naprawia.
+- Ustawienia są w bloku `CONFIG` modułu: `RepairAsk = false` wyłącza prośby, `RepairBelow` to próg integralności.
+- Stan: moduły naprawy są sprawdzone w symulatorze, w grze jeszcze nie.
 
 ## Ekrany fotela
 
@@ -59,7 +79,7 @@ Droga hamowania liczy się z obecnej prędkości, masy i ciągu silników, któr
 
 - **Generatory O2/H2:** włącza wszystkie, gdy wodór spadnie poniżej 50% i na pokładzie jest lód; wyłącza przy 98%. Dosypuje lód z ładowni. Wyłączony generator dalej przepuszcza konwejer.
 - **Silniki H2:** włącza, gdy baterie spadną poniżej 20%, wyłącza przy 50%. Przy 10% wodoru i w porcie są wyłączone; ruszają dopiero powyżej 12%.
-- **Wiertła:** wyłącza, gdy kontenery i wiertła są zapełnione w 95%. Dotyczy wierteł włączonych przez On/Off. Wiercenia przyciskiem myszy skrypt nie widzi i nie zatrzyma; wtedy zostaje ostrzeżenie LADOWNIA PELNA na ekranie.
+- **Wiertła:** wyłącza, gdy kontenery i wiertła są zapełnione w 95%. Dotyczy wierteł włączonych przez On/Off. Wiercenia przyciskiem myszy skrypt nie zatrzyma (widzi je tylko po to, żeby nie wpuścić drona naprawczego); wtedy zostaje ostrzeżenie LADOWNIA PELNA na ekranie.
 - **Kamień** (po `kamien`): poza portem przenosi kamień do konektora i włącza Throw Out. Rudę, która trafi do konektora, najpierw odkłada z powrotem. Gdy kamień nie ubywa przez 20 s, robi 60 s przerwy.
 - **Port** (konektor połączony z innym statkiem lub stacją):
   - gdy nikt nie siedzi za sterami, silniki i żyroskopy są wyłączane, żeby nie walczyły z manewrami statku, do którego miner jest przypięty; włączają się z powrotem, gdy pilot wsiądzie albo konektor zostanie rozłączony, a po wyjściu pilota w porcie znów gasną (`DockQuiet`; blok z `Ignore` w nazwie zostaje nietknięty),
@@ -79,7 +99,7 @@ PB nie umie czytać detektora rudy, więc skrypt patrzy na ładownię: gdy poza 
 - Ekran ładunku pokazuje zakładki, gdy wiertła stoją i od 15 s nic nie wpadło do ładowni: ikona rudy, kierunek względem fotela, numer, odległość, ile ton już stąd wyszło. Zielona kropka znaczy "prosto przed dziobem", strzałka pokazuje, w którą stronę obrócić statek, pomarańczowa znaczy "za plecami".
 - Pozycja to środek statku w chwili kopania, nie samo złoże.
 - Zakładek jest najwyżej 60. Siedzą w pamięci PB, więc przeżywają rekompilację i wczytanie świata; giną, gdy wkleisz skrypt do nowego PB.
-- `gps` zapisuje je do Custom Data PB w sekcji `[ZLOZA GPS]`. Skopiuj linie `GPS:...` i w grze użyj zakładki GPS -> New from clipboard. Gra bierze najwyżej 20 punktów naraz, więc przy większej liczbie kopiuj partiami po 20 linii. Jeśli sekcja w Custom Data jest uszkodzona albo Custom Data przekroczyłoby 64 000 znaków, skrypt nic nie zapisuje i mówi o tym.
+- `gps` zapisuje je do Custom Data PB w sekcji `[ZLOZA GPS]`, razem z ostatnią znaną pozycją bazy, jeśli skrypt ją zna. Skopiuj linie `GPS:...` i w grze użyj zakładki GPS -> New from clipboard. Gra bierze najwyżej 20 punktów naraz, więc przy większej liczbie kopiuj partiami po 20 linii. Jeśli sekcja w Custom Data jest uszkodzona albo Custom Data przekroczyłoby 64 000 znaków, skrypt nic nie zapisuje i mówi o tym.
 
 Pomysł uczenia się złóż z ładowni pochodzi z Minerka (Zbig281, github.com/Zbig281/SEAI); kod jest napisany tutaj od zera.
 

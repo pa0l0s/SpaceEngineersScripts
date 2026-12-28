@@ -56,6 +56,7 @@ namespace ScriptingClass
         static readonly bool DockQuiet = true;
         // Radio of the port of PaoloStartShip (src/Modules/DockRadio.cs): argument "dok" asks the base for a free
         // connector, or for leave to undock. The pilot flies; the cargo screen shows the way. It keeps the antenna on.
+        static readonly bool RepairHud = true;      // blocks the drone has no way to (repair by hand) get Show on HUD; off again when repaired
         static readonly bool DockAsk = true;
         const double LowH2 = 0.2, LowBat = 0.2; // warnings on the screens
         // Deposit bookmarks: the place where an ore came into the cargo is kept (stone is not). Shown on the cargo
@@ -69,16 +70,21 @@ namespace ScriptingClass
         static readonly int[] ScreenNo = { 0, 1, 2, 3, 4, 5 };
         // ----------------------
 
-        IMyShipController _pit;
+        IMyShipController _seat;                    // the seat of the pilot: its screens, its speed
+        IMyShipController _pit;                     // for the repair module, which mends the grid of it: one that works, on the grid of this block
         IMyShipConnector _con;
         readonly List<IMyTerminalBlock> _tmp = new List<IMyTerminalBlock>();
         readonly List<IMyThrust> _thr = new List<IMyThrust>();
         readonly List<IMyGyro> _gyros = new List<IMyGyro>();
-        readonly List<IMyShipController> _pits = new List<IMyShipController>();
+        readonly List<IMyShipController> _seats = new List<IMyShipController>();
         readonly List<IMyShipDrill> _drills = new List<IMyShipDrill>();
         readonly List<IMyCargoContainer> _boxes = new List<IMyCargoContainer>();
         readonly List<IMyCargoContainer> _dst = new List<IMyCargoContainer>();
-        readonly List<IMyShipConnector> _cons = new List<IMyShipConnector>();
+        readonly List<IMyShipConnector> _myCons = new List<IMyShipConnector>();   // the ones this script runs
+        readonly List<IMyShipDrill> _drillsAll = new List<IMyShipDrill>();        // also with Ignore: a drone does not come while any of them turns
+        readonly List<IMyRadioAntenna> _ants = new List<IMyRadioAntenna>();
+        readonly List<IMyGyro> _gyrosAll = new List<IMyGyro>();                 // also with Ignore: one of them turning the ship keeps a drone away
+        readonly List<IMyShipConnector> _cons = new List<IMyShipConnector>();     // all of them, also with Ignore: for the repair modules, which must know what is docked
         readonly List<IMyBatteryBlock> _bats = new List<IMyBatteryBlock>();
         readonly List<IMyGasTank> _tanks = new List<IMyGasTank>();   // hydrogen only
         readonly List<IMyGasGenerator> _gens = new List<IMyGasGenerator>();
@@ -90,8 +96,15 @@ namespace ScriptingClass
         readonly StringBuilder _sb = new StringBuilder(), _hb = new StringBuilder();
 
         int _run;
+        readonly HashSet<long> _hud = new HashSet<long>();      // blocks this script switched Show on HUD on for; kept in Storage
+        readonly List<long> _hudOff = new List<long>();
+        readonly HashSet<long> _hudWant = new HashSet<long>();
+        readonly Dictionary<long, int> _hudMiss = new Dictionary<long, int>();   // block out of reach -> seconds tried
+        List<IMyTerminalBlock> _hudList;            // the list of the module as it was: a new one means it has looked the ship over
+        bool _hudReady;
+        bool _refDue, _port;                        // _port: something is docked to a connector, also to one with Ignore
         double _time;
-        string _status = "", _missing = "", _setupRep = "";
+        string _status = "", _missing = "", _setupRep = "", _fixText = "";
         double _msSum, _msAvg; int _msN;
 
         double _h2 = -1, _h2L, _h2Cap, _batPct = -1, _batNet;
@@ -112,7 +125,8 @@ namespace ScriptingClass
         bool _dkWant, _dkLeave, _dkIn, _dkOff, _dkKey, _dkHas, _dkSeen, _dkLive, _dkGo, _dkMeasure, _dkWasDocked;
         long _dkPort, _dkCon;                       // the port of this manoeuvre and the connector of the ship in it; kept while it is in the lane
         MatrixD _dkP;                               // its face, as last heard
-        double _dkLen = 30, _dkAlong, _dkSide;      // m: the lane, the connector along and off its axis
+        Vector3D _dkLast, _dkMark; bool _dkLastOk;         // where a port of the base was heard last: kept over a reload, to find the way back
+        double _dkLen = 30, _dkAlong, _dkSide, _dkHold;    // m: the lane, the connector along and off its axis
 
         class Dep { public string Ore; public Vector3D Pos; public double Kg; }
         readonly List<Dep> _deps = new List<Dep>();
@@ -146,6 +160,8 @@ namespace ScriptingClass
             for (int i = 2; i < a.Length; i++)
             {
                 string[] z = a[i].Split('|'); double x, y, w, kg;
+                if (z.Length == 4 && z[0] == "B" && double.TryParse(z[1], out x) && double.TryParse(z[2], out y) && double.TryParse(z[3], out w)) { _dkLast = _dkMark = new Vector3D(x, y, w); _dkLastOk = true; }
+                if (z[0] == "H") for (int j = 1; j < z.Length; j++) { long id; if (long.TryParse(z[j], out id)) _hud.Add(id); }
                 if (z.Length >= 2 && z[0] == "D")
                 {
                     DockRadioLoad(z[1]); int bits;
@@ -157,16 +173,107 @@ namespace ScriptingClass
                     _deps.Add(new Dep { Ore = z[1], Pos = new Vector3D(x, y, w), Kg = kg });
             }
             Refresh();
+            _dpOther = NetHear;   // the radio of the port leaves the faction channel its messages
             _dkWasDocked = _wasDocked;   // a request to leave was on: letting go before the first run still counts
             if (!DockAsk)
             {
                 // The radio of the port was switched off in the script: nothing is asked, and a connector it had switched off comes back.
-                if (_dkOff) for (int i = 0; i < _cons.Count; i++) if (!_cons[i].Closed && _cons[i].EntityId == _dkCon) _cons[i].Enabled = true;
+                if (_dkOff) for (int i = 0; i < _myCons.Count; i++) if (!_myCons[i].Closed && _myCons[i].EntityId == _dkCon) _myCons[i].Enabled = true;
                 _dkWant = _dkLeave = _dkIn = _dkOff = false; _dkPort = _dkCon = 0;
             }
             ThrowOut(false);   // the game keeps Throw Out over a reload; an open connector would throw ore
             if (!known) { Setup(); Save(); }
             Measure(); CountCargo(); OreBase();
+            // The repair module starts to listen here: a drone at work may speak before the first run reads the mail.
+            _hudList = _fxHandB;   // before the module looks the ship over for the first time
+            GuestTick("start");
+        }
+
+        // The welder drone of a base in reach repairs the ship (src/Modules/ServiceGuest.cs). It comes only to a ship that
+        // stands free and holds itself still, with nothing flying out of it. All of it as it is in this very run.
+        void RepairTick()
+        {
+            string no = _docked || _port ? "w porcie" : "";
+            // What throws out or drills, whoever switched it on: the mouse does not show in Enabled, Ignore does not stop a drill.
+            for (int i = 0; i < _cons.Count && no.Length == 0; i++) if (!_cons[i].Closed && _cons[i].ThrowOut) no = "wyrzuca kamien";
+            for (int i = 0; i < _drillsAll.Count && no.Length == 0; i++) if (!_drillsAll[i].Closed && (_drillsAll[i].Enabled || _drillsAll[i].IsActivated)) no = "wierci";
+            if (no.Length == 0) no = DriveNo();
+            double ant = _gsAntT;
+            GuestTick(no);
+            // The module has just put the antennas back as they were before a repair: the radio of the port wants them on.
+            if (DockAsk && DockRadioRange > 0 && _gsAntT != ant && !_nhWant && _nhWho == 0)
+                for (int i = 0; i < _ants.Count; i++)
+                    if (!_ants[i].Closed && (!_ants[i].Enabled || !_ants[i].EnableBroadcasting || _ants[i].Radius < DockRadioRange)) _dkMeasure = true;
+        }
+
+        // Why the ship does not hold itself still, "" = it does. A drone comes only to a ship that keeps its place by itself.
+        string DriveNo()
+        {
+            // The grid that is mended is that of _pit, and the dampeners are read there.
+            if (_pit == null || _pit.Closed || !_pit.IsFunctional) return "brak sprawnego kokpitu";
+            bool thr = false, gyro = false, turns = false;
+            for (int i = 0; i < _thr.Count && !thr; i++) thr = !_thr[i].Closed && _thr[i].IsWorking;
+            for (int i = 0; i < _gyrosAll.Count; i++)
+            {
+                var g = _gyrosAll[i];
+                if (g.Closed || !g.IsWorking) continue;
+                // On override with nothing set it holds the ship as well; with a turn set it turns her.
+                if (g.GyroOverride && (g.Yaw != 0 || g.Pitch != 0 || g.Roll != 0)) turns = true; else gyro = true;
+            }
+            return !thr ? "silniki wylaczone" : turns ? "zyroskop na override obraca statek" : !gyro ? "zyroskopy wylaczone" : !_pit.DampenersOverride ? "tlumienie wylaczone" : "";
+        }
+
+        // What the drone cannot reach the pilot has to weld: those blocks show on the HUD. Only the ones this script
+        // switched on go off again, so a mark the pilot set stays.
+        void HudTick()
+        {
+            if (_hudList != _fxHandB || _time > 60) { _hudList = _fxHandB; _hudReady = true; }
+            bool on = RepairHud && RepairAsk, ch = false;
+            // What should show now. The integrity is read here: the module stops looking when the cockpit is lost,
+            // and a block the pilot has welded must lose its mark all the same.
+            _hudWant.Clear();
+            for (int i = 0; on && _fxList.Count > 0 && i < _fxHandB.Count; i++)
+            {
+                var b = _fxHandB[i];
+                if (b.Closed || !b.IsSameConstructAs(Me)) continue;
+                var sl = b.CubeGrid.GetCubeBlock(b.Position);
+                if (sl == null || (sl.BuildIntegrity - sl.CurrentDamage) / sl.MaxIntegrity >= RepairBelow) continue;
+                _hudWant.Add(b.EntityId); _hudMiss.Remove(b.EntityId);
+                if (!b.ShowOnHUD && !_hud.Contains(b.EntityId)) { b.ShowOnHUD = true; _hud.Add(b.EntityId); ch = true; }
+            }
+            if (_hud.Count > 0 && (!on || _hudReady))
+            {
+                _hudOff.Clear();
+                foreach (long id in _hud) if (!_hudWant.Contains(id)) _hudOff.Add(id);
+                for (int i = 0; i < _hudOff.Count; i++)
+                {
+                    long id = _hudOff[i]; int miss;
+                    var b = GridTerminalSystem.GetBlockWithId(id);
+                    if (b != null && b.IsSameConstructAs(Me)) b.ShowOnHUD = false;
+                    else
+                    {
+                        // Out of reach: a part of the ship that came off for a while, or a block that is gone for good.
+                        // Tried for 10 minutes, then forgotten.
+                        _hudMiss.TryGetValue(id, out miss);
+                        if (++miss < 600) { _hudMiss[id] = miss; continue; }
+                    }
+                    _hud.Remove(id); _hudMiss.Remove(id); ch = true;
+                }
+            }
+            if (ch) Save();
+        }
+
+        // One queue for all the radio modules: the faction channel first, then the port.
+        void Mail()
+        {
+            // After a change of connector the base goes on for a minute with answers meant for the old one, and they do not
+            // say which one they are for: none is taken until then.
+            bool hold = _time < _dkHold && !_docked;   // in a port the answers are told apart by the connector that stands in it
+            while (IGC.UnicastListener.HasPendingMessage)
+            {
+                var m = IGC.UnicastListener.AcceptMessage();
+                if (!NetHear(m) && DockAsk && !hold) DockRadioHear(m);
+            }
         }
 
         public void Save()
@@ -178,6 +285,8 @@ namespace ScriptingClass
                 b.Append("\nZ|").Append(_deps[i].Ore).Append('|').Append(Whole(_deps[i].Pos.X)).Append('|').Append(Whole(_deps[i].Pos.Y)).Append('|')
                     .Append(Whole(_deps[i].Pos.Z)).Append('|').Append(Whole(_deps[i].Kg));
             if (DockAsk) b.Append("\nD|").Append(DockRadioSave()).Append('|').Append(DkBits).Append('|').Append(_dkPort).Append('|').Append(_dkCon);
+            if (_dkLastOk) { _dkMark = _dkLast; b.Append("\nB|").Append(Whole(_dkLast.X)).Append('|').Append(Whole(_dkLast.Y)).Append('|').Append(Whole(_dkLast.Z)); }
+            if (_hud.Count > 0) { b.Append("\nH"); foreach (long id in _hud) b.Append('|').Append(id); }
             Storage = b.ToString(); _depDirty = false;
         }
 
@@ -187,13 +296,17 @@ namespace ScriptingClass
             _time += Runtime.TimeSinceLastRun.TotalSeconds;
             if (!string.IsNullOrEmpty(arg)) Command(arg.Trim().ToLower());
             bool sec = _run % 6 == 0;
-            if (_run % 360 == 0) { Refresh(); if (_depDirty) Save(); }   // a rebuilt ship is picked up within a minute
+            // A rebuilt ship is picked up within a minute. Not while the repair module is going through the blocks.
+            if (_run % 360 == 0) _refDue = true;
+            if (_refDue && _fxAt < 0 && _fxAtMade < 0) { _refDue = false; Refresh(); if (_depDirty) Save(); }
             Dock();
+            Mail();
             if (DockAsk) DockAskTick();
             if (sec) { Measure(); CountCargo(); DepositTick(); GenTick(); EngineTick(); DrillStop(); }
             if (_docked) DockTick(sec);
             StoneTick(sec);
-            if (sec) Show();
+            RepairTick();
+            if (sec) { HudTick(); Show(); }
             _msSum += Runtime.LastRunTimeMs; _msN++;
             if (_msN >= 60) { _msAvg = _msSum / _msN; _msSum = 0; _msN = 0; }
         }
@@ -235,19 +348,32 @@ namespace ScriptingClass
         {
             _tmp.Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
-            _thr.Clear(); _gyros.Clear(); _pits.Clear(); _drills.Clear(); _boxes.Clear(); _cons.Clear(); _bats.Clear(); _tanks.Clear(); _gens.Clear(); _engs.Clear(); _guns.Clear(); _inv.Clear();
-            _pit = null;
+            if (_fxAt >= 0 || _fxAtMade >= 0) { _fxAt = 0; _fxAtMade = -1; _fxNew.Clear(); }   // the repair module was going through the old blocks: from the start
+            _thr.Clear(); _gyros.Clear(); _seats.Clear(); _drills.Clear(); _boxes.Clear(); _myCons.Clear(); _cons.Clear(); _bats.Clear(); _tanks.Clear(); _gens.Clear(); _engs.Clear(); _guns.Clear(); _inv.Clear();
+            _seat = _pit = null; int pitRank = 0; _drillsAll.Clear(); _ants.Clear(); _gyrosAll.Clear();
             for (int i = 0; i < _tmp.Count; i++)
             {
                 var b = _tmp[i];
+                if (b is IMyShipConnector) _cons.Add((IMyShipConnector)b);
+                else if (b is IMyShipDrill) _drillsAll.Add((IMyShipDrill)b);
+                else if (b is IMyRadioAntenna) _ants.Add((IMyRadioAntenna)b);
+                else if (b is IMyGyro) _gyrosAll.Add((IMyGyro)b);
+                var ctl = b as IMyShipController;
+                if (ctl != null && ctl.CanControlShip && ctl.IsFunctional && ctl.CubeGrid == Me.CubeGrid && (_pit == null || ctl.IsMainCockpit)) _pit = ctl;
                 if (Ignored(b)) continue;
                 var pit = b as IMyShipController;
-                if (pit != null && pit.CanControlShip) { _pits.Add(pit); if (_pit == null || pit.IsMainCockpit) _pit = pit; }
+                if (pit != null && pit.CanControlShip)
+                {
+                    _seats.Add(pit);
+                    // One that works, on the grid of this block, the main one first.
+                    int rank = (pit.IsFunctional ? 4 : 0) + (pit.CubeGrid == Me.CubeGrid ? 2 : 0) + (pit.IsMainCockpit ? 1 : 0);
+                    if (_seat == null || rank > pitRank) { _seat = pit; pitRank = rank; }
+                }
                 if (b is IMyThrust) _thr.Add((IMyThrust)b);
                 else if (b is IMyGyro) _gyros.Add((IMyGyro)b);
                 else if (b is IMyShipDrill) _drills.Add((IMyShipDrill)b);
                 else if (b is IMyCargoContainer) _boxes.Add((IMyCargoContainer)b);
-                else if (b is IMyShipConnector) _cons.Add((IMyShipConnector)b);
+                else if (b is IMyShipConnector) _myCons.Add((IMyShipConnector)b);
                 else if (b is IMyBatteryBlock) _bats.Add((IMyBatteryBlock)b);
                 else if (b is IMyGasTank) { if (b.BlockDefinition.SubtypeId.Contains("Hydrogen")) _tanks.Add((IMyGasTank)b); }
                 else if (b is IMyGasGenerator) { if (!b.BlockDefinition.SubtypeId.Contains("Irrigation")) _gens.Add((IMyGasGenerator)b); }
@@ -256,8 +382,8 @@ namespace ScriptingClass
                 if (b.HasInventory && !(b is IMyUserControllableGun) && !(b is IMyPowerProducer) && !(b is IMyGasTank)) _inv.Add(b);
             }
             _missing = "";
-            if (_pit == null) _missing += "BRAK FOTELA\n";
-            if (_cons.Count == 0) _missing += "BRAK KONEKTORA\n";
+            if (_seat == null) _missing += "BRAK FOTELA\n";
+            if (_myCons.Count == 0) _missing += "BRAK KONEKTORA\n";
             if (_tanks.Count == 0) _missing += "BRAK ZBIORNIKA H2\n";
             // Another set of inventories: its ore is not ore that was dug. The count starts again.
             bool same = _inv.Count == _invIds.Count;
@@ -285,21 +411,21 @@ namespace ScriptingClass
         // Somebody at the controls: a seat, a cockpit or a remote control in use.
         bool Manned()
         {
-            for (int i = 0; i < _pits.Count; i++) if (!_pits[i].Closed && _pits[i].IsUnderControl) return true;
+            for (int i = 0; i < _seats.Count; i++) if (!_seats[i].Closed && _seats[i].IsUnderControl) return true;
             return false;
         }
 
         bool Connected()
         {
-            for (int i = 0; i < _cons.Count; i++)
-                if (!_cons[i].Closed && _cons[i].IsFunctional && _cons[i].Status == MyShipConnectorStatus.Connected) return true;
+            for (int i = 0; i < _myCons.Count; i++)
+                if (!_myCons[i].Closed && _myCons[i].IsFunctional && _myCons[i].Status == MyShipConnectorStatus.Connected) return true;
             return false;
         }
 
         void Screens()
         {
             for (int i = 0; i < 6; i++) _scr[i] = null;
-            var p = _pit as IMyTextSurfaceProvider;
+            var p = _seat as IMyTextSurfaceProvider;
             if (!CockpitHud || p == null) return;
             for (int i = 0; i < 6; i++)
             {
@@ -405,9 +531,9 @@ namespace ScriptingClass
             for (int i = 0; i < _gens.Count; i++) if (!_gens[i].Closed && _gens[i].Enabled && _gens[i].IsFunctional) _gensOn++;
 
             _mass = _speed = _stopM = 0;
-            if (_pit == null || _pit.Closed) return;
-            _mass = _pit.CalculateShipMass().PhysicalMass;
-            Vector3D vel = _pit.GetShipVelocities().LinearVelocity;
+            if (_seat == null || _seat.Closed) return;
+            _mass = _seat.CalculateShipMass().PhysicalMass;
+            Vector3D vel = _seat.GetShipVelocities().LinearVelocity;
             _speed = vel.Length();
             if (_speed < 0.5 || _mass <= 0) return;
             // Thrust that can work against the present velocity: the way the ship needs to stop.
@@ -542,6 +668,7 @@ namespace ScriptingClass
             const string B = "[ZLOZA GPS]", E = "[/ZLOZA GPS]";
             var b = new StringBuilder();
             b.Append(B).Append('\n');
+            if (_dkLastOk) b.Append("GPS:Baza (ostatnio):").Append(Whole(_dkLast.X)).Append(':').Append(Whole(_dkLast.Y)).Append(':').Append(Whole(_dkLast.Z)).Append(":#FFF1C875:\n");
             for (int i = 0; i < _deps.Count; i++)
                 b.Append("GPS:").Append(_deps[i].Ore).Append(" #").Append(i + 1).Append(' ').Append(Whole(_deps[i].Kg / 1000)).Append("t:")
                     .Append(Whole(_deps[i].Pos.X)).Append(':').Append(Whole(_deps[i].Pos.Y)).Append(':').Append(Whole(_deps[i].Pos.Z)).Append(":#FF75C9F1:\n");
@@ -568,7 +695,7 @@ namespace ScriptingClass
             // The game cuts Custom Data at 64000 characters without a word.
             if (res.Length > 64000) { _status = "gps: Custom Data za pelne, nic nie zapisane"; return; }
             Me.CustomData = res;
-            _status = "gps: " + _deps.Count + " zloz w Custom Data PB";
+            _status = "gps: " + _deps.Count + " zloz" + (_dkLastOk ? " i baza" : "") + " w Custom Data PB";
         }
 
         // =====================================================================
@@ -638,8 +765,8 @@ namespace ScriptingClass
         void ThrowOut(bool on)
         {
             _throw = on;
-            for (int i = 0; i < _cons.Count; i++)
-                if (!_cons[i].Closed && _cons[i].ThrowOut != (on && _cons[i] == _con)) _cons[i].ThrowOut = on && _cons[i] == _con;
+            for (int i = 0; i < _myCons.Count; i++)
+                if (!_myCons[i].Closed && _myCons[i].ThrowOut != (on && _myCons[i] == _con)) _myCons[i].ThrowOut = on && _myCons[i] == _con;
         }
 
         void StoneTick(bool sec)
@@ -688,10 +815,11 @@ namespace ScriptingClass
 
         void Dock()
         {
-            bool docked = false; _con = null;
-            for (int i = 0; i < _cons.Count; i++)
+            bool docked = false; _con = null; _port = false;
+            for (int i = 0; i < _cons.Count && !_port; i++) _port = !_cons[i].Closed && _cons[i].Status == MyShipConnectorStatus.Connected;
+            for (int i = 0; i < _myCons.Count; i++)
             {
-                var c = _cons[i];
+                var c = _myCons[i];
                 if (c.Closed || !c.IsFunctional) continue;
                 if (_con == null) _con = c;
                 if (c.Status == MyShipConnectorStatus.Connected) { _con = c; docked = true; break; }
@@ -708,8 +836,8 @@ namespace ScriptingClass
         // The radio of the port. The pilot flies; this says what the ship wants and where it is.
         void DockAskTick()
         {
-            // What the base said comes first: leave that was taken back must not be acted on.
-            while (IGC.UnicastListener.HasPendingMessage) DockRadioHear(IGC.UnicastListener.AcceptMessage());
+            // What the base said is read first, in Mail: leave that was taken back must not be acted on.
+            bool hold = _time < _dkHold && !_docked;
             int was = DkBits; long wasPort = _dkPort, wasCon = _dkCon;
             // Let go of the port, as things stood before a command of this run: the ship is in its lane,
             // and that port stays the one of the manoeuvre.
@@ -719,7 +847,7 @@ namespace ScriptingClass
             if (_docked && (!_dkWasDocked || _dkCon != 0 && _con != null && _con.EntityId != _dkCon || portNow != 0 && _dkPort != 0 && portNow != _dkPort && _dkLeave))
             {
                 // Docked anew: what was left of a way out of a port is over, and the connector kept off for it comes back.
-                if (_dkOff) for (int i = 0; i < _cons.Count; i++) if (!_cons[i].Closed && _cons[i].EntityId == _dkCon) _cons[i].Enabled = true;
+                if (_dkOff) for (int i = 0; i < _myCons.Count; i++) if (!_myCons[i].Closed && _myCons[i].EntityId == _dkCon) _myCons[i].Enabled = true;
                 if (_dkLeave) _dkWant = _dkLeave = false;
                 _dkOff = _dkIn = false;
             }
@@ -727,8 +855,22 @@ namespace ScriptingClass
             // The ship is measured from it, and the antenna set.
             bool held = (_dkIn || _dkOff || letGo) && _dkCon != 0 && !_docked;
             IMyShipConnector pick = _con;
-            if (held) { pick = null; for (int i = 0; i < _cons.Count; i++) if (!_cons[i].Closed && _cons[i].EntityId == _dkCon) pick = _cons[i]; }
-            if (pick != null && pick != _dpCon && (held || _docked || _dpCon == null || _dpCon.Closed || !_dpCon.IsFunctional)) { DockRadioStart(pick); _dkMeasure = false; }
+            if (held) { pick = null; for (int i = 0; i < _myCons.Count; i++) if (!_myCons[i].Closed && _myCons[i].EntityId == _dkCon) pick = _myCons[i]; }
+            // A request on its way in: the connector it began with, as long as that one works.
+            else if (_dkWant && _dkCon != 0 && !_docked) for (int i = 0; i < _myCons.Count; i++) if (!_myCons[i].Closed && _myCons[i].IsFunctional && _myCons[i].EntityId == _dkCon) pick = _myCons[i];
+            if (pick != null && pick != _dpCon && (held || _docked || _dpCon == null || _dpCon.Closed || !_dpCon.IsFunctional))
+            {
+                // Another connector on the way in (after a reload: another than the one the request began with): the base knows
+                // a ship by its connector, so what it said was for the old one. The request ends, a command of this run with it.
+                long old = _dpCon != null ? _dpCon.EntityId : _dkWant ? _dkCon : 0;
+                if (old != 0 && old != pick.EntityId) { _dpHeardT = -1e9; _dkHold = _time + 65; }   // the minute counts in a port too: the ship may let go soon
+                if (old != 0 && old != pick.EntityId && !_docked)
+                {
+                    hold = true;
+                    if (_dkWant && !_dkLeave) { _dkWant = false; _dkKey = false; _status = "dok: inny konektor, popros za minute"; }
+                }
+                DockRadioStart(pick); _dkMeasure = false;
+            }
             else if (_dkMeasure && _dpCon != null && !_dpCon.Closed) { DockRadioStart(_dpCon); _dkMeasure = false; }
             bool con = _dpCon != null && !_dpCon.Closed && (!held || _dpCon.EntityId == _dkCon);
             long other = _docked && con && _dpCon.OtherConnector != null ? _dpCon.OtherConnector.EntityId : 0;
@@ -746,12 +888,18 @@ namespace ScriptingClass
             if (_dkLive)
             {
                 _dkP = DockPortNow(); _dkHas = true;
+                // Where the port was when the base said so, not where it is thought to be since. Written down with the next save
+                // once it has moved 20 m, and at once the first time.
+                _dkLast = _dpMsg.Item1.Translation;
+                if (!_dkLastOk) wasPort = -1;
+                if (!_dkLastOk || Vector3D.DistanceSquared(_dkLast, _dkMark) > 400) _depDirty = true;   // _dkMark: what the save holds
+                _dkLastOk = true;
                 // The lane ends 15 m outside the sphere round the base, and is 30 m at least.
                 Vector3D c = _dkP.Translation - DockBall;
                 double b = Vector3D.Dot(c, _dkP.Forward), q = b * b - c.LengthSquared() + DockBallR * DockBallR;
                 _dkLen = Math.Max(30, (q > 0 ? Math.Sqrt(q) - b : 0) + 15);
             }
-            _dkGo = _dkLive && DockGo;
+            _dkGo = _dkLive && DockGo && con && _dpCon.IsFunctional && (!_docked || _dpMsg.Item6.Item4 == _dpCon.EntityId);   // a broken connector does not ask any more: no leave. In a port: only an answer that names this connector as the one standing there
             bool inside = false;
             _dkSeen = _dkHas && con;   // where the connector is against the port is known
             if (_dkSeen)
@@ -762,6 +910,7 @@ namespace ScriptingClass
             }
             // Enters with leave: as things stood before a command of this run.
             if (!_docked && _dkWant && !_dkLeave && _dkGo && inside) _dkIn = true;
+            if (_dkKey && hold && !_dkWant && !_dkIn) { _dkKey = false; _status = "dok: zmiana konektora, popros za " + (_dkHold - _time).ToString("0") + " s"; }
             if (_dkKey)
             {
                 _dkKey = false;
@@ -782,12 +931,12 @@ namespace ScriptingClass
                 if (_dkIn && !letGo && _dkSeen && !inside) _dkIn = false;
                 if (_dkWant && _dkLeave && !_dkIn) { _dkWant = _dkLeave = false; _status = "dok: port wolny"; }
             }
-            if (_dkIn && con && !held) _dkCon = _dpCon.EntityId;
+            if ((_dkIn || _dkWant) && con && !held) _dkCon = _dpCon.EntityId;   // from the start of a request: a reload must find the same one
             // Leaving: the connector of the game pulls back after 4 s, so it is off for the first 6 m.
             // Calling the leave off does not switch it on again: the ship is still at the port.
             bool off = letGo || _dkOff && _dkIn && !_docked && (!_dkSeen || _dkAlong < 6);
             if (off != _dkOff) { if (con) _dpCon.Enabled = !off; _dkOff = off; }
-            if (!_dkIn && !_dkOff && !_docked) _dkCon = 0;
+            if (!_dkIn && !_dkOff && !_docked && !_dkWant) _dkCon = 0;
             _dkWasDocked = _docked;
             // In the lane the base hears of the port the ship is at, also when it has given another one meanwhile.
             long given = _dpPort;
@@ -810,7 +959,9 @@ namespace ScriptingClass
                 if (_dkIn && !_dkSeen) return "brak pomiaru portu: za korytarzem dok zwalnia port";
                 if (DockBack) return "COFNIJ PO OSI";
                 if (_dkLeave) return "odlot: po osi do wylotu";
-                return DockAge > 3 ? "Dok: nie slysze bazy" : DockRadioText();
+                if (_dpCon == null || _dpCon.Closed || !_dpCon.IsFunctional) return "Dok: brak sprawnego konektora";
+                if (DockAge <= 3) { string t = DockRadioText(); return _dkGo ? t : t.Replace(", ZGODA", ", czekam na zgode"); }   // leave only as this script counts it
+                return _dkLastOk && _dpCon != null && !_dpCon.Closed ? "nie slysze bazy, ostatnio " + Far(Vector3D.Distance(_dpCon.GetPosition(), _dkLast)) : "Dok: nie slysze bazy";
             }
         }
 
@@ -1044,6 +1195,7 @@ namespace ScriptingClass
                 if (_h2 >= 0 && _h2 < LowH2) return "MALO H2";
                 if (_batPct >= 0 && _batPct < LowBat) return "SLABA BATERIA";
                 if (_fill >= MaxFill) return "LADOWNIA PELNA";
+                if (_fixText.Length > 0) return _fxList.Count > 0 || _fxGone > 0 ? "USZKODZENIA" : "SPRAWDZ NAPRAWE";   // what and why: the panel of this block
                 return "";
             }
         }
@@ -1060,11 +1212,15 @@ namespace ScriptingClass
 
         void Show()
         {
+            _fixText = FixText();
+            // Without it the module can choose no block, and so would say nothing.
+            if (RepairAsk && (_pit == null || _pit.Closed || !_pit.IsFunctional)) _fixText = "Naprawa: brak sprawnego kokpitu na siatce PB" + (_fixText.Length > 0 ? "\n" + _fixText : "");
             string warn = Warn;
             _sb.Clear();
             _sb.Append("HydroSpaceMiner: ").Append(Title).Append('\n');
             if (warn.Length > 0) _sb.Append(warn).Append('\n');
             if (_status.Length > 0) _sb.Append(_status).Append('\n');
+            if (_fixText.Length > 0) _sb.Append(_fixText).Append('\n');   // near the top: the screen of the block cuts the end off
             if (_docked) _sb.Append(DockLine).Append('\n');
             if (DockBusy) _sb.Append(DockAskText).Append('\n');
             _sb.Append("H2 ").Append(Pct(_h2)).Append(" (").Append((_h2L / 1e6).ToString("0.0")).Append(" ML), bateria ").Append(Pct(_batPct)).Append('\n');
@@ -1084,7 +1240,7 @@ namespace ScriptingClass
             if (_scr[1] != null) HudOne(_scr[1], "IconHydrogen", _h2, H2Color());
             if (_scr[2] != null) HudOne(_scr[2], "IconEnergy", _batPct, BatColor());
             if (_scr[3] != null) HudKeys(_scr[3]);
-            if (_scr[4] != null) { if (DockScreen) HudDock(_scr[4]); else if (DepScreen) HudDeposits(_scr[4]); else HudCargo(_scr[4]); }
+            if (_scr[4] != null) { if (DockScreen) HudDock(_scr[4]); else if (BaseScreen) HudBase(_scr[4]); else if (DepScreen) HudDeposits(_scr[4]); else HudCargo(_scr[4]); }
             if (_scr[5] != null) HudFuel(_scr[5]);
         }
 
@@ -1167,9 +1323,9 @@ namespace ScriptingClass
             {
                 var d = _deps[_near[i]];
                 Box(f, "MyObjectBuilder_Ore/" + d.Ore, x, y, ic, ic, Color.White);
-                if (_pit != null && !_pit.Closed && _nearM[i] > 1)
+                if (_seat != null && !_seat.Closed && _nearM[i] > 1)
                 {
-                    MatrixD m = _pit.WorldMatrix; Vector3D to = (d.Pos - me) / _nearM[i];
+                    MatrixD m = _seat.WorldMatrix; Vector3D to = (d.Pos - me) / _nearM[i];
                     double fw = Vector3D.Dot(to, m.Forward);
                     // Straight ahead: a dot. Otherwise an arrow to turn towards, orange when the place is behind.
                     if (fw > 0.97) Box(f, "Circle", x + pad + ic, y, ic * 0.5f, ic * 0.5f, CGreen);
@@ -1181,7 +1337,39 @@ namespace ScriptingClass
             f.Dispose();
         }
 
-        bool DockScreen { get { return DockBusy && !_docked && _dkSeen; } }
+        // In the lane the port it holds, as last heard, to get out by. Outside it only a port the base speaks of now.
+        bool DockScreen { get { return DockBusy && !_docked && _dkSeen && (_dkIn || _dkLive && _dpCon.IsFunctional); } }
+
+        // Asking, and nothing known of the port but where the base was heard last.
+        bool BaseScreen { get { return _dkWant && !_docked && !DockScreen && !_dkIn && (_dkLastOk || DockAge < 3); } }
+
+        // No port to fly to: out of reach of the radio, or the base has none free. The way to where the base was heard last; it may have moved since.
+        void HudBase(IMyTextSurface s)
+        {
+            RectangleF v; float h;
+            Vector3D at = Here, to = _dkLast - at;
+            double far = to.Length();
+            // What the base says now comes first; where it was is a separate matter.
+            bool heard = DockAge < 3, full = heard && _dpPort == 0;   // it answers; it has no free port
+            var f = Frame(s, full ? "BRAK WOLNEGO PORTU" : heard ? "BRAK KONEKTORA" : "BAZA: NIE SLYSZE", CYellow, 3, out v, out h);
+            float pad = v.Width * 0.03f, ic = h * 0.8f, x = v.X + pad + ic / 2, y = v.Y + h / 2, tx = v.X + pad * 2 + ic, w = v.Right - pad - tx;
+            if (_dkLastOk)
+            {
+                if (_seat != null && !_seat.Closed && far > 1)
+                {
+                    MatrixD m = _seat.WorldMatrix; to /= far;
+                    double fw = Vector3D.Dot(to, m.Forward);
+                    if (fw > 0.97) Box(f, "Circle", x, y, ic * 0.5f, ic * 0.5f, CGreen);
+                    else Box(f, "Triangle", x, y, ic * 0.6f, ic * 0.7f, fw > 0 ? CCyan : COrange, Math.Atan2(Vector3D.Dot(to, m.Right), Vector3D.Dot(to, m.Up)));
+                }
+                Txt(f, s, Far(far), tx, y, w, h * 0.7f, CWhite, TextAlignment.LEFT);
+                Txt(f, s, heard && !full ? "do portu bazy" : "ostatnia znana pozycja bazy", v.X + pad, y + h, v.Width - pad * 2, h * 0.55f, CGray, TextAlignment.LEFT);
+            }
+            y += h * 2;
+            Txt(f, s, full ? "czekam, baza poda port" : heard ? "port jest, statek bez sprawnego konektora" : far < 2000 ? "ponizej 2 km, baza mogla odleciec" : "radio siega 2 km",
+                v.X + pad, y, v.Width - pad * 2, h * 0.55f, CGray, TextAlignment.LEFT);
+            f.Dispose();
+        }
 
         // The way to the port: where to fly (the mouth of the lane, the port once the ship has leave, the mouth again on the
         // way out), how far off the axis of the port the connector is, how far it is turned away, the speed against the port.
@@ -1195,9 +1383,9 @@ namespace ScriptingClass
             var f = Frame(s, back ? "COFNIJ PO OSI" : _dkLeave ? "ODLOT " + Far(far) : !_dkLive ? "NIE SLYSZE BAZY" : (_dkGo ? "PORT: ZGODA " : "PORT: CZEKAJ ") + Far(Vector3D.Distance(at, _dkP.Translation)),
                 back ? CRed : _dkGo ? CGreen : CYellow, 3, out v, out h);
             float pad = v.Width * 0.03f, ic = h * 0.8f, x = v.X + pad + ic / 2, y = v.Y + h / 2, tx = v.X + pad * 2 + ic, w = v.Right - pad - tx;
-            if (_pit != null && !_pit.Closed && far > 1)
+            if (_seat != null && !_seat.Closed && far > 1)
             {
-                MatrixD m = _pit.WorldMatrix; to /= far;
+                MatrixD m = _seat.WorldMatrix; to /= far;
                 double fw = Vector3D.Dot(to, m.Forward);
                 if (fw > 0.97) Box(f, "Circle", x, y, ic * 0.5f, ic * 0.5f, CGreen);
                 else Box(f, "Triangle", x, y, ic * 0.6f, ic * 0.7f, fw > 0 ? CCyan : COrange, Math.Atan2(Vector3D.Dot(to, m.Right), Vector3D.Dot(to, m.Up)));
@@ -1208,7 +1396,7 @@ namespace ScriptingClass
             Txt(f, s, "os " + _dkSide.ToString("0.0") + " m", v.X + pad, y, v.Width * 0.5f - pad * 2, h * 0.65f, _dkSide < 1 ? CGreen : _dkSide < 5 ? CYellow : CWhite, TextAlignment.LEFT);
             Txt(f, s, "kat " + turn.ToString("0") + " st", v.Right - pad, y, v.Width * 0.5f - pad, h * 0.65f, turn < 5 ? CGreen : turn < 20 ? CYellow : CWhite, TextAlignment.RIGHT);
             y += h;
-            double rel = _pit != null && !_pit.Closed ? (_pit.GetShipVelocities().LinearVelocity - DockSpeed).Length() : 0;
+            double rel = _seat != null && !_seat.Closed ? (_seat.GetShipVelocities().LinearVelocity - DockSpeed).Length() : 0;
             bool fast = toPort && _dkAlong < 10 && rel > 0.5;
             Txt(f, s, rel.ToString("0.0") + " m/s" + (fast ? ": WOLNIEJ" : _dkOff ? ", konektor wyl. do 6 m" : " do portu"), v.X + pad, y, v.Width - pad * 2, h * 0.65f, fast ? CRed : CWhite, TextAlignment.LEFT);
             f.Dispose();
