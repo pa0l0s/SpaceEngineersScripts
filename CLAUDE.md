@@ -35,6 +35,16 @@ python tools/pbmin.py src/<Project>/Program.cs
 - **Modules:** a script can be a `partial class Program` in several files. Add the other file to the script's `.csproj` (`<Compile Include="..\Modules\Service.cs" />`) and give it the same copy markers. `pbmin.py` then joins it to the script, with its `CONFIG` block below the main one. The game still gets one script for one PB.
 - To check the minified version compiles: copy the project to a scratch folder, replace the code between the markers with the `.min.cs` content, and build it the same way.
 
+## Blueprint maps
+
+```
+python tools/bpmap.py "<blueprint name>" -o docs/<Name>-map.html --mark "<block>"
+```
+
+- It draws a deck-by-deck HTML map of a blueprint from the local blueprints folder (`%APPDATA%\SpaceEngineers\Blueprints\local`); a path to a `bp.sbc` file works too. Only the first grid is drawn.
+- `--mark` highlights the first block whose name, type or subtype contains the text.
+- Block sizes come from the game's `Content\Data` (`--content` points to another copy). Without it the tool prints a warning and draws every block as a single cell.
+
 ## PB compiler constraints
 
 - **The in-game compiler is C# 6.** A normal `dotnet build` uses a newer language version and accepts syntax the game rejects, which is why the build command above pins `-p:LangVersion=6`.
