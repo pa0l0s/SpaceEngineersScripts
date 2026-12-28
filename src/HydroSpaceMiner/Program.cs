@@ -50,6 +50,10 @@ namespace ScriptingClass
         // Docked: tanks on Stockpile until full, batteries on Recharge one at a time (the other keeps the ship alive).
         static readonly bool DockCharge = true;
         static readonly bool DockRearm = true;  // docked: ammunition from the other ship into the guns
+        // Docked with nobody at the controls: thrusters and gyroscopes off, so they do not work against the ship
+        // that carries the miner. They come back on when a pilot takes a seat or the connector lets go.
+        // A block with Ignore in its name is left alone.
+        static readonly bool DockQuiet = true;
         const double LowH2 = 0.2, LowBat = 0.2; // warnings on the screens
         // Deposit bookmarks: the place where an ore came into the cargo is kept (stone is not). Shown on the cargo
         // screen while not drilling. "gps" writes them to the Custom Data of this block, "usun 3" deletes number 3.
@@ -66,6 +70,8 @@ namespace ScriptingClass
         IMyShipConnector _con;
         readonly List<IMyTerminalBlock> _tmp = new List<IMyTerminalBlock>();
         readonly List<IMyThrust> _thr = new List<IMyThrust>();
+        readonly List<IMyGyro> _gyros = new List<IMyGyro>();
+        readonly List<IMyShipController> _pits = new List<IMyShipController>();
         readonly List<IMyShipDrill> _drills = new List<IMyShipDrill>();
         readonly List<IMyCargoContainer> _boxes = new List<IMyCargoContainer>();
         readonly List<IMyCargoContainer> _dst = new List<IMyCargoContainer>();
@@ -93,7 +99,7 @@ namespace ScriptingClass
         readonly List<double> _kindKg = new List<double>();
 
         bool _dump = DumpStone, _auto = AutoUnload;
-        bool _genOn, _engOn, _docked, _wasDocked, _throw, _stock, _noGas, _noPow, _empty;
+        bool _genOn, _engOn, _docked, _wasDocked, _quiet, _throw, _stock, _noGas, _noPow, _empty;
         double _dumpKg, _dumpT, _dumpHold = -1, _gasT, _gasLast, _powT;
         int _gunNo;
         IMyBatteryBlock _chg;
@@ -127,6 +133,7 @@ namespace ScriptingClass
             bool known = a.Length >= 2 && a[0] == Sig;
             if (a.Length >= 2 && a[1].Length >= 3) { _dump = a[1][0] == '1'; _auto = a[1][1] == '1'; _wasDocked = a[1][2] == '1'; }
             if (a.Length >= 2 && a[1].Length >= 5) { _genOn = a[1][3] == '1'; _engOn = a[1][4] == '1'; }
+            if (a.Length >= 2 && a[1].Length >= 6) _quiet = a[1][5] == '1';
             for (int i = 2; i < a.Length; i++)
             {
                 string[] z = a[i].Split('|'); double x, y, w, kg;
@@ -143,7 +150,7 @@ namespace ScriptingClass
         public void Save()
         {
             var b = new StringBuilder();
-            b.Append(Sig).Append('\n').Append(_dump ? '1' : '0').Append(_auto ? '1' : '0').Append(_docked ? '1' : '0').Append(_genOn ? '1' : '0').Append(_engOn ? '1' : '0');
+            b.Append(Sig).Append('\n').Append(_dump ? '1' : '0').Append(_auto ? '1' : '0').Append(_docked ? '1' : '0').Append(_genOn ? '1' : '0').Append(_engOn ? '1' : '0').Append(_quiet ? '1' : '0');
             // Whole meters and kilograms: no decimal mark, so the language of the computer does not matter.
             for (int i = 0; i < _deps.Count; i++)
                 b.Append("\nZ|").Append(_deps[i].Ore).Append('|').Append(Whole(_deps[i].Pos.X)).Append('|').Append(Whole(_deps[i].Pos.Y)).Append('|')
@@ -203,15 +210,16 @@ namespace ScriptingClass
         {
             _tmp.Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
-            _thr.Clear(); _drills.Clear(); _boxes.Clear(); _cons.Clear(); _bats.Clear(); _tanks.Clear(); _gens.Clear(); _engs.Clear(); _guns.Clear(); _inv.Clear();
+            _thr.Clear(); _gyros.Clear(); _pits.Clear(); _drills.Clear(); _boxes.Clear(); _cons.Clear(); _bats.Clear(); _tanks.Clear(); _gens.Clear(); _engs.Clear(); _guns.Clear(); _inv.Clear();
             _pit = null;
             for (int i = 0; i < _tmp.Count; i++)
             {
                 var b = _tmp[i];
                 if (Ignored(b)) continue;
                 var pit = b as IMyShipController;
-                if (pit != null && pit.CanControlShip && (_pit == null || pit.IsMainCockpit)) _pit = pit;
+                if (pit != null && pit.CanControlShip) { _pits.Add(pit); if (_pit == null || pit.IsMainCockpit) _pit = pit; }
                 if (b is IMyThrust) _thr.Add((IMyThrust)b);
+                else if (b is IMyGyro) _gyros.Add((IMyGyro)b);
                 else if (b is IMyShipDrill) _drills.Add((IMyShipDrill)b);
                 else if (b is IMyCargoContainer) _boxes.Add((IMyCargoContainer)b);
                 else if (b is IMyShipConnector) _cons.Add((IMyShipConnector)b);
@@ -235,7 +243,31 @@ namespace ScriptingClass
                 for (int i = 0; i < _inv.Count; i++) _invIds.Add(_inv[i].EntityId);
                 CountCargo(); OreBase();
             }
+            if (_docked && DockQuiet && !Manned()) Drive(false);   // a block built in the port
             Screens();
+        }
+
+        // Thrusters and gyroscopes, all at once: off in the port, on again when the ship is free.
+        // _quiet is kept in Storage: what the script switched off it also switches on, whatever DockQuiet says by then.
+        void Drive(bool on)
+        {
+            for (int i = 0; i < _thr.Count; i++) if (!_thr[i].Closed && !Ignored(_thr[i]) && _thr[i].Enabled != on) _thr[i].Enabled = on;
+            for (int i = 0; i < _gyros.Count; i++) if (!_gyros[i].Closed && !Ignored(_gyros[i]) && _gyros[i].Enabled != on) _gyros[i].Enabled = on;
+            _quiet = !on;
+        }
+
+        // Somebody at the controls: a seat, a cockpit or a remote control in use.
+        bool Manned()
+        {
+            for (int i = 0; i < _pits.Count; i++) if (!_pits[i].Closed && _pits[i].IsUnderControl) return true;
+            return false;
+        }
+
+        bool Connected()
+        {
+            for (int i = 0; i < _cons.Count; i++)
+                if (!_cons[i].Closed && _cons[i].IsFunctional && _cons[i].Status == MyShipConnectorStatus.Connected) return true;
+            return false;
         }
 
         void Screens()
@@ -255,6 +287,8 @@ namespace ScriptingClass
         // What the blocks really took is read back: the game cuts a value that is out of range.
         void Setup()
         {
+            bool port = DockQuiet && Connected() && !Manned();   // in the port, with nobody aboard, the thrusters and gyroscopes stay off
+            if (port) _quiet = true;
             _sb.Clear();
             _sb.Append("Setup:\n");
             for (int i = 0; i < _tmp.Count; i++)
@@ -303,9 +337,9 @@ namespace ScriptingClass
                 var dr = b as IMyShipDrill;
                 if (dr != null) dr.UseConveyorSystem = true;
                 var th = b as IMyThrust;
-                if (th != null) { th.Enabled = true; th.ThrustOverride = 0; }
+                if (th != null) { th.Enabled = !port; th.ThrustOverride = 0; }
                 var gy = b as IMyGyro;
-                if (gy != null) { gy.Enabled = true; gy.GyroOverride = false; gy.GyroPower = 1; }
+                if (gy != null) { gy.Enabled = !port; gy.GyroOverride = false; gy.GyroPower = 1; }
             }
             _throw = false;
             _sb.Append("wiertla ").Append(_drills.Count).Append(", zbiorniki ").Append(_tanks.Count).Append(", generatory ").Append(_gens.Count)
@@ -637,8 +671,10 @@ namespace ScriptingClass
                 if (c.Status == MyShipConnectorStatus.Connected) { _con = c; docked = true; break; }
             }
             if (docked && !_docked) { _docked = true; DockBegin(); }
-            else if (!docked && (_docked || _wasDocked)) { _docked = false; DockEnd(); }
+            else if (!docked && (_docked || _wasDocked || _quiet)) { _docked = false; DockEnd(); }   // _quiet: setup in the port, let go before this ran
             _wasDocked = false;
+            // The pilot takes a seat in the port: the drive is theirs. They leave: it goes quiet again.
+            if (_docked && DockQuiet && Manned() == _quiet) { Drive(_quiet); Save(); }
         }
 
         void DockBegin()
@@ -647,6 +683,7 @@ namespace ScriptingClass
             _dst.Clear();
             if (o != null) GridTerminalSystem.GetBlocksOfType(_dst, b => b.IsSameConstructAs(o) && !Ignored(b));
             Drills(false); ThrowOut(false);
+            if (DockQuiet) { if (!Manned()) Drive(false); } else if (_quiet) Drive(true);   // the switch was turned off in the port
             Measure(); CountCargo();
             _empty = _noGas = _noPow = false; _gunNo = 0; _chg = null;
             // A reload may have left one on Recharge: with a second one chosen now, nothing would power the ship.
@@ -665,6 +702,7 @@ namespace ScriptingClass
         void DockEnd()
         {
             Stock(false);
+            if (_quiet) Drive(true);
             for (int i = 0; i < _bats.Count; i++) if (!_bats[i].Closed && _bats[i].ChargeMode != ChargeMode.Auto) _bats[i].ChargeMode = ChargeMode.Auto;
             _chg = null; _dock = ""; _status = "odlaczony";
             CountCargo(); OreBase();   // what the port gave in the last second is not ore that was dug

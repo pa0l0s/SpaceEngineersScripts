@@ -44,6 +44,7 @@ Droga hamowania liczy się z obecnej prędkości, masy i ciągu silników, któr
 - **Wiertła:** wyłącza, gdy kontenery i wiertła są zapełnione w 95%. Dotyczy wierteł włączonych przez On/Off. Wiercenia przyciskiem myszy skrypt nie widzi i nie zatrzyma; wtedy zostaje ostrzeżenie LADOWNIA PELNA na ekranie.
 - **Kamień** (po `kamien`): poza portem przenosi kamień do konektora i włącza Throw Out. Rudę, która trafi do konektora, najpierw odkłada z powrotem. Gdy kamień nie ubywa przez 20 s, robi 60 s przerwy.
 - **Port** (konektor połączony z innym statkiem lub stacją):
+  - gdy nikt nie siedzi za sterami, silniki i żyroskopy są wyłączane, żeby nie walczyły z manewrami statku, do którego miner jest przypięty; włączają się z powrotem, gdy pilot wsiądzie albo konektor zostanie rozłączony, a po wyjściu pilota w porcie znów gasną (`DockQuiet`; blok z `Ignore` w nazwie zostaje nietknięty),
   - ruda i sztabki idą do kontenerów drugiej strony; na pokładzie zostaje 20 t lodu; stos, którego port nie przyjął, jest pomijany i reszta idzie dalej,
   - amunicja z kontenerów portu trafia do działek,
   - zbiorniki idą na Stockpile do 99%; jeśli wodór nie rośnie przez 15 s, Stockpile jest zdejmowany ("port nie daje H2") i ruszają własne generatory,
@@ -78,13 +79,13 @@ Setup robi się raz po wklejeniu skryptu, ponownie po zmianie wartości radia, d
 | Wieżyczka | włączona, zasięg 800 m, strzela do wrogów: postaci, meteorów, rakiet, statków, stacji; neutralnych pomija |
 | Baterie, zbiorniki | włączone, Auto i bez Stockpile (poza portem) |
 | Konektor | włączony, Throw Out i Collect All wyłączone |
-| Silniki, żyroskopy | włączone, override zdjęty |
+| Silniki, żyroskopy | override zdjęty; włączone, a w porcie bez pilota wyłączone (`DockQuiet`) |
 
 Raport z setupu (z wartościami odczytanymi z bloków) jest w panelu informacji PB.
 
 ## Konfiguracja
 
-Blok `CONFIG` na górze skryptu: zasięgi, progi generatorów (`GenOnPct`, `GenOffPct`) i silników (`EngOnPct`, `EngOffPct`, `EngMinH2`), próg ładowni (`MaxFill`), kamień (`DumpStone`, `DumpMinKg`), port (`AutoUnload`, `UnloadStone`, `IceKeepKg`, `DockCharge`, `DockRearm`), zakładki złóż (`DepositMarks`, `DepositMinKg`, `DepositMergeM`, `DepositMax`), ostrzeżenia (`LowH2`, `LowBat`), numery ekranów (`ScreenNo`, `-1` wyłącza ekran).
+Blok `CONFIG` na górze skryptu: zasięgi, progi generatorów (`GenOnPct`, `GenOffPct`) i silników (`EngOnPct`, `EngOffPct`, `EngMinH2`), próg ładowni (`MaxFill`), kamień (`DumpStone`, `DumpMinKg`), port (`AutoUnload`, `UnloadStone`, `IceKeepKg`, `DockCharge`, `DockRearm`, `DockQuiet`), zakładki złóż (`DepositMarks`, `DepositMinKg`, `DepositMergeM`, `DepositMax`), ostrzeżenia (`LowH2`, `LowBat`), numery ekranów (`ScreenNo`, `-1` wyłącza ekran).
 
 `GenControl = false` i `EngineControl = false` oddają generatory i silniki H2 w Twoje ręce.
 
