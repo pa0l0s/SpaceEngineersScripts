@@ -12,14 +12,14 @@ using VRageMath;
 
 namespace ScriptingClass
 {
-    public class Program : MyGridProgram
+    public partial class Program : MyGridProgram
     {
         /// Copy code from here
         // HydroSpaceMiner - housekeeping of the space miner "Hydro Space Miner". The pilot flies and drills.
         // The script: sets the blocks up, runs the O2/H2 generators and the hydrogen engines, stops the drills
         // when the cargo is full, throws the stone out, and at a station unloads, refuels, recharges and rearms.
         // Docs: src/HydroSpaceMiner/README.md. Paste-ready copy: tools/pbmin.py.
-        // Arguments: setup, kamien, rozladuj, stop, refresh, gps, usun <nr>.
+        // Arguments: setup, kamien, rozladuj, stop, refresh, gps, usun <nr>, dok.
 
         // ------- CONFIG -------
         // Block setup. Done once after the script is pasted, again when a value below changes, and on "setup".
@@ -54,6 +54,9 @@ namespace ScriptingClass
         // that carries the miner. They come back on when a pilot takes a seat or the connector lets go.
         // A block with Ignore in its name is left alone.
         static readonly bool DockQuiet = true;
+        // Radio of the port of PaoloStartShip (src/Modules/DockRadio.cs): argument "dok" asks the base for a free
+        // connector, or for leave to undock. The pilot flies; the cargo screen shows the way. It keeps the antenna on.
+        static readonly bool DockAsk = true;
         const double LowH2 = 0.2, LowBat = 0.2; // warnings on the screens
         // Deposit bookmarks: the place where an ore came into the cargo is kept (stone is not). Shown on the cargo
         // screen while not drilling. "gps" writes them to the Custom Data of this block, "usun 3" deletes number 3.
@@ -104,6 +107,12 @@ namespace ScriptingClass
         int _gunNo;
         IMyBatteryBlock _chg;
         string _dock = "";
+        // Radio of the port. _dkIn: the ship holds the lane in front of the port, from the moment it enters with leave
+        // (or lets go of the port) until its connector is out of the lane, whatever the radio says meanwhile.
+        bool _dkWant, _dkLeave, _dkIn, _dkOff, _dkKey, _dkHas, _dkSeen, _dkLive, _dkGo, _dkMeasure, _dkWasDocked;
+        long _dkPort, _dkCon;                       // the port of this manoeuvre and the connector of the ship in it; kept while it is in the lane
+        MatrixD _dkP;                               // its face, as last heard
+        double _dkLen = 30, _dkAlong, _dkSide;      // m: the lane, the connector along and off its axis
 
         class Dep { public string Ore; public Vector3D Pos; public double Kg; }
         readonly List<Dep> _deps = new List<Dep>();
@@ -137,11 +146,24 @@ namespace ScriptingClass
             for (int i = 2; i < a.Length; i++)
             {
                 string[] z = a[i].Split('|'); double x, y, w, kg;
+                if (z.Length >= 2 && z[0] == "D")
+                {
+                    DockRadioLoad(z[1]); int bits;
+                    if (z.Length == 5 && int.TryParse(z[2], out bits) && long.TryParse(z[3], out _dkPort) && long.TryParse(z[4], out _dkCon))
+                    { _dkWant = (bits & 1) != 0; _dkLeave = (bits & 2) != 0; _dkIn = (bits & 4) != 0; _dkOff = (bits & 8) != 0; }
+                }
                 if (z.Length == 6 && z[0] == "Z" && z[1].Length > 0 && double.TryParse(z[2], out x) && double.TryParse(z[3], out y) && double.TryParse(z[4], out w)
                     && double.TryParse(z[5], out kg) && _deps.Count < DepositMax)
                     _deps.Add(new Dep { Ore = z[1], Pos = new Vector3D(x, y, w), Kg = kg });
             }
             Refresh();
+            _dkWasDocked = _wasDocked;   // a request to leave was on: letting go before the first run still counts
+            if (!DockAsk)
+            {
+                // The radio of the port was switched off in the script: nothing is asked, and a connector it had switched off comes back.
+                if (_dkOff) for (int i = 0; i < _cons.Count; i++) if (!_cons[i].Closed && _cons[i].EntityId == _dkCon) _cons[i].Enabled = true;
+                _dkWant = _dkLeave = _dkIn = _dkOff = false; _dkPort = _dkCon = 0;
+            }
             ThrowOut(false);   // the game keeps Throw Out over a reload; an open connector would throw ore
             if (!known) { Setup(); Save(); }
             Measure(); CountCargo(); OreBase();
@@ -155,6 +177,7 @@ namespace ScriptingClass
             for (int i = 0; i < _deps.Count; i++)
                 b.Append("\nZ|").Append(_deps[i].Ore).Append('|').Append(Whole(_deps[i].Pos.X)).Append('|').Append(Whole(_deps[i].Pos.Y)).Append('|')
                     .Append(Whole(_deps[i].Pos.Z)).Append('|').Append(Whole(_deps[i].Kg));
+            if (DockAsk) b.Append("\nD|").Append(DockRadioSave()).Append('|').Append(DkBits).Append('|').Append(_dkPort).Append('|').Append(_dkCon);
             Storage = b.ToString(); _depDirty = false;
         }
 
@@ -166,6 +189,7 @@ namespace ScriptingClass
             bool sec = _run % 6 == 0;
             if (_run % 360 == 0) { Refresh(); if (_depDirty) Save(); }   // a rebuilt ship is picked up within a minute
             Dock();
+            if (DockAsk) DockAskTick();
             if (sec) { Measure(); CountCargo(); DepositTick(); GenTick(); EngineTick(); DrillStop(); }
             if (_docked) DockTick(sec);
             StoneTick(sec);
@@ -182,6 +206,7 @@ namespace ScriptingClass
             else if (arg == "stop") { Drills(false); ThrowOut(false); _dumpHold = _time + 60; _status = "stop: wiertla i wyrzut wylaczone"; }
             else if (arg == "refresh") { Refresh(); _status = "bloki odswiezone"; }
             else if (arg == "gps") GpsOut();
+            else if (arg == "dok") { if (DockAsk) _dkKey = true; else _status = "dok: wylaczone (DockAsk)"; }   // docked or not is read first
             else if (arg.StartsWith("usun"))
             {
                 int n;
@@ -243,6 +268,7 @@ namespace ScriptingClass
                 for (int i = 0; i < _inv.Count; i++) _invIds.Add(_inv[i].EntityId);
                 CountCargo(); OreBase();
             }
+            _dkMeasure = true;   // the size of the ship goes to the base
             if (_docked && DockQuiet && !Manned()) Drive(false);   // a block built in the port
             Screens();
         }
@@ -333,7 +359,7 @@ namespace ScriptingClass
                 var gen = b as IMyGasGenerator;
                 if (gen != null) { gen.UseConveyorSystem = true; gen.AutoRefill = true; }
                 var con = b as IMyShipConnector;
-                if (con != null) { con.Enabled = true; con.ThrowOut = false; con.CollectAll = false; }
+                if (con != null) { if (!_dkOff || con.EntityId != _dkCon) con.Enabled = true; con.ThrowOut = false; con.CollectAll = false; }   // not the one kept off on the way out of a port
                 var dr = b as IMyShipDrill;
                 if (dr != null) dr.UseConveyorSystem = true;
                 var th = b as IMyThrust;
@@ -341,7 +367,7 @@ namespace ScriptingClass
                 var gy = b as IMyGyro;
                 if (gy != null) { gy.Enabled = !port; gy.GyroOverride = false; gy.GyroPower = 1; }
             }
-            _throw = false;
+            _throw = false; _dkMeasure = true;   // the radio of the port puts the antenna back
             _sb.Append("wiertla ").Append(_drills.Count).Append(", zbiorniki ").Append(_tanks.Count).Append(", generatory ").Append(_gens.Count)
                 .Append(", silniki H2 ").Append(_engs.Count).Append(", baterie ").Append(_bats.Count).Append('\n');
             _setupRep = _sb.ToString();
@@ -677,6 +703,117 @@ namespace ScriptingClass
             if (_docked && DockQuiet && Manned() == _quiet) { Drive(_quiet); Save(); }
         }
 
+        int DkBits { get { return (_dkWant ? 1 : 0) + (_dkLeave ? 2 : 0) + (_dkIn ? 4 : 0) + (_dkOff ? 8 : 0); } }
+
+        // The radio of the port. The pilot flies; this says what the ship wants and where it is.
+        void DockAskTick()
+        {
+            // What the base said comes first: leave that was taken back must not be acted on.
+            while (IGC.UnicastListener.HasPendingMessage) DockRadioHear(IGC.UnicastListener.AcceptMessage());
+            int was = DkBits; long wasPort = _dkPort, wasCon = _dkCon;
+            // Let go of the port, as things stood before a command of this run: the ship is in its lane,
+            // and that port stays the one of the manoeuvre.
+            bool letGo = !_docked && _dkWasDocked && _dkWant && _dkLeave;
+            // Another connector or another port than the one kept, with no run in between that saw the ship free: docked anew as well.
+            long portNow = _docked && _con != null && _con.OtherConnector != null ? _con.OtherConnector.EntityId : 0;
+            if (_docked && (!_dkWasDocked || _dkCon != 0 && _con != null && _con.EntityId != _dkCon || portNow != 0 && _dkPort != 0 && portNow != _dkPort && _dkLeave))
+            {
+                // Docked anew: what was left of a way out of a port is over, and the connector kept off for it comes back.
+                if (_dkOff) for (int i = 0; i < _cons.Count; i++) if (!_cons[i].Closed && _cons[i].EntityId == _dkCon) _cons[i].Enabled = true;
+                if (_dkLeave) _dkWant = _dkLeave = false;
+                _dkOff = _dkIn = false;
+            }
+            // The connector the base has to know: the one that docks, and in the lane the one that entered it.
+            // The ship is measured from it, and the antenna set.
+            bool held = (_dkIn || _dkOff || letGo) && _dkCon != 0 && !_docked;
+            IMyShipConnector pick = _con;
+            if (held) { pick = null; for (int i = 0; i < _cons.Count; i++) if (!_cons[i].Closed && _cons[i].EntityId == _dkCon) pick = _cons[i]; }
+            if (pick != null && pick != _dpCon && (held || _docked || _dpCon == null || _dpCon.Closed || !_dpCon.IsFunctional)) { DockRadioStart(pick); _dkMeasure = false; }
+            else if (_dkMeasure && _dpCon != null && !_dpCon.Closed) { DockRadioStart(_dpCon); _dkMeasure = false; }
+            bool con = _dpCon != null && !_dpCon.Closed && (!held || _dpCon.EntityId == _dkCon);
+            long other = _docked && con && _dpCon.OtherConnector != null ? _dpCon.OtherConnector.EntityId : 0;
+            if (_docked && con) _dkCon = _dpCon.EntityId;   // the one a way out starts from
+            if (letGo) _dkIn = true;
+            bool fresh = DockHasPort, mine = other == _dkPort || _dkPort == 0;
+            if (_docked)
+            {
+                _dkIn = false;
+                if (other != 0 && other != _dkPort) { _dkPort = other; _dkHas = false; }
+            }
+            else if (!_dkIn && fresh && _dpPort != _dkPort) { _dkPort = _dpPort; _dkHas = false; }
+            // Only an answer about this very port counts: in the port the one the ship stands in, in the lane the one it entered.
+            _dkLive = fresh && _dkPort != 0 && _dpPort == _dkPort;
+            if (_dkLive)
+            {
+                _dkP = DockPortNow(); _dkHas = true;
+                // The lane ends 15 m outside the sphere round the base, and is 30 m at least.
+                Vector3D c = _dkP.Translation - DockBall;
+                double b = Vector3D.Dot(c, _dkP.Forward), q = b * b - c.LengthSquared() + DockBallR * DockBallR;
+                _dkLen = Math.Max(30, (q > 0 ? Math.Sqrt(q) - b : 0) + 15);
+            }
+            _dkGo = _dkLive && DockGo;
+            bool inside = false;
+            _dkSeen = _dkHas && con;   // where the connector is against the port is known
+            if (_dkSeen)
+            {
+                Vector3D d = _dpCon.GetPosition() - _dkP.Translation;
+                _dkAlong = Vector3D.Dot(d, _dkP.Forward); _dkSide = (d - _dkP.Forward * _dkAlong).Length();
+                inside = _dkAlong > -3 && _dkAlong < _dkLen && _dkSide < 10;
+            }
+            // Enters with leave: as things stood before a command of this run.
+            if (!_docked && _dkWant && !_dkLeave && _dkGo && inside) _dkIn = true;
+            if (_dkKey)
+            {
+                _dkKey = false;
+                // In the lane, and where it ends cannot be measured (no word about its port since a reload, the connector is gone):
+                // the pilot says he is out.
+                if (_dkIn && !_docked && !letGo && !_dkSeen) { _dkIn = _dkWant = _dkLeave = false; _status = "dok: port zwolniony"; }
+                else
+                {
+                    _dkWant = !_dkWant; _dkLeave = _dkWant && _docked;
+                    _status = !_dkWant ? "dok: odwolane" : _dkLeave ? "dok: prosze o zgode na odlot" : "dok: prosze o port";
+                }
+            }
+            // Standing in a port: nothing to ask for. Asking on would hold up the others.
+            if (_docked && _dkWant && !_dkLeave) { _dkWant = false; _status = mine ? "dok: w porcie" : "dok: w innym porcie niz przydzielony"; }
+            if (!_docked)
+            {
+                // Free only when the connector is seen out of the lane. Silence alone does not free it: the base may still hear the ship.
+                if (_dkIn && !letGo && _dkSeen && !inside) _dkIn = false;
+                if (_dkWant && _dkLeave && !_dkIn) { _dkWant = _dkLeave = false; _status = "dok: port wolny"; }
+            }
+            if (_dkIn && con && !held) _dkCon = _dpCon.EntityId;
+            // Leaving: the connector of the game pulls back after 4 s, so it is off for the first 6 m.
+            // Calling the leave off does not switch it on again: the ship is still at the port.
+            bool off = letGo || _dkOff && _dkIn && !_docked && (!_dkSeen || _dkAlong < 6);
+            if (off != _dkOff) { if (con) _dpCon.Enabled = !off; _dkOff = off; }
+            if (!_dkIn && !_dkOff && !_docked) _dkCon = 0;
+            _dkWasDocked = _docked;
+            // In the lane the base hears of the port the ship is at, also when it has given another one meanwhile.
+            long given = _dpPort;
+            if (_dkIn && _dkPort != 0) _dpPort = _dkPort;
+            DockRadioTick(_dkWant, _dkIn, false);
+            _dpPort = given;
+            if (DkBits != was || _dkPort != wasPort || _dkCon != wasCon) Save();
+        }
+
+        bool DockBusy { get { return _dkWant || _dkIn; } }
+        // In the lane without leave (it was taken back, the radio is gone, the base gave another port, the pilot called it off).
+        bool DockBack { get { return _dkIn && !_docked && !(_dkWant && (_dkLeave || _dkGo)); } }
+
+        // One line of what the port says.
+        string DockAskText
+        {
+            get
+            {
+                if (_docked) return DockAge > 3 ? "odlot: nie slysze bazy" : !_dkLive ? "odlot: czekam na odpowiedz o tym porcie" : _dkGo ? "ODLOT: ZGODA, odepnij" : "odlot: czekam na zgode";
+                if (_dkIn && !_dkSeen) return "brak pomiaru portu: za korytarzem dok zwalnia port";
+                if (DockBack) return "COFNIJ PO OSI";
+                if (_dkLeave) return "odlot: po osi do wylotu";
+                return DockAge > 3 ? "Dok: nie slysze bazy" : DockRadioText();
+            }
+        }
+
         void DockBegin()
         {
             var o = _con.OtherConnector;
@@ -929,6 +1066,7 @@ namespace ScriptingClass
             if (warn.Length > 0) _sb.Append(warn).Append('\n');
             if (_status.Length > 0) _sb.Append(_status).Append('\n');
             if (_docked) _sb.Append(DockLine).Append('\n');
+            if (DockBusy) _sb.Append(DockAskText).Append('\n');
             _sb.Append("H2 ").Append(Pct(_h2)).Append(" (").Append((_h2L / 1e6).ToString("0.0")).Append(" ML), bateria ").Append(Pct(_batPct)).Append('\n');
             _sb.Append("Ladownia ").Append(Pct(_fill)).Append(", ladunek ").Append(Tons(_oreKg)).Append(", kamien ").Append(Tons(_stoneKg)).Append(_dump ? ": wyrzucam\n" : ": zabieram\n");
             _sb.Append("Lod ").Append(Tons(_ice)).Append(", generatory ").Append(_gensOn).Append('/').Append(_gens.Count).Append(", silniki H2 ").Append(_engOn ? "wl " : "wyl ").Append(_engMW.ToString("0.0")).Append(" MW\n");
@@ -946,7 +1084,7 @@ namespace ScriptingClass
             if (_scr[1] != null) HudOne(_scr[1], "IconHydrogen", _h2, H2Color());
             if (_scr[2] != null) HudOne(_scr[2], "IconEnergy", _batPct, BatColor());
             if (_scr[3] != null) HudKeys(_scr[3]);
-            if (_scr[4] != null) { if (DepScreen) HudDeposits(_scr[4]); else HudCargo(_scr[4]); }
+            if (_scr[4] != null) { if (DockScreen) HudDock(_scr[4]); else if (DepScreen) HudDeposits(_scr[4]); else HudCargo(_scr[4]); }
             if (_scr[5] != null) HudFuel(_scr[5]);
         }
 
@@ -971,8 +1109,8 @@ namespace ScriptingClass
             RectangleF v; float h;
             var f = Frame(s, Title, warn.Length > 0 ? CRed : ModeColor(), 3, out v, out h);
             float pad = v.Width * 0.04f, ic = h * 0.75f, y = v.Y + h / 2, half = v.Width / 2;
-            string msg = warn.Length > 0 ? warn : _docked ? DockLine : _status;
-            Txt(f, s, msg, v.Center.X, y, v.Width * 0.94f, h * 0.6f, warn.Length > 0 ? CRed : CWhite, TextAlignment.CENTER);
+            string msg = DockBusy ? DockAskText : warn.Length > 0 ? warn : _docked ? DockLine : _status;
+            Txt(f, s, msg, v.Center.X, y, v.Width * 0.94f, h * 0.6f, DockBusy ? (DockBack ? CRed : _dkGo ? CGreen : CYellow) : warn.Length > 0 ? CRed : CWhite, TextAlignment.CENTER);
             y += h;
             CrateIcon(f, v.X + pad + ic / 2, y, ic);
             Txt(f, s, Pct(_fill), v.X + pad * 1.5f + ic, y, half - ic - pad * 2, h * 0.75f, Lvl(1 - _fill, 0.2, 1 - MaxFill), TextAlignment.LEFT);
@@ -1040,6 +1178,39 @@ namespace ScriptingClass
                 Txt(f, s, "#" + (_near[i] + 1) + " " + Far(_nearM[i]), tx, y, w * 0.62f, h * 0.65f, CWhite, TextAlignment.LEFT);
                 Txt(f, s, Tons(d.Kg), v.Right - pad, y, w * 0.35f, h * 0.6f, CGray, TextAlignment.RIGHT);
             }
+            f.Dispose();
+        }
+
+        bool DockScreen { get { return DockBusy && !_docked && _dkSeen; } }
+
+        // The way to the port: where to fly (the mouth of the lane, the port once the ship has leave, the mouth again on the
+        // way out), how far off the axis of the port the connector is, how far it is turned away, the speed against the port.
+        void HudDock(IMyTextSurface s)
+        {
+            RectangleF v; float h;
+            Vector3D at = _dpCon.GetPosition();
+            bool back = DockBack, toPort = _dkIn && !back && !_dkLeave;
+            Vector3D aim = toPort ? _dkP.Translation : _dkP.Translation + _dkP.Forward * _dkLen, to = aim - at;
+            double far = to.Length();
+            var f = Frame(s, back ? "COFNIJ PO OSI" : _dkLeave ? "ODLOT " + Far(far) : !_dkLive ? "NIE SLYSZE BAZY" : (_dkGo ? "PORT: ZGODA " : "PORT: CZEKAJ ") + Far(Vector3D.Distance(at, _dkP.Translation)),
+                back ? CRed : _dkGo ? CGreen : CYellow, 3, out v, out h);
+            float pad = v.Width * 0.03f, ic = h * 0.8f, x = v.X + pad + ic / 2, y = v.Y + h / 2, tx = v.X + pad * 2 + ic, w = v.Right - pad - tx;
+            if (_pit != null && !_pit.Closed && far > 1)
+            {
+                MatrixD m = _pit.WorldMatrix; to /= far;
+                double fw = Vector3D.Dot(to, m.Forward);
+                if (fw > 0.97) Box(f, "Circle", x, y, ic * 0.5f, ic * 0.5f, CGreen);
+                else Box(f, "Triangle", x, y, ic * 0.6f, ic * 0.7f, fw > 0 ? CCyan : COrange, Math.Atan2(Vector3D.Dot(to, m.Right), Vector3D.Dot(to, m.Up)));
+            }
+            Txt(f, s, (toPort ? "port " : back || _dkLeave ? "wylot " : "wlot ") + Far(far), tx, y, w, h * 0.65f, CWhite, TextAlignment.LEFT);
+            y += h;
+            double turn = Math.Acos(MathHelper.Clamp(-Vector3D.Dot(_dpCon.WorldMatrix.Forward, _dkP.Forward), -1, 1)) * 180 / Math.PI;
+            Txt(f, s, "os " + _dkSide.ToString("0.0") + " m", v.X + pad, y, v.Width * 0.5f - pad * 2, h * 0.65f, _dkSide < 1 ? CGreen : _dkSide < 5 ? CYellow : CWhite, TextAlignment.LEFT);
+            Txt(f, s, "kat " + turn.ToString("0") + " st", v.Right - pad, y, v.Width * 0.5f - pad, h * 0.65f, turn < 5 ? CGreen : turn < 20 ? CYellow : CWhite, TextAlignment.RIGHT);
+            y += h;
+            double rel = _pit != null && !_pit.Closed ? (_pit.GetShipVelocities().LinearVelocity - DockSpeed).Length() : 0;
+            bool fast = toPort && _dkAlong < 10 && rel > 0.5;
+            Txt(f, s, rel.ToString("0.0") + " m/s" + (fast ? ": WOLNIEJ" : _dkOff ? ", konektor wyl. do 6 m" : " do portu"), v.X + pad, y, v.Width - pad * 2, h * 0.65f, fast ? CRed : CWhite, TextAlignment.LEFT);
             f.Dispose();
         }
 
