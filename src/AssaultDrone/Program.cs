@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text;
 using Sandbox.ModAPI.Ingame;
 using Sandbox.ModAPI.Interfaces;
+using SpaceEngineers.Game.ModAPI.Ingame;
 using VRage;
 using VRage.Game;
 using VRage.Game.GUI.TextPanel;
@@ -84,6 +85,9 @@ namespace ScriptingClass
         const double StandOff = 30;                  // m in front of the port, at least; always outside the sphere around the base
         const double Clearance = 10;                 // m kept from the sphere around the base
         const double PastFace = 1.5;                 // m behind the face of the port it goes on, slowly, looking for the magnet of the port; contact stops it earlier
+        static readonly bool StatusLights = true;    // interior lights show the state: red blinking = fight, orange blinking = broken or doomed,
+                                                     // yellow blinking = warning (charging, no ammunition, waits), blue = patrol, green = fine
+                                                     // (blinking slowly in flight). false = the script leaves the lights alone. "Ignore" in the name: not that light
         static readonly bool OrderAmmo = true;       // in the port: takes ammunition from the base, and when she has none it orders it in her assembler
         const string AmmoBlueprints = "MediumCalibreAmmo=Position0110_MediumCalibreAmmo";   // item=blueprint, more of them after commas. The API
                                                      // does not say which blueprint makes an item; without an entry the name of the item is tried
@@ -108,6 +112,8 @@ namespace ScriptingClass
         readonly List<IMyBatteryBlock> _bats = new List<IMyBatteryBlock>();
         readonly List<IMyRadioAntenna> _ants = new List<IMyRadioAntenna>();
         readonly List<IMyBeacon> _beacons = new List<IMyBeacon>();
+        readonly List<IMyInteriorLight> _lights = new List<IMyInteriorLight>();
+        static readonly Color[] Moods = { new Color(50, 220, 90), new Color(60, 160, 255), new Color(255, 200, 30), new Color(255, 110, 0), new Color(255, 30, 20) };
         readonly List<IMyWarhead> _heads = new List<IMyWarhead>();
         readonly List<IMyUserControllableGun> _guns = new List<IMyUserControllableGun>();
         readonly List<IMyOffensiveCombatBlock> _offs = new List<IMyOffensiveCombatBlock>();
@@ -251,7 +257,7 @@ namespace ScriptingClass
 
         void Scan()
         {
-            _own.Clear(); _thr.Clear(); _gyros.Clear(); _bats.Clear(); _ants.Clear(); _beacons.Clear(); _heads.Clear(); _guns.Clear(); _offs.Clear(); _moves.Clear(); _sens.Clear();
+            _own.Clear(); _thr.Clear(); _gyros.Clear(); _bats.Clear(); _ants.Clear(); _beacons.Clear(); _heads.Clear(); _guns.Clear(); _offs.Clear(); _moves.Clear(); _sens.Clear(); _lights.Clear();
             _rc = null; _con = null; _thrT = 0;
             GridTerminalSystem.GetBlocks(_all);
             double kg = 0;
@@ -265,6 +271,7 @@ namespace ScriptingClass
                 else if (b is IMyBatteryBlock) _bats.Add((IMyBatteryBlock)b);
                 else if (b is IMyRadioAntenna) _ants.Add((IMyRadioAntenna)b);
                 else if (b is IMyBeacon) _beacons.Add((IMyBeacon)b);
+                else if (b is IMyInteriorLight) { if (!b.CustomName.Contains("Ignore")) _lights.Add((IMyInteriorLight)b); }
                 else if (b is IMyWarhead) _heads.Add((IMyWarhead)b);
                 else if (b is IMyUserControllableGun) _guns.Add((IMyUserControllableGun)b);
                 else if (b is IMyOffensiveCombatBlock) _offs.Add((IMyOffensiveCombatBlock)b);
@@ -453,6 +460,7 @@ namespace ScriptingClass
             Step();
             Magnet();
             Antenna();     // after Step: locked in the port in this run it is silent in this run
+            Lights();
             if (sec) { Fuse(); Tell(); }
             Echo(_panel + "\nCzas " + Runtime.LastRunTimeMs.ToString("0.00") + " ms, instr. " + Runtime.CurrentInstructionCount);
             // Close to the port the place of a moving port must not be old.
@@ -705,6 +713,30 @@ namespace ScriptingClass
         const string NoPower = "koniec pradu";
 
         // Why it cannot fly home, null = it can.
+        // The interior lights: colour 0 green, 1 blue, 2 yellow, 3 orange, 4 red, and how fast they blink.
+        void Lights()
+        {
+            if (!StatusLights || _lights.Count == 0) return;
+            int c; float blink;
+            if (_st == St.Doomed || Cant() != null) { c = 3; blink = 0.5f; }
+            else if (_st == St.Fight) { c = 4; blink = 0.5f; }
+            else if (_st == St.Back) { c = 4; blink = 1.5f; }
+            else if (_hurt > 0) { c = 3; blink = 1.5f; }
+            else if (_st == St.Docked ? NotReady() != null : _st == St.Home && _homeWhy != Calm || _st != St.Patrol && _why.Length > 0) { c = 2; blink = 1.5f; }
+            else if (_st == St.Patrol) { c = 1; blink = 0; }
+            else { c = 0; blink = Flying ? 3 : 0; }
+            // Read every run, written only where a light differs: also one that a player changed by hand.
+            for (int i = 0; i < _lights.Count; i++)
+            {
+                var l = _lights[i];
+                if (!Ok(l)) continue;
+                if (!l.Enabled) l.Enabled = true;
+                if (l.Color != Moods[c]) l.Color = Moods[c];
+                if (Math.Abs(l.BlinkIntervalSeconds - blink) > 0.01f) l.BlinkIntervalSeconds = blink;
+                if (Math.Abs(l.BlinkLength - 50) > 0.5f) l.BlinkLength = 50;
+            }
+        }
+
         string Cant() { return _gyroOk == 0 ? "gyro zniszczone" : _weak ? "brak ciagu w jedna strone" : _charge < DoomCharge ? NoPower : null; }
 
         // Once a second: things that change slowly.
