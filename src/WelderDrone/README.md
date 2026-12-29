@@ -74,10 +74,24 @@ Ruch klawiszem albo myszą podczas sterowania przez Remote Control też przejmuj
 - Przy odlocie wyłącza swój connector na pierwsze 6 m (od connectora do connectora), bo gra po 4 s od odpięcia znów zaczyna przyciągać. Potem sam go włącza.
 - W porcie ładuje wszystkie baterie oprócz jednej, która podtrzymuje skrypt.
 
+## Sensor: omijanie przeszkód
+
+Wystarczy dowolny sensor na dronie. Skrypt sam go znajduje i ustawia (pełny zasięg na wszystkie strony, statki, stacje, ludzie, asteroidy), a w porcie wyłącza. Akcji w sensorze ani komendy PB nie trzeba.
+
+- **W drodze** do portu i do pracy dron omija każdy statek, którego nie zna, także lecący. Leci najwyżej tak szybko, żeby wyhamować w zasięgu sensora, więc z ładunkiem wolniej niż dotąd.
+- **W korytarzu przed portem i przy bloku** nie ma jak ominąć: czeka, aż droga się zwolni (`czekam: ... przed portem`), a gdy coś leci prosto na niego, odsuwa się wzdłuż korytarza.
+- Gdy statek stoi ponad minutę tam, gdzie dron ma spawać, zgłasza stacji, że z tej strony się nie da, i dostaje następne miejsce.
+- Gdy statek zastawi mu wyjście znad bloku, po 5 s podsuwa się wolno i wysuwa bokiem spod niego, gdy tylko jest ponad zabudową. Ukończony blok zostaje ukończony. Jeśli przeszkoda stoi tak nisko, że nie ma którędy, czeka i miga na żółto: odsuń ją.
+- Baza, stacja i naprawiany statek razem z tym, co stoi tuż przy nich, nie liczą się jako przeszkody: tam dron ma pracę.
+- **Asteroidy** sensor tylko zgłasza, bez kierunku i odległości. Dron ich nie omija, w pobliżu zwalnia do 8 m/s (`Skala w poblizu`).
+- Panel pokazuje `PRZESZKODA: nazwa`, dziennik `OMIJAM nazwa`. Ustawienia: `UseSensor`, `SensorGap`. `Ignore` w nazwie sensora = skrypt go nie rusza.
+
 ## Budowa
 
+- **Dokowanie:** ok. 2 m przed portem dron się centruje. Jeśli po 4 s nadal jest kilka cm z boku (do 30 cm), dosuwa się mimo to, powoli (0,1 m/s). Od czoła portu sunie najwyżej 1,5 m w głąb (`PastFace`), aż złapie go magnes. Gdy to nie wyjdzie, odlatuje i próbuje od nowa, do 5 razy. Panel pokazuje wtedy odległość, odchyłkę w bok i kąt (`Podejscie: ...`).
 - **Ładunek:** bloki, które są następne w planie, ile się zmieści. Dron liczy to z aktualnych ustawień serwera: pojemność kontenera i konektora razem, a waga do 10 t (`MaxCargoKg`) razy mnożnik ekwipunku bloków, bo gra dzieli przez niego wagę ładunku. Wynik jest na panelu (`Ladunek 45% z 13.3 m3, 30.0 t`) i w dzienniku. Blok, który się nie mieści, robi w kilku kursach. Niepotrzebne rzeczy oddaje do bazy.
 - **Czego baza nie ma, na to czeka** i pisze, np. `baza nie ma: Medical 3`. StartShip pilnuje stałego zapasu, a dron zleca to, czego brakuje ponad ten zapas. Oba liczą to, co już jest w kolejkach, więc nic się nie dubluje.
+- **Gdy stacja budowy zamilknie** na 20 s, dron przerywa budowę, nawet niedokończoną, i wraca do portu. Tam zostaje na dyżurze (`dyzur, ..., nie slysze stacji budowy`) i naprawia, co zgłoszą baza i inne statki. Gdy znowu ją usłyszy, buduje dalej. Jeśli razem ze stacją ucichła też baza (słyszał ją tylko przez antenę stacji), leci tam, gdzie baza ostatnio była.
 - **Stacja musi stać daleko od bazy.** Jeśli jest za blisko, dron poda, ile metrów brakuje, i nie wystartuje.
 - Gdy w bazie brakuje komponentów, zleca je montowni bazy: tylko tyle, ile brakuje ponad zapas i to, co już jest w kolejkach. Pomija montownie z `Ignore` w nazwie, z włączonym powtarzaniem, w trybie współpracy albo rozbiórki. Survival kitowi nic nie zleca: on ma tylko przerabiać kamień na sztabki. Powód czekania mówi, czy montownia pracuje, stoi, czy nie umie zrobić części. Wyłączysz to przez `OrderParts = false` w konfiguracji.
 - **Złom z napraw** oddaje w porcie do kontenerów bazy. Gdy nie ma tam miejsca, po wylocie odsuwa się ponad 50 m od bazy i stacji i wyrzuca go przez connector. Innych statków w pobliżu nie widzi. `ScrapToBase = false` wyrzuca go zawsze.

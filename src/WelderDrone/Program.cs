@@ -30,6 +30,7 @@ namespace ScriptingClass
         const double Cruise = 20;              // m/s, relative to the mother ship
         const double CorridorSpeed = 6;        // m/s, in front of the port
         const double DockSpeed = 0.3;          // m/s at contact
+        const double PastFace = 1.5;           // m behind the face of the port it goes on, slowly, looking for the magnet of the port; contact stops it earlier
         const double StandOff = 30;            // m in front of the port, at least; always outside the sphere around the ship
         const double Clearance = 8;            // m kept from the sphere around the mother ship
         const double HomeCharge = 0.35;        // battery level that sends it home
@@ -42,6 +43,8 @@ namespace ScriptingClass
 
         const double MaxCargoKg = 10000;       // kg of components taken along, as the thrusters feel them: with an inventory multiplier of 3 on the server that is 30 t
         static readonly bool ScrapToBase = true; // scrap from repairs goes to the mother ship, out into space only when she has no room; false = always out
+        static readonly bool UseSensor = true; // flies round everything its sensor sees; the script sets the sensor. "Ignore" in its name = left alone
+        const double SensorGap = 2;            // m kept free around it, on top of the size of the drone
         static readonly bool HelpOthers = true; // repairs other ships of the faction too, within WorkRange of its base; the base comes first
         static readonly bool OrderParts = true; // orders missing components from the assemblers of the mother ship
         const double WorkCharge = 0.60;        // battery level needed to go to work
@@ -101,9 +104,10 @@ namespace ScriptingClass
         string _hint = "";                     // why the port is not heard
         double _hintT = -99;
         bool _lined;                           // in line with the port, close enough to go on
-        double _homeT = -99, _magT = -1, _missT, _flyT, _stallT, _massT; // _massT > 0: until then the measured mass is not to be trusted
+        double _homeT = -99, _magT = -1, _magL, _missT, _flyT, _stallT, _massT, _offT, _bestD; // _massT > 0: until then the measured mass is not to be trusted
         bool _was, _halt;                      // docked in the last run; waiting for something now
-        bool _back, _brake, _in;               // _in = on the last metres it has been moving to the port
+        bool _back, _brake;
+        string _dbg = "";                      // the approach in numbers, for the panel
 
         public Program()
         {
@@ -240,6 +244,7 @@ namespace ScriptingClass
             Seat(held);
             if (!string.IsNullOrWhiteSpace(argument)) Command(argument.Trim().ToLower());
             if (Flying) Watch();
+            See();
             Step();
             Magnet();
             if (sec || _st != _radioSt) Radio();
@@ -306,11 +311,11 @@ namespace ScriptingClass
             _look = s == St.Home;
             _lane = _look && (_lane || _st == St.Undock || _st == St.Dock);      // until a message tells where it really is
             _oddT = -1;
-            _st = s; _stT = _t; _back = false; _missT = 0; _magT = -1; _stallT = 0; _in = _lined = false;
+            _st = s; _stT = _t; _back = false; _missT = 0; _magT = -1; _stallT = _offT = 0; _bestD = 99; _lined = false; _dbg = "";
             if (s != St.Docked) _wantOut = false;
             if (Ok(_con) && _con.ThrowOut) _con.ThrowOut = false;
             Release(s != St.Docked);
-            if (s == St.Build) { _ph = Ph.Go; _phT = _idleT = _t; _at = -1; _creep = 0; _blind = false; _outD = 0; _heldT = _t; }
+            if (s == St.Build) { _went = true; _ph = Ph.Go; _phT = _idleT = _t; _at = -1; _creep = 0; _blind = false; _outD = 0; _heldT = _t; }
             if (s == St.Docked) { _loadT = _t; _invT = -99; _loadNext = 0; _clean = false; }
             if (Flying && Ok(_rc)) { _rc.SetAutoPilotEnabled(false); _rc.DampenersOverride = false; }
             if (s == St.Docked) _tries = 0;
@@ -507,7 +512,7 @@ namespace ScriptingClass
         void Scan()
         {
             _scanT = _t; _thrT = 0; _set.Clear();
-            _thr.Clear(); _gyros.Clear(); _bats.Clear(); _ants.Clear(); _beacons.Clear(); _welders.Clear(); _lights.Clear();
+            _thr.Clear(); _gyros.Clear(); _bats.Clear(); _ants.Clear(); _beacons.Clear(); _welders.Clear(); _lights.Clear(); _sens.Clear();
             _rc = null; _con = null;
             GridTerminalSystem.GetBlocks(_all);
             for (int i = 0; i < _all.Count; i++)
@@ -521,6 +526,7 @@ namespace ScriptingClass
                 else if (b is IMyBeacon) _beacons.Add((IMyBeacon)b);
                 else if (b is IMyShipWelder) _welders.Add((IMyShipWelder)b);
                 else if (b is IMyInteriorLight) { if (!b.CustomName.Contains("Ignore")) _lights.Add((IMyInteriorLight)b); }
+                else if (b is IMySensorBlock) { if (UseSensor && !b.CustomName.Contains("Ignore")) { _sens.Add((IMySensorBlock)b); SetSensor((IMySensorBlock)b); } }
                 else if (b is IMyRemoteControl) _rc = (IMyRemoteControl)b;
                 else if (b is IMyShipConnector) _con = (IMyShipConnector)b;
             }
@@ -739,14 +745,15 @@ namespace ScriptingClass
                     else if (!Open) GiveUp("port zajety albo bez pradu, odlatuje");
                     else if (_b0 < Out()) GiveUp("cos stoi przed portem, odlatuje");
                     else if (!Steady) GiveUp("baza sie rusza, odlatuje");
-                    // Held by the magnet of the port: since when, without a break.
+                    // Held by the magnet of the port: since when. A contact that comes and goes counts as one.
                     bool near = !_back && _con.Status == MyShipConnectorStatus.Connectable;
                     long o = near ? Other() : 0;
                     if (o != 0 && o != _portId) { GiveUp("to nie moj port, odlatuje"); near = false; }
-                    if (!near) _magT = -1; else if (_magT < 0) _magT = _t;
+                    if (near) { _magL = _t; if (_magT < 0) _magT = _t; } else if (_t - _magL > 1) _magT = -1;
                     if (Corridor(_back) && _back) { Enter(St.Home); _look = _lane = false; Save(); break; }
                     // Measured in this run: straight enough, or 3 s in the magnet, then it will not get any straighter.
                     if (near && !_back && (_lined || _t - _magT > 3)) _con.Connect();
+                    if (_magT >= 0 && _t - _magT > 8 && !Attached) GiveUp("port nie zapina, poprawiam podejscie nr " + (_tries + 2));
                     break;
             }
         }
@@ -808,6 +815,7 @@ namespace ScriptingClass
                 }
                 if (_why.StartsWith("czekam")) _why = "";
                 want = d < 3 ? 1.5 : CorridorSpeed;
+                if (Barrier(f, MathHelper.Clamp(StandDist() - Out(), 1, 20), u)) { _halt = true; _why = "czekam: " + _inWay + " przed portem"; want = d < 2 && _flee < 0 ? 0 : _flee * 3; }
                 Drive(f * Math.Min(want, 0.6 + _acc * (_t - _stT)) + side - u);
                 return Vector3D.Dot(_p - _port.Translation, f) > StandDist() - 1;
             }
@@ -815,22 +823,36 @@ namespace ScriptingClass
             want = -Math.Min(CorridorSpeed, Math.Sqrt(DockSpeed * DockSpeed + 2 * Math.Min(0.15, 0.2 * _acc) * Math.Max(0, Math.Min(d, 6) - 1.5) + 2 * Math.Min(0.4, 0.25 * _acc) * Math.Max(0, d - 6)));
             // Not in line yet: wait there. The room for error shrinks towards the port.
             // 2 m before the port it stops until it is centred: a block may stand right beside the last metres.
-            double tol = d > 2.5 ? 0.15 + 0.05 * d : d > 1.5 ? 0.04 : 0.1;
-            _lined = off < tol && lean > 0.998 && (d > 8 || Vector3D.Dot(_g, up) > 0.998);
-            if (!_lined) { want = d < 2 ? 0.2 : 0; _in = false; }
+            double tol = d > 2.5 ? 0.15 + 0.05 * d : d > 1.5 ? 0.04 : 0.1, roll = Vector3D.Dot(_g, up);
+            bool held = Ok(_con) && _con.Status == MyShipConnectorStatus.Connectable;
+            _lined = off < tol && lean > 0.998 && (d > 8 || roll > 0.998);
+            // Seen in the game: it hung there for good, a few cm off. Nearly in line for 4 s: on it goes all the same, the magnet forgives that much.
+            _offT = !_lined && off < 0.3 && lean > 0.98 && roll > 0.98 ? _offT + _dt : 0;
+            bool go = _lined || _offT > 4;
+            _dbg = "Podejscie: " + d.ToString("0.00") + " m do portu, bok " + off.ToString("0.00") + " m, kat " + (Math.Acos(Math.Min(1, lean)) * 57.3).ToString("0.0")
+                + ", obrot " + (Math.Acos(MathHelper.Clamp(roll, -1, 1)) * 57.3).ToString("0.0") + (held ? ", MAGNES" : go ? ", w osi" : ", ustawia sie");
+            if (held) { Drive(side - u); return false; }        // the magnet has it: Step locks the connector
+            if (!go) want = 0;
             else
             {
-                // Slows to nothing 10 cm behind the expected contact. Stopped by the port itself: no pushing, the magnet does the rest.
-                want = Math.Max(want, -Math.Max(0, d + 0.1));
-                double inward = -Vector3D.Dot(u, f);
-                if (inward > 0.05) _in = true;
-                if (d < 0.5 && inward < 0.03 && (_in || d < 0.05)) { _stallT += _dt; want = 0; }
-                else if (_stallT < 0.7) _stallT = 0;
-                if (_stallT >= 0.7) want = 0;    // stuck for sure: it does not try again until the next approach
+                if (!_lined) want = Math.Max(want, -0.1);
+                // From the face on slowly until the magnet catches: where that is, is not known for sure.
+                if (d < 0.5) want = Math.Max(want, -0.15);
+                if (d < -PastFace) want = 0;
             }
+            // On the last 6 m: time without getting 3 cm closer while it wants to go on. Under a metre: time of waiting.
+            if (d > 3 && Barrier(-f, d, u)) { _halt = true; _why = "czekam: " + _inWay + " przed portem"; want = -_flee * 3; }
+            else if (_why.EndsWith(" przed portem")) _why = "";
+            bool moving = want < 0;
+            if (d >= 6) { _missT = 0; _bestD = d; }
+            else if (moving)
+            {
+                if (d < _bestD - 0.03) { _bestD = d; _missT = 0; } else _missT += _dt;
+                if (_missT > 2 && d < 0.5) want = 0;            // stopped by the port itself: no pushing, out and again
+            }
+            _stallT = d < 1 && !moving ? _stallT + _dt : 0;
             Drive(f * want + side - u);
-            _missT = d < 1 ? _missT + _dt : 0;
-            if (_missT > 10 || _t - _stT > 180)
+            if (_missT > 5 || _stallT > 15 || _t - _stT > 180)
                 GiveUp("poprawiam podejscie nr " + (_tries + 2));
             return false;
         }
@@ -842,10 +864,13 @@ namespace ScriptingClass
         {
             Vector3D e = q - _p;
             double d = e.Length(), a = 0.55 * _acc, lag = 1.5;
-            double sp = Math.Min(Cruise, Math.Sqrt(a * a * lag * lag + 2 * a * d) - a * lag);
+            double sp = Math.Min(TopSpeed, Math.Sqrt(a * a * lag * lag + 2 * a * d) - a * lag);
             Vector3D want = d > 0.01 ? e / d * sp : Vector3D.Zero;
-            Drive(AvoidOther(AvoidSite(Avoid(want + pv, d), d), d) - _v);
+            Drive(Dodge(Clear(want + pv, d), d) - _v);
         }
+
+        // Round the ships it knows.
+        Vector3D Clear(Vector3D vel, double ahead) { return AvoidOther(AvoidSite(Avoid(vel, ahead), ahead), ahead); }
 
         Vector3D Avoid(Vector3D vel, double ahead) { return _hasPort ? Round(vel, ahead, _hull, _hullR + Clearance, PointV(_hull), _deepIn || _fix && !_away && _st == St.Build) : vel; }
 
@@ -873,6 +898,195 @@ namespace ScriptingClass
             double sin = Math.Min(1, R / dist), cos = Math.Sqrt(1 - sin * sin);
             double slow = dist < 3 * R ? Math.Min(s, Math.Max(3, Math.Sqrt(0.55 * _acc * R))) : s;
             return bv + (m * sin - qn * cos) * slow;
+        }
+
+        // ---------- what the sensor sees ----------
+
+        class Thing { public Vector3D C, V, H; public MatrixD M; public double T; public string Name; }   // a box: centre, velocity, half sizes, its axes
+        readonly List<IMySensorBlock> _sens = new List<IMySensorBlock>();
+        readonly List<MyDetectedEntityInfo> _seen = new List<MyDetectedEntityInfo>();
+        readonly Dictionary<long, Thing> _things = new Dictionary<long, Thing>();
+        readonly List<long> _gone = new List<long>();
+        double _eyes, _seeT = -99, _rockT = -99, _wayT = -99, _barT, _size = 5;    // range of the sensor, 0 = none; last look; rock near; something in the way: last time, for how long; radius of the drone with SensorGap
+        string _inWay = "";
+
+        void SetSensor(IMySensorBlock s)
+        {
+            float r = s.MaxRange;
+            if (s.LeftExtend != r) s.LeftExtend = r;
+            if (s.RightExtend != r) s.RightExtend = r;
+            if (s.TopExtend != r) s.TopExtend = r;
+            if (s.BottomExtend != r) s.BottomExtend = r;
+            if (s.FrontExtend != r) s.FrontExtend = r;
+            if (s.BackExtend != r) s.BackExtend = r;
+            if (!s.DetectSmallShips) s.DetectSmallShips = true;
+            if (!s.DetectLargeShips) s.DetectLargeShips = true;
+            if (!s.DetectStations) s.DetectStations = true;
+            if (!s.DetectAsteroids) s.DetectAsteroids = true;
+            if (!s.DetectPlayers) s.DetectPlayers = true;
+            if (s.DetectFloatingObjects) s.DetectFloatingObjects = false;
+            if (s.DetectSubgrids) s.DetectSubgrids = false;
+            if (!s.DetectOwner) s.DetectOwner = true;
+            if (!s.DetectFriendly) s.DetectFriendly = true;
+            if (!s.DetectNeutral) s.DetectNeutral = true;
+            if (!s.DetectEnemy) s.DetectEnemy = true;
+            if (s.PlayProximitySound) s.PlayProximitySound = false;
+        }
+
+        // The sensor looks 6 times a second. In the port it is off.
+        void See()
+        {
+            for (int i = 0; i < _sens.Count; i++) if (Ok(_sens[i]) && _sens[i].Enabled != Flying) _sens[i].Enabled = Flying;
+            if (!Flying) { _things.Clear(); _eyes = 0; _barT = 0; return; }
+            _barT = _t - _wayT < 0.5 ? _barT + _dt : 0;
+            if (_t - _seeT < 0.15) return;
+            _seeT = _t; _eyes = 0;
+            for (int i = 0; i < _sens.Count; i++)
+            {
+                var s = _sens[i];
+                if (!Ok(s) || !s.IsWorking) continue;
+                _eyes = Math.Max(_eyes, s.MaxRange);
+                _seen.Clear(); s.DetectedEntities(_seen);
+                for (int k = 0; k < _seen.Count; k++) Keep(_seen[k]);
+            }
+            var own = Me.CubeGrid.WorldVolume;
+            _size = own.Radius + Vector3D.Distance(own.Center, _p) + SensorGap;
+            // Behind it, or out of sight for a moment on the way round it.
+            _gone.Clear();
+            foreach (var x in _things) if (_t - x.Value.T > 20) _gone.Add(x.Key);
+            for (int i = 0; i < _gone.Count; i++) _things.Remove(_gone[i]);
+        }
+
+        void Keep(MyDetectedEntityInfo e)
+        {
+            // The game tells neither where the rock begins nor on which side it is.
+            if (e.Type == MyDetectedEntityType.Asteroid || e.Type == MyDetectedEntityType.Planet) { _rockT = _t; return; }
+            Thing x;
+            if (!_things.TryGetValue(e.EntityId, out x)) _things[e.EntityId] = x = new Thing();
+            x.C = e.BoundingBox.Center; x.V = e.Velocity; x.T = _t; x.Name = e.Name ?? "";
+            x.H = (e.BoundingBox.Max - e.BoundingBox.Min) / 2; x.M = MatrixD.Identity;
+            // The box lies along the axes of the world and is too big when the ship does not: back to the box of the ship itself.
+            // World sizes = sizes of the ship * absolute values of its axes; near 45 degrees that cannot be turned round.
+            Vector3D a = Vector3D.Abs(e.Orientation.Right), b = Vector3D.Abs(e.Orientation.Up), c = Vector3D.Abs(e.Orientation.Backward);
+            double det = Vector3D.Dot(a, b.Cross(c));
+            if (Math.Abs(det) < 0.1) return;
+            var h = new Vector3D(Vector3D.Dot(x.H, b.Cross(c)), Vector3D.Dot(x.H, c.Cross(a)), Vector3D.Dot(x.H, a.Cross(b))) / det;
+            if (h.X < 0.1 || h.Y < 0.1 || h.Z < 0.1) return;
+            x.H = h; x.M = e.Orientation;
+        }
+
+        // The base, the station and the ship under repair, with all that is docked there: the drone knows their places and has work right beside them.
+        bool Known(Thing x, Vector3D c)
+        {
+            return _hasPort && Vector3D.Distance(c, _hull) < _hullR && (x.V - PointV(c)).Length() < 1
+                || _hasStn && Vector3D.Distance(c, _stn) < _stnR && x.V.Length() < 1
+                || Near && Vector3D.Distance(c, _other.Hull) < _other.R && (x.V - _other.V).Length() < 1.5;
+        }
+
+        // Way along the unit vector d from o (both seen from the centre of the box, in its axes) until it meets the box; 1e9 = never.
+        static double Meet(Vector3D o, Vector3D d, Vector3D h)
+        {
+            double near = 0, far = 1e9;
+            for (int i = 0; i < 3; i++)
+            {
+                double s = o.GetDim(i), v = d.GetDim(i), m = h.GetDim(i);
+                if (Math.Abs(v) < 1e-6) { if (Math.Abs(s) > m) return 1e9; continue; }
+                double p = (-m - s) / v, q = (m - s) / v;
+                near = Math.Max(near, Math.Min(p, q)); far = Math.Min(far, Math.Max(p, q));
+            }
+            return near <= far ? near : 1e9;
+        }
+
+        // It has to be able to stop within the range of the sensor. Rock near: slower still, where it is nobody knows.
+        double TopSpeed
+        {
+            get
+            {
+                double s = _eyes > 0 ? Math.Min(Cruise, Math.Sqrt(1.6 * _acc * Math.Max(5, _eyes - _size))) : Cruise;
+                return _eyes > 0 && _t - _rockT < 3 ? Math.Min(s, 8) : s;
+            }
+        }
+
+        // The wanted velocity turned round everything the sensor sees and the drone does not know; stops before it when there is no way round.
+        // Twice: the way round one of them may lead into another one, there it only stops.
+        Vector3D Dodge(Vector3D vel, double ahead) { return _things.Count == 0 ? vel : Dodge(Dodge(vel, ahead, true), ahead, false); }
+
+        Vector3D Dodge(Vector3D vel, double ahead, bool round)
+        {
+            foreach (var t in _things)
+            {
+                var x = t.Value;
+                Vector3D c = x.C + x.V * (_t - x.T), w = vel - x.V, rel = _p - c;
+                double s = w.Length(), dist = rel.Length();
+                if (Known(x, c) || dist < 0.1) continue;
+                MatrixD back = MatrixD.Transpose(x.M);
+                Vector3D o = Vector3D.TransformNormal(rel, back), h = x.H + _size;
+                Vector3D deep = h - Vector3D.Abs(o);
+                if (deep.X > 0 && deep.Y > 0 && deep.Z > 0)
+                {
+                    // Too near already: out by the nearest side, along it is allowed.
+                    int k = deep.X < deep.Y ? deep.X < deep.Z ? 0 : 2 : deep.Y < deep.Z ? 1 : 2;
+                    Vector3D n = (k == 0 ? x.M.Right : k == 1 ? x.M.Up : x.M.Backward) * (o.GetDim(k) < 0 ? -1 : 1);
+                    double a = Vector3D.Dot(w, n), least = Math.Min(2, deep.GetDim(k));
+                    if (a < least) { vel += n * (least - a); InWay(x); }
+                    continue;
+                }
+                if (s < 0.05) continue;
+                Vector3D wn = w / s;
+                double hit = Meet(o, Vector3D.TransformNormal(wn, back), h);
+                // Something that comes at it is met even when the drone itself stands.
+                if (hit > Math.Max(ahead, x.V.Length() * 8)) continue;
+                InWay(x);
+                // The goal itself is in there: only up to it.
+                Vector3D g = Vector3D.TransformNormal(rel + (vel.Length() > 0.05 ? Vector3D.Normalize(vel) * ahead : Vector3D.Zero), back);
+                bool there = Math.Abs(g.X) < h.X && Math.Abs(g.Y) < h.Y && Math.Abs(g.Z) < h.Z;
+                if (round && !there)
+                {
+                    double R = h.Length();
+                    Vector3D qn = rel / dist, miss = rel - wn * Vector3D.Dot(rel, wn);
+                    Vector3D m = Perp(miss.Length() > 0.5 ? miss : Vector3D.CalculatePerpendicularVector(qn), qn);
+                    // Not into the base or the station on that side: then the other way.
+                    Vector3D side = x.V + m * 5;
+                    if ((Clear(side, 40) - side).Length() > 0.1) { side = x.V - m * 5; if ((Clear(side, 40) - side).Length() <= 0.1) m = -m; }
+                    double sin = Math.Min(1, R / dist), sp = Math.Min(Math.Max(s, 3), Math.Max(3, Math.Sqrt(0.55 * _acc * R)));
+                    w = dist > R ? (m * sin - qn * Math.Sqrt(1 - sin * sin)) * sp : (m * 0.8 + qn * 0.6) * Math.Min(sp, 5);
+                    s = w.Length(); wn = w / s;
+                    hit = Meet(o, Vector3D.TransformNormal(wn, back), h);
+                }
+                double most = hit > 1e8 ? s : Math.Sqrt(_acc * Math.Max(0, hit - 0.5));
+                vel = x.V + wn * Math.Min(s, most);
+            }
+            return vel;
+        }
+
+        void InWay(Thing x) { _wayT = _t; _inWay = x.Name; }
+
+        // In the lanes there is no way round. Is something there within len metres along d, now or in the next 4 s? u: velocity of the lane.
+        // _flee: it comes right at the drone, which has to go on (1) or back (-1) along d; 0 = waiting is enough.
+        double _flee;
+        Vector3D _barC, _slip;                          // centre of what bars the lane; way out from under it, zero = straight
+        bool Barrier(Vector3D d, double len, Vector3D u, double nearer = 0)
+        {
+            _flee = 0;
+            foreach (var t in _things)
+            {
+                var x = t.Value;
+                Vector3D c0 = x.C + x.V * (_t - x.T), dv = x.V - u, h = x.H + (_size - nearer);
+                if (Known(x, c0)) continue;
+                MatrixD back = MatrixD.Transpose(x.M);
+                Vector3D ld = Vector3D.TransformNormal(d, back);
+                for (int k = 0; k < 3; k++)
+                {
+                    Vector3D rel = _p - c0 - dv * (2 * k);
+                    // On the way away from it anyhow.
+                    if (Vector3D.Dot(rel, d) > 0 && dv.Length() < 0.5) break;
+                    double way = Meet(Vector3D.TransformNormal(rel, back), ld, h);
+                    if (way > len) continue;
+                    if (way <= 0 && dv.Length() >= 0.5) _flee = Vector3D.Dot(rel, d) > 0 ? 1 : -1;
+                    _barC = c0; InWay(x); return true;
+                }
+            }
+            return false;
         }
 
         // Thrust that works off the velocity error dv.
@@ -959,7 +1173,7 @@ namespace ScriptingClass
             public long From; public Vector3D Hull, V, W; public double R; public bool Held; }      // only of another ship: who, the sphere around it, how it moves, that it stands still for the drone
         readonly Feed _build = new Feed(), _repair = new Feed(), _other = new Feed();    // station, base, another ship
         bool _fix;                                      // works for the ship, not for the station
-        bool _away, _went;                              // that ship is not its base; it was with another ship and has not heard the base since
+        bool _away, _went;                              // that ship is not its base; it was at work and has not heard the base since: maybe only the antenna of the station passed her words on
         bool _deepIn;                                   // beside the hull of the ship, inside her sphere
         bool _hasStn;                                   // the station has been heard: where she is
         Vector3D _stn;
@@ -1209,7 +1423,8 @@ namespace ScriptingClass
             bool duty = _t - _repair.T < 30;
             string none = _netT - _nwWhyT < 25 ? "statek wzywa, ale stoi " + _nwWhy : "nie ma nic do naprawy";
             if (duty && !_hasStn) return "dyzur, " + none;
-            if (!_hasJob || _t - _jobT > 10) return "nie slysze stacji budowy";
+            // Silent: finished or not, the drone is there for repairs until the station speaks again.
+            if (!_hasJob || _t - _jobT > 10) return (duty ? "dyzur, " + none + ", " : "") + "nie slysze stacji budowy";
             if (_ready && duty) return "dyzur: BUDOWA GOTOWA, " + none;
             if (_ready) { _auto = false; Save(); return "BUDOWA GOTOWA"; }
             if (!_turn) return OtherBuilds;
@@ -1219,7 +1434,7 @@ namespace ScriptingClass
             return null;
         }
 
-        void Phase(Ph p) { _ph = p; _phT = _t; if (p != Ph.Work) Weld(false); Save(); }
+        void Phase(Ph p) { _ph = p; _phT = _t; _slip = Vector3D.Zero; if (p != Ph.Work) Weld(false); Save(); }
 
         void Weld(bool on) { for (int i = 0; i < _welders.Count; i++) if (Ok(_welders[i]) && _welders[i].Enabled != on) _welders[i].Enabled = on; }
 
@@ -1339,7 +1554,8 @@ namespace ScriptingClass
                         // Far away first towards it, the last metres exactly.
                         double v0 = Math.Min(6, Math.Sqrt(2 * 0.35 * _acc * off));
                         if (off > 1) side = lat * (-v0 / off);
-                        Drive(side + f * MathHelper.Clamp(h * 0.4, -3, 1.5) + sv - _v);
+                        Drive(Dodge(side + f * MathHelper.Clamp(h * 0.4, -3, 1.5) + sv, off) - _v);
+                        if (_barT > 60) { Obstacle(); break; }
                         if (off < 0.3 && straight && d < top + Lift + 40) Phase(Ph.In);
                         break;
                     }
@@ -1349,6 +1565,7 @@ namespace ScriptingClass
                     Vector3D start = goal + f * Math.Max(top + Lift, q > 0 ? -b + Math.Sqrt(q) : 0);
                     GoTo(start, sv);
                     Aim(f, _up);
+                    if (_barT > 60 && Vector3D.Distance(_p, start) < 60) { Obstacle(); break; }
                     if (Vector3D.Distance(_p, start) < 1.5 && (_v - sv).Length() < 0.5 && straight) Phase(Ph.In);
                     break;
 
@@ -1359,6 +1576,8 @@ namespace ScriptingClass
                     bool lined = straight && off < (open ? 0.3 : 0.05 + 0.05 * Math.Max(0, d - 2));
                     double want = lined ? -Math.Min(CorridorSpeed, Math.Sqrt(2 * Math.Min(0.8, 0.3 * _acc) * Math.Max(0, d - 0.5)) + Math.Max(0, Math.Min(0.25, d * 0.8))) : 0;
                     if (d < 0) want = -d * 0.5;
+                    if (_barT > 60) { Obstacle(); break; }
+                    if (d > 1 && Barrier(-f, d, sv)) want = -_flee * 3;
                     Drive(f * want + side + sv - _v);
                     if (d > -0.08 && d < 0.12 && off < (open ? 0.1 : 0.05) && straight && (_v - sv).Length() < 0.15)
                     {
@@ -1382,7 +1601,29 @@ namespace ScriptingClass
                     // While the last report may still be on its way.
                     Aim(f, _up);
                     // Slowly at first: blocks may have grown right beside it.
-                    Drive(f * Math.Min(d < 4 ? 1.5 : CorridorSpeed, 0.3 + 0.7 * (_t - _phT)) + side + sv - _v);
+                    // Only as far as it goes: a ship beyond the end of the lane is no trouble.
+                    bool shut = Barrier(f, Math.Max(1, top + Lift - d), sv);
+                    double push = Math.Max(0, _flee * 3);
+                    if (_slip != Vector3D.Zero) side = Vector3D.Zero;       // not back under it
+                    if (shut)
+                    {
+                        _halt = true;
+                        if (_barT > 5 && push == 0)
+                        {
+                            // It stays there. Up to it slowly, nearer than otherwise, and above everything on this side out from under it.
+                            if (d - _creep > top + 0.25)
+                            {
+                                if (_slip == Vector3D.Zero)
+                                {
+                                    _slip = Perp(_p - _barC, f);
+                                    Log("WYJSCIE bokiem, zastawia: " + _inWay);
+                                }
+                                if (Barrier(_slip, 2, sv, SensorGap)) _slip = f.Cross(_slip); else side = _slip;
+                            }
+                            else if (!Barrier(f, 0.5, sv, SensorGap)) push = 0.5;
+                        }
+                    }
+                    Drive(f * (shut ? push : Math.Min(d < 4 ? 1.5 : CorridorSpeed, 0.3 + 0.7 * (_t - _phT))) + side + sv - _v);
                     if (d - _creep > top + Lift - 0.5) { _creep = 0; _at = -1; _idleT = _t; Phase(Ph.Go); }
                     break;
             }
@@ -1471,6 +1712,9 @@ namespace ScriptingClass
         double _leftT;
 
         // 2 = finished, 3 = it does not work from this side.
+        // A ship stands where it has to work: this side does not go, on to the next one.
+        void Obstacle() { Log("PRZESZKODA przy bloku: " + _inWay); _barT = 0; Leave(3); }
+
         void Leave(int what) { Report(_at, what); _lastDone = _at; _lastSide = _atSide; _lastWhat = what; Phase(Ph.Out); }
 
         // ---------- components ----------
@@ -1839,6 +2083,8 @@ namespace ScriptingClass
         {
             if (!string.IsNullOrWhiteSpace(argument)) Log("KOMENDA " + argument.Trim());
             // Numbers in the reason change all the time: they alone are not news.
+            if (_wayT > _wayL + 10) Log("OMIJAM " + _inWay);
+            _wayL = Math.Max(_wayL, _wayT);
             string key = _st + (_st == St.Build ? " " + _ph + _at : "") + " ";
             for (int i = 0; i < _why.Length; i++) if (!char.IsDigit(_why[i])) key += _why[i];
             // Loading and waiting for the assembler take turns every second.
@@ -1852,6 +2098,8 @@ namespace ScriptingClass
             if (_logNew && _t - _logT > 5) WriteLog();
         }
 
+        double _wayL = -99;                             // last run in which something was in the way
+
         string Where()
         {
             string s = _st + (_why.Length > 0 ? " (" + _why + ")" : "") + (_halt ? " czeka" : "");
@@ -1863,6 +2111,7 @@ namespace ScriptingClass
                 if (_at >= 0) s += " | do celu " + F(_missD) + " w bok " + F(_missOff) + " m (osie stacji " + F(_miss.X) + " " + F(_miss.Y) + " " + F(_miss.Z) + ") kat " + Deg(_n, _missF) + " obrot " + Deg(_g, _up);
                 s += " | sygnal stacji " + (_t - _jobT).ToString("0") + " s temu";
             }
+            if (_st == St.Dock && _dbg.Length > 0) s += " | " + _dbg;
             if (Flying) s += " | v " + F(_v.Length()) + " chce " + F(_wish.Length()) + " m/s ciag " + (push * 100).ToString("0") + "% masa " + (_mass / 1000).ToString("0.0") + " t acc " + F(_acc) + " silniki " + _thrOk + "/" + _thrAtStart + " gyro " + _gyroOk;
             return s;
         }
@@ -1880,10 +2129,14 @@ namespace ScriptingClass
             sb.Append(name);
             if (_why.Length > 0) sb.Append(" (").Append(_why).Append(')');
             sb.Append("\nBateria ").Append((_charge * 100).ToString("0")).Append("%  masa ").Append((_mass / 1000).ToString("0.0")).Append(" t");
+            if (Flying && _t - _wayT < 3) sb.Append("\nPRZESZKODA: ").Append(_inWay);
+            else if (Flying && _t - _rockT < 3) sb.Append("\nSkala w poblizu, lece wolniej");
+            else if (UseSensor && _sens.Count == 0) sb.Append("\nBez sensora: nie widzi przeszkod");
             if (_hasPort) sb.Append("\nDo portu ").Append(Vector3D.Distance(_p, _port.Translation).ToString("0")).Append(" m");
             sb.Append(!Fresh ? "\nBRAK SYGNALU PORTU: " + (_t - _hintT < 15 ? _hint : (_st == St.Idle && _pair != 0 && !Attached ? "moja baza milczy. Jesli to inna baza niz ostatnio albo ma nowy PB, daj mi dock. " : "") + "Nic nie odbieram na " + Channel + ". Sprawdz linie Port drona na panelu PB bazy, " + (Attached ? "" : "antene bazy, ") + "wlasciciela obu PB") : !Open ? "\nPORT ZAJETY ALBO BEZ PRADU" : Barred ? "\nWYLOT Z PORTU ZASLONIETY" : "");
             if (_st == St.Build && _halt) sb.Append("\nczeka na blok od stacji");
             if (_missing.Length > 0) sb.Append("\nBRAKUJE: ").Append(_missing);
+            if (_st == St.Dock && _dbg.Length > 0) sb.Append("\n").Append(_dbg);
             if (_auto || _st == St.Build)
             {
                 if (_fix) sb.Append(_away ? "\nNaprawa innego statku, uszkodzone bloki: " : "\nNaprawa bazy, uszkodzone bloki: ").Append(_left);
