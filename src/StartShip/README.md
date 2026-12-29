@@ -85,6 +85,10 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 - Bez sensora, z wyłączonym, zniszczonym albo bez wykrywania graczy nic się nie wyłącza. Gdy sensorowi zabraknie prądu, zostaje tak, jak było (żeby światła i reszta nie dobiły baterii), a siadając w fotelu, włączasz wszystko. Wróg w zasięgu nie liczy się jako osoba. `AwayControl = false` wyłącza całość.
 - Panel PB: `Ludzie: sensor 1, fotele 0`.
 
+### Porty, naprawy i radio: osobny skrypt
+
+Od 2026-12-29 porty dla dronów i statków, wzywanie drona do napraw, ekrany kontroli lotów i łącze laserowe robi skrypt `src/TrafficControl` w osobnym bloku programowalnym. StartShip nie używa radia. Gdy ktoś dokuje albo dron naprawia statek, TrafficControl daje znać i StartShip nie obraca statku do słońca (`HoldChannel`, ten sam tekst w obu skryptach). Bez TrafficControl statek nie daje portów i nie woła drona.
+
 ### Dokowanie koparki: statek stoi
 
 - Gdy sensor widzi mały statek do 20 m od Twojego (`NearMargin`), skrypt przestaje obracać statek do słońca, także gdy nikogo nie ma. Panel PB pisze `Slonce: podlatuje maly statek`.
@@ -92,72 +96,6 @@ Hamowanie liczy każdy kierunek osobno, bo w bok, w górę i w dół ciągnie ty
 - Mały statek, który od 2 minut (`NearSec`) nie przesunął się o 1 m, liczy się jako zaparkowany i nie wstrzymuje obrotu. Gdy ruszy, statek znowu staje. Po Recompile skrypt liczy te 2 minuty od nowa. **Jeśli zawiśniesz koparką na dłużej niż 2 min, poczekaj z dokowaniem, aż statek stanie.**
 - Skrypt nie odróżnia koparki od innego małego statku. Kogo sensor w ogóle zgłasza, decydują jego przełączniki `Detect Neutral` i `Detect Enemy`.
 - Obrót sterowany ręcznie i ucieczka bloku AI działają jak zawsze. `NearControl = false` wyłącza całość.
-
-### Porty dronów spawających
-
-Nic nie ustawiasz: baza sama daje każdemu dronowi z `src/WelderDrone` jego własny connector i mówi mu, gdzie on jest.
-
-- **Dronów może być kilka, na tym samym kanale.** Baza rozpoznaje każdego po jego PB i connectorze i odpowiada tylko jemu. Potrzeba tylu connectorów, ile dronów i statków ma stać naraz.
-- Port drona, który odleciał, czeka na niego. Drugi dron dostaje go dopiero, gdy nie ma innego wolnego.
-
-- Nie musisz dokować ręcznie, żeby je poznać. Dron pyta, baza odpowiada pozycją portu. Oba PB muszą mieć tego samego właściciela albo frakcję.
-- Gdy inny statek zajmie port drona, baza wybiera inny wolny connector i od razu podaje go dronowi. Jeśli dron jest już tuż przed portem, najpierw się wycofuje.
-- Baza wybiera tylko sprawne, włączone, pełnowymiarowe connectory na tym samym gridzie co kokpit, z wolnym wylotem (sprawdza swój kadłub i zadokowane statki). Connector z `Ignore` w nazwie pomija. Wylot sprawdza też przed odlotem i w trakcie podejścia: gdy obok zadokuje statek, który go zasłania, dron nie rusza, wycofuje się albo, gdy droga powrotna też jest zasłonięta, staje i czeka. Statków, które tylko obok latają albo stoją, **nie widzi**.
-- Zadokowany statek innego gracza, do którego nie masz dostępu, baza widzi tylko częściowo: sam grid z connectorem, bez części na tłokach i rotorach.
-- Blok po skosie tuż przy connectorze (np. czujnik) nie przeszkadza, dron ustawia się równo z kratką statku. Gdy blok wystaje z boku albo dalej, baza da ten connector dopiero, gdy raz ręcznie zadokujesz tam drona. Dron pamięta do 10 takich portów.
-- Gdy nie ma wolnego portu, linia `Port dla ...:` mówi, co jest nie tak z pozostałymi (`zajety`, `wylaczony`, `uszkodzony`, `ma zasloniety wylot`). Zwolniony port dron dostaje w kilka sekund.
-- **Po przebudowie statku kliknij Recompile.** Nowych connectorów, rotorów i tłoków skrypt sam nie szuka.
-- Gdy dron prosi o miejsce, baza przestaje obracać statek do słońca. Nie daje zgody, gdy sterujesz statkiem albo leci nim blok AI.
-- Każdy dron ma na panelu PB swoją linię `Port dla <nazwa grida>:` z connectorem i powodem, jeśli czeka. Zanim pierwszy raz zadokuje, nazywa się tam po prostu `drona`.
-- Antena dostaje co najmniej 2 km zasięgu (`DroneRange`) na starcie i przy Recompile, chyba że ma `Ignore` w nazwie. Kanał (`DroneChannel`) musi być taki sam jak `Channel` w skrypcie drona. `DronePort = false` wyłącza port drona.
-
-### Naprawa statku przez drona
-
-Statek sam znajduje swoje uszkodzone bloki i prosi drona z `src/WelderDrone` o naprawę. Kod jest w `src/Modules/Service.cs`, w grze to dalej jeden skrypt i jeden PB.
-
-- Sprawdza bloki co 10 s, po kawałku. Kolejność: zasilanie, silniki i żyroskopy, connectory, anteny, reszta. Zadrapania poniżej 1% pomija, tak jak bloki z `Ignore` w nazwie.
-- Dron przylatuje tylko, gdy statek stoi. Gdy ruszysz albo siądziesz za sterami i zaczniesz lecieć, dron cofa się i wraca do portu.
-- Podczas naprawy statek nie obraca się do słońca, a inne statki czekają z dokowaniem. Gdy któryś czeka 3 minuty (`RepairWaitSec`), dron robi przerwę i go wpuszcza.
-- Panel PB: `Naprawa: do zespawania 3`, pod spodem blok i co robi dron. `Do naprawy recznie: ...` podaje przy bloku powód: `(zabudowany)` = z żadnej strony nie ma wolnego przelotu, `(zaslania statek w porcie albo czesc ruchoma)`, `(dron nie dal rady)` = próbował i nic nie przybyło; bez powodu = brakuje części. Bez części próbuje znowu co 5 min. Przelot to 2 x 2 kratki (5 x 5 m): przy ścianie dron leci odsunięty od niej o 0,8 m.
-- **Uszkodzonego pancerza, który jeszcze stoi, gra nie pokazuje skryptowi.** Ten naprawiasz sam.
-- `RepairAsk = false` wyłącza całość.
-
-### Drony kilku właścicieli
-
-- Uszkodzony blok naprawia dron tego gracza, do którego blok należy.
-- Gdy właściciel nie ma drona na dyżurze (komenda `start`) albo jego dron milczy od minuty, leci pierwszy wolny.
-- Dron kolegi się ładuje: jego bloki czekają, a Twój dron robi w tym czasie swoje. Panel: `Nazwa bloku, czeka na drona wlasciciela`.
-- Właściciel drona to właściciel jego PB.
-- Baza i drony umawiają się na wspólnym kanale frakcji `SWFNet` ([opis](../../docs/net-protocol.md)). **Statek i wszystkie drony wgraj razem:** dron ze starym skryptem nie dostanie naprawy.
-- Zniszczony blok odbudowuje dron poprzedniego właściciela, o ile skrypt widział ten blok od ostatniego Recompile. Inaczej dron właściciela PB statku. Nowy blok należy do właściciela drona, który go postawił.
-- Pancerz nie ma właściciela, więc leci pierwszy wolny.
-
-### Odbudowa zniszczonych bloków
-
-Dron stawia od nowa bloki, których już nie ma, także pancerz. Potrzebuje projektora na statku.
-
-1. Postaw projektor na głównym gridzie statku (tym z kokpitem). Odepnij zadokowane statki i zapisz blueprint sprawnego statku (Ctrl+B).
-2. Wczytaj ten blueprint do projektora. Przesunięcie i obrót skrypt ustawi sam.
-3. `python tools/bplist.py "<nazwa blueprintu>"` i wklej schowek do Custom Data **PB statku**. Recompile.
-
-- Panel PB: `Zniszczone: 4` i powód, jeśli dron nie może budować. Pusto = wszystko stoi.
-- Najpierw kończy zaczęte bloki, potem według ważności jak przy naprawie. Pancerz na końcu.
-- Blok zdjęty celowo też wróci. Po przebudowie statku zrób nowy blueprint i nową listę albo ustaw `Rebuild = false`.
-- Projektora i PB dron nie odbuduje, gdy zginą: bez nich nie ma projekcji ani skryptu. Osobnych gridów na rotorach i tłokach też nie.
-- Po Recompile w trakcie spawania pancerza jedna płyta może zostać niedospawana, bo gra nie mówi, czy pancerz jest gotowy.
-
-### Porty dla innych statków
-
-Baza podaje wolny port każdemu statkowi Twojemu albo z Twojej frakcji, którego skrypt pyta na kanale `PaoloDock` (razem z dronami najwyżej 12). Gotowy moduł radia dla takiego statku: `src/Modules/DockRadio.cs`, instrukcja dla agenta albo autora skryptu: [docs/dock-protocol.md](../../docs/dock-protocol.md).
-
-- Koparka `Minerek` z [SEAI](https://github.com/Zbig281/SEAI) używa tego samego protokołu: działa z tą bazą bez zmian, `DockChannel` po obu stronach to `PaoloDock`.
-- `DockCheckClearance = false`: innym statkom skrypt nie odmawia portu przez zasłonięty wylot, bo zgrubny obrys odrzucał też dobre porty. Prześwit sprawdzasz sam. Drony spawające mają tę kontrolę zawsze.
-- **Ekran portów:** panel LCD z `[SEAI] DOK` w nazwie, na tym samym gridzie co PB. Pokazuje, kto stoi w porcie, kto podchodzi, kto czeka i dlaczego. Nowy panel skrypt znajduje w ciągu 10 s. Gaśnie razem z innymi, gdy nikogo nie ma na statku. Autor: Zbig281 ([SEAI](https://github.com/Zbig281/SEAI)), moduł `src/Modules/DockLcd.cs`.
-- Zasady wyboru są te same co dla drona, tylko baza sprawdza wylot na szerokość i długość danego statku.
-- Mały port (`LargeBlockInsetConnectorSmall`) dostają tylko statki z małym connectorem, np. dron z `src/AssaultDrone`, i tylko takie porty. Statki z pełnym connectorem i drony spawające małego portu nie dostaną.
-- Port, który ma dron, nie jest dawany innym, dopóki baza słyszy drona. Dwa drony i koparka to trzy connectory.
-- Dokuje albo odlatuje jeden statek naraz, pozostałe czekają. Kto przez 2 min nie wejdzie w korytarz, traci kolej.
-- Linia `Port dla <statek>:` na panelu PB mówi, który port dostał i dlaczego czeka. `DockPort = false` wyłącza całość.
 
 ### Ucieczka przed wrogiem (bloki AI)
 

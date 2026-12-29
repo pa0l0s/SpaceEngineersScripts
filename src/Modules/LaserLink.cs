@@ -41,17 +41,20 @@ namespace ScriptingClass
         const string LaserFoeChannel = "PaoloDrone.foe";   // the base passes the enemy on to its drones (CallChannel of AssaultDrone), "" = no
         // ----------------------
 
-        class LlAnt { public IMyLaserAntenna B; public double T = -1e9, Score; }
+        class LlAnt { public IMyLaserAntenna B; public double T = -1e9, Score; public int N; }   // N: tries without a link, picks the antenna of the base
         readonly List<LlAnt> _llAnt = new List<LlAnt>();
         readonly List<Vector3D> _llAt = new List<Vector3D>();      // the antennas of the other side, where they were at _llGot
         readonly Dictionary<long, double> _llTold = new Dictionary<long, double>();
+        readonly Dictionary<long, string> _llWait = new Dictionary<long, string>();     // enemies seen while there was no way to tell, newest report of each
+        readonly Dictionary<long, double> _llWaitT = new Dictionary<long, double>();
+        readonly List<int> _llPick = new List<int>();
         bool _llBase, _llUp;                       // this is the base; a laser is connected
         long _llPeer;                              // the other side, 0 = none
         int _llOn, _llMine, _llFoeN;               // connected antennas of the other side and of this one, one bit each
         Vector3D _llVel, _llFoeAt;
-        double _llGot = -1e9, _llRunT, _llSayT = -1e9, _llTryT = -1e9, _llUpT, _llBusyT = -1e9, _llFoeT = -1e9, _llWaitT;
-        string _llWait = "", _llFoeName = "", _llNote = "";
-        Action<Vector3D, Vector3D, string> _llOnFoe;   // on the base: place, velocity and name of an enemy a ship has seen
+        double _llGot = -1e9, _llRunT, _llSayT = -1e9, _llTryT = -1e9, _llUpT, _llBusyT = -1e9, _llFoeT = -1e9;
+        string _llFoeName = "", _llNote = "";
+        Action<Vector3D, Vector3D, string> _llOnFoe = null;   // on the base: place, velocity and name of an enemy a ship has seen
 
         void LaserSetup(List<IMyTerminalBlock> blocks)
         {
@@ -72,7 +75,7 @@ namespace ScriptingClass
             _llRunT = _netT;
             _llMine = 0;
             for (int i = 0; i < _llAnt.Count; i++)
-                if (_llAnt[i].B.IsWorking && _llAnt[i].B.Status == MyLaserAntennaStatus.Connected) _llMine |= 1 << i;
+                if (_llAnt[i].B.IsWorking && _llAnt[i].B.Status == MyLaserAntennaStatus.Connected) { _llMine |= 1 << i; _llAnt[i].N = 0; }
             _llUp = _llMine != 0;
             if (_llUp) _llUpT = _netT;
             // The base keeps the last place of a ship it gave up: the range goes on growing for it.
@@ -80,15 +83,22 @@ namespace ScriptingClass
             LaserReach();
 
             // Where this side is. The ship says it to its base; without a base, or out of reach, to everybody (radio).
-            if (_netT - _llSayT >= (_llPeer != 0 && _netT - _llGot < 3 * LaserSay ? LaserSay : LaserAsk) && (_llPeer != 0 || !_llBase))
+            // A side without a laser antenna says nothing: it would only keep the place of a ship that has one.
+            if (_llAnt.Count > 0 && _netT - _llSayT >= (_llPeer != 0 && _netT - _llGot < 3 * LaserSay ? LaserSay : LaserAsk) && (_llPeer != 0 || !_llBase))
             {
                 _llSayT = _netT;
                 string t = "n=" + _llAnt.Count + ";on=" + _llMine + ";" + NetPut("v", vel);
                 for (int i = 0; i < _llAnt.Count; i++) t += NetPut("p" + i, _llAnt[i].B.GetPosition());
                 if ((_llPeer == 0 || !NetSend(_llPeer, "LASER", t)) && !_llBase) NetSend(0, "LASER", t);
             }
-            // An enemy seen while there was no way to tell.
-            if (_llWait.Length > 0 && _llPeer != 0 && _netT - _llWaitT < LaserFoeOld && NetSend(_llPeer, "WROG", _llWait + NetPut("wiek", _netT - _llWaitT))) _llWait = "";
+            // An enemy seen while there was no way to tell: one in a run.
+            if (_llWait.Count > 0)
+            {
+                long id = 0;
+                foreach (var k in _llWait.Keys) { id = k; break; }
+                double old = _netT - _llWaitT[id];
+                if (old > LaserFoeOld || _llPeer != 0 && NetSend(_llPeer, "WROG", _llWait[id] + NetPut("wiek", old))) { _llWait.Remove(id); _llWaitT.Remove(id); }
+            }
 
             if (!_llBase) LaserAim();
         }
@@ -105,7 +115,7 @@ namespace ScriptingClass
                 for (int j = 0; j < _llAt.Count; j++) far = Math.Max(far, Vector3D.Distance(_llAt[j] + _llVel * age, b.GetPosition()));
                 double want = far * (1 + LaserSpare) + LaserPad + (age > 3 * LaserSay ? LaserDrift * age : 0);
                 want = Math.Min(want, LaserMax > 0 ? LaserMax : 1e9);
-                if (Math.Abs(want - b.Range) > 0.05 * want) b.Range = (float)want;
+                if (Math.Abs(want - b.Range) > 0.05 * want || LaserMax > 0 && b.Range > LaserMax) b.Range = (float)want;
             }
         }
 
@@ -130,28 +140,22 @@ namespace ScriptingClass
                 if (best == null || a.T < best.T - 1 || a.T < best.T + 1 && a.Score > best.Score) best = a;
             }
             if (best == null) return;
-            int to = -1;
-            if (_llUp)
-            {
-                // The second pair: the antenna of the base that is free. Not when the game could take the wrong one.
-                if (!LaserTwo || age > 3 * LaserSay || _llOn == 0 || LaserNear()) return;
-                for (int j = 0; j < _llAt.Count; j++) if ((_llOn & 1 << j) == 0) to = j;
-            }
-            else
-            {
-                double near = double.MaxValue;
-                for (int j = 0; j < _llAt.Count; j++)
-                {
-                    double d = Vector3D.DistanceSquared(_llAt[j] + _llVel * age, best.B.GetPosition());
-                    if (d < near) { near = d; to = j; }
-                }
-            }
-            if (to < 0) return;
+            // The second pair: only an antenna of the base that is free. Not when the game could take the wrong one.
+            if (_llUp && (!LaserTwo || age > 3 * LaserSay || _llOn == 0 || LaserNear())) return;
+            _llPick.Clear();
+            for (int j = 0; j < _llAt.Count; j++) if (!_llUp || (_llOn & 1 << j) == 0) _llPick.Add(j);
+            if (_llPick.Count == 0) return;
+            // The nearest one first; after a try that gave no link the next one, so a hidden antenna of the base does not stop the rest.
+            Vector3D from = best.B.GetPosition();
+            _llPick.Sort((x, y) => Vector3D.DistanceSquared(_llAt[x], from).CompareTo(Vector3D.DistanceSquared(_llAt[y], from)));
+            int to = _llPick[best.N++ % _llPick.Count];
             Vector3D p = _llAt[to] + _llVel * age;
             double far = Vector3D.Distance(p, best.B.GetPosition());
             // The block or LaserMax does not let it reach that far.
+            // Its turn is over all the same: the next run takes another antenna or another place.
+            best.T = _netT;
             if (best.B.Range < far) { _llNote = "za daleko dla anteny " + best.B.CustomName + ": " + (far / 1000).ToString("0.0") + " km"; return; }
-            best.T = _llTryT = _netT;
+            _llTryT = _netT;
             // A permanent link is never found again by its place once it is lost.
             if (best.B.IsPermanent) best.B.IsPermanent = false;
             best.B.SetTargetCoords("GPS:LL:" + p.X.ToString("0.##", NetAny) + ":" + p.Y.ToString("0.##", NetAny) + ":" + p.Z.ToString("0.##", NetAny) + ":");
@@ -181,7 +185,7 @@ namespace ScriptingClass
                 if (_llOnFoe != null) _llOnFoe(_llFoeAt, v, _llFoeName);
                 return;
             }
-            if (m.Kind != "LASER") return;
+            if (m.Kind != "LASER" || _llAnt.Count == 0) return;
             bool other = _llPeer != 0 && m.From != _llPeer;
             if (_llBase)
             {
@@ -196,7 +200,7 @@ namespace ScriptingClass
                 if (other && _netT - _llGot <= LaserLose) return;
             }
             int n = (int)m.Num("n", 0);
-            if (n < 0 || n > 4) return;
+            if (n < 1 || n > 4) return;
             var at2 = new List<Vector3D>();
             for (int i = 0; i < n; i++) { Vector3D p; if (!LaserVec(m.Get("p" + i), out p)) return; at2.Add(p); }
             if (m.From != _llPeer) _llSayT = -1e9;     // the answer goes out at once
@@ -213,7 +217,9 @@ namespace ScriptingClass
             if (_llTold.Count > 50) _llTold.Clear();
             _llTold[id] = _netT; _llFoeN++; _llFoeT = _netT; _llFoeName = name ?? "";
             string text = "id=" + id + ";" + NetPut("poz", at) + NetPut("v", vel) + "nazwa=" + _llFoeName.Replace(';', ' ').Replace('=', ' ') + ";";
-            if (_llPeer == 0 || !NetSend(_llPeer, "WROG", text)) { _llWait = text; _llWaitT = _netT; }
+            if (_llPeer != 0 && NetSend(_llPeer, "WROG", text)) { _llWait.Remove(id); _llWaitT.Remove(id); return; }
+            if (_llWait.Count > 50) { _llWait.Clear(); _llWaitT.Clear(); }
+            _llWait[id] = text; _llWaitT[id] = _netT;
         }
 
         static bool LaserVec(string s, out Vector3D v)
@@ -246,7 +252,7 @@ namespace ScriptingClass
             if (_llFoeN > 0)
             {
                 t += "\nWrog: " + (_llFoeName.Length > 0 ? _llFoeName : "?") + ", " + (_netT - _llFoeT).ToString("0") + " s temu";
-                t += _llBase ? ", przekazany dronom" : _llWait.Length > 0 ? ", czeka na lacze" : ", zgloszony";
+                t += _llBase ? ", przekazany dronom" : _llWait.Count > 0 ? ", czeka na lacze" : ", zgloszony";
             }
             return t;
         }

@@ -30,6 +30,7 @@ namespace ScriptingClass
         IMyShipController _pit;
         readonly List<IMyTerminalBlock> _tmp = new List<IMyTerminalBlock>();
         readonly List<IMyTerminalBlock> _eyes = new List<IMyTerminalBlock>();    // turrets, turret controllers, sensors
+        readonly List<MyDetectedEntityInfo> _seen = new List<MyDetectedEntityInfo>();
         string _shown = "";
 
         public Program()
@@ -61,12 +62,15 @@ namespace ScriptingClass
             _seeAt = (_seeAt + 1) % _eyes.Count;
             var b = _eyes[_seeAt];
             if (!b.IsWorking) return;
-            MyDetectedEntityInfo e;
-            if (b is IMyLargeTurretBase) e = ((IMyLargeTurretBase)b).GetTargetedEntity();
-            else if (b is IMyTurretControlBlock) e = ((IMyTurretControlBlock)b).GetTargetedEntity();
-            else e = ((IMySensorBlock)b).LastDetectedEntity;
-            if (e.IsEmpty() || e.Relationship != MyRelationsBetweenPlayerAndBlock.Enemies) return;
-            LaserFoe(e.EntityId, e.Position, e.Velocity, e.Name);
+            _seen.Clear();
+            if (b is IMyLargeTurretBase) _seen.Add(((IMyLargeTurretBase)b).GetTargetedEntity());
+            else if (b is IMyTurretControlBlock) _seen.Add(((IMyTurretControlBlock)b).GetTargetedEntity());
+            else ((IMySensorBlock)b).DetectedEntities(_seen);     // all of them: the last one can be a friend
+            for (int i = 0; i < _seen.Count; i++)
+            {
+                var e = _seen[i];
+                if (!e.IsEmpty() && e.Relationship == MyRelationsBetweenPlayerAndBlock.Enemies) LaserFoe(e.EntityId, e.Position, e.Velocity, e.Name);
+            }
         }
 
         public void Main(string argument, UpdateType updateSource)

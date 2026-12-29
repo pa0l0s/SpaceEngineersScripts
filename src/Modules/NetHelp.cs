@@ -20,13 +20,14 @@ namespace ScriptingClass
         class NetOffer { public double Far, T, Skip; public long Owner; public bool Ready; }
         readonly Dictionary<long, NetOffer> _nhOffer = new Dictionary<long, NetOffer>();       // the drones on duty
         Func<long, bool> _nhFits;                  // may this drone come? null = any
-        bool _nhWant, _nhComes;                    // needs a drone; the one that has the job has said that it comes
+        bool _nhWant, _nhComes, _nhQuiet;          // needs a drone; the one that has the job has said that it comes; set by the host: no calls now, a drone is sent away
         long _nhWho;                               // the drone that has the job
         double _nhHeard, _nhCall = -1e9, _nhSent;
 
         // owner: only a drone of his can do what is left now, 0 = any.
         void HelpTick(bool want, Vector3D at, double radius, int blocks, long owner)
         {
+            if (_nhQuiet) { HelpEnd("walka"); want = false; }
             _nhWant = want;
             if (!want) { if (_nhWho != 0 && _netT > HelpWake) HelpEnd("naprawione"); _nhCall = -1e9; return; }
             if (_nhWho != 0)

@@ -49,7 +49,7 @@ public void Main(string arg, UpdateType u)
 - `_llUp`: jest łącze. `LaserText()`: tekst na panel.
 - Kolejka `IGC.UnicastListener` jest jedna na PB, zasady jak w `docs/net-protocol.md`.
 
-Skrypt bez własnej logiki: gotowy `src/ShipLaser`, ten sam dla statku i bazy.
+Skrypt bez własnej logiki: gotowy `src/ShipLaser`, ten sam dla statku i bazy. Baza z portami i naprawami: `src/TrafficControl` ma stronę "baza" w sobie, osobny ShipLaser jest tam zbędny.
 
 ## Sterowanie dronem z bazy
 

@@ -37,6 +37,7 @@ python tools/pbmin.py src/<Project>/Program.cs
 - `src/Modules/DockRadio.cs` is the module for ships that dock to PaoloStartShip: the base gives every friendly ship that asks a free connector. How to use it: `docs/dock-protocol.md`.
 - Repairs by the welder drone: a ship joins `Net.cs`, `NetHelp.cs`, `Lane.cs`, `Service.cs` and `ServiceGuest.cs` (`src/ShipService` is the ready script with nothing else in it; StartShip has its own hooks instead of `ServiceGuest.cs`). The drone side is `NetWork.cs`. Messages: `docs/net-protocol.md`.
 
+- `src/TrafficControl` is the radio script of a base, station or ship, in a programmable block of its own: ports (the base side of `docs/dock-protocol.md`), flight control screens (`DockLcd.cs`), calling the welder drone (`Service.cs`) and the base end of the laser link. StartShip and StartShipBase have no radio code; TrafficControl tells StartShip on `PaoloShip.hold` (same construct only) when it must not turn.
 - Laser link between one ship and the base (enemy reports, remote control from the base): `src/Modules/LaserLink.cs` with `Net.cs`; `src/ShipLaser` is the ready script for both sides. How it works: `docs/laser-protocol.md`.
 
 ## Blueprint maps

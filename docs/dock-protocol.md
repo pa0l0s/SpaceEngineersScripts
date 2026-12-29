@@ -32,7 +32,7 @@ Działający przykład innego autora: koparka `Minerek`, `CargoBatteryDashboard/
 
 ## Zasady
 
-Zmieniaj tylko skrypt swojego statku. Baza (`src/StartShip/Program.cs`, metody `Dock...` i `Drone...`) już to obsługuje. Kanału `PaoloWelder` nie używaj, jest dla dronów spawających. Wzór lotu i dokowania: `src/WelderDrone/Program.cs` (`Listen`, `Corridor`, `StandDist`, `Magnet`). Ograniczenia kompilatora gry (C# 6) i komendy budowania są w `CLAUDE.md`.
+Zmieniaj tylko skrypt swojego statku. Baza (`src/TrafficControl/Program.cs`, metody `Dock...` i `Drone...`; do 2026-12-29 ten kod był w StartShip) już to obsługuje. Kanału `PaoloWelder` nie używaj, jest dla dronów spawających. Wzór lotu i dokowania: `src/WelderDrone/Program.cs` (`Listen`, `Corridor`, `StandDist`, `Magnet`). Ograniczenia kompilatora gry (C# 6) i komendy budowania są w `CLAUDE.md`.
 
 ## Pytanie: statek -> baza
 

@@ -8,7 +8,7 @@ Skrypt PB dla stacji `PaoloStartShipBase`, czyli `PaoloStartShip` przebudowanego
 2. PB -> Edit -> Ctrl+V -> Check Code -> OK.
 3. Wgraj do tego samego PB, w którym był StartShip: bloki, które stary skrypt wyłączył w trybie oszczędnym, nowy włączy z powrotem.
 
-Argumenty: `refresh` - szuka bloków od nowa (Recompile robi to samo); `strefa` - potwierdza, że zgaszone strefy wyłączyłeś celowo (gasi alarm `STREFA NIE DZIALA`).
+Argumenty: `refresh` - szuka bloków od nowa (Recompile robi to samo); `strefa` - potwierdza, że zgaszone strefy wyłączyłeś celowo (gasi alarm `STREFA NIE DZIALA` po wyłączeniu strefy albo zdjęciu bloku; przy kolizji lub `Inactive` usuń przyczynę albo wyłącz przełącznik).
 
 Przy pierwszym starcie po StartShip skrypt raz wyłącza bloki AI Move, które stary skrypt włączył do ucieczki.
 
@@ -32,22 +32,20 @@ Działa tak samo, opis jest w [README StartShip](../StartShip/README.md):
 - ucieczka z blokami AI
 - postój przy podlatującym małym statku. Sensor dostaje teraz zasięg bazy + 2,5 m (`SensorMargin`) i skrypt nie włącza mu już wykrywania małych statków.
 
-## Porty na stacji
+## Porty, naprawy i radio
 
-- Stacja nie czeka z zgodą na dokowanie: nie ma obrotu, który trzeba by zatrzymać.
-- Kokpit dalej jest potrzebny: connector musi być na tym samym gridzie co kokpit, a naprawy przez drona działają tylko ze sprawnym kokpitem.
-- Gdy zamienisz stację z powrotem w statek, wracają zasady statku: zgoda tylko ze sprawnym kokpitem i gdy nie sterujesz.
+Od 2026-12-29 robi to skrypt `src/TrafficControl` w osobnym bloku programowalnym tej stacji. StartShipBase nie używa radia. Bez TrafficControl stacja nie daje portów i nie woła drona.
 
 ## Safe Zone
 
 Skrypt tylko czyta. Strefy sam nie włącza ani nie wyłącza i chipów nie przenosi.
 
-- Pokazuje: strefa `wl` / `wyl` / `startuje` / `NIE DZIALA`, ile Zone Chipów jest w bloku Safe Zone i ile poza nim na bazie, na ile godzin starczą chipy z bloku. Bloki z `Ignore` w nazwie się nie liczą. Przy kilku strefach liczy się blok, w którym chipów jest najmniej.
-- Stan bierze z opisu bloku (prawy dolny róg terminala: `Enabled`, `Initializing...`, `Disabled`, `Inactive`), bo sam przełącznik zostaje włączony także wtedy, gdy strefa się odlicza albo nie ruszyła przez kolizję lub brak chipa. Słowa są w CONFIG (`ZoneTxt...`), dla gry po angielsku.
+- Pokazuje: strefa `wl` / `wyl` / `startuje` / `NIE DZIALA`, ile Zone Chipów jest w bloku Safe Zone i ile poza nim na bazie, na ile godzin starczą chipy z bloku. Bloki Safe Zone z `Ignore` w nazwie się nie liczą. Przy kilku strefach liczy się blok, w którym chipów jest najmniej.
+- Stan bierze z opisu bloku (prawy dolny róg terminala: `Enabled`, `Initializing...`, `Disabled`, `Inactive`, `Safe Zone collision.`), bo sam przełącznik zostaje włączony także wtedy, gdy strefa się odlicza albo nie ruszyła przez kolizję lub brak chipa. Słowa są w CONFIG (`ZoneTxt...`), dla gry po angielsku.
 - `wl?` / `startuje?`: skrypt nie rozpoznał opisu bloku i zna tylko przełącznik. Wtedy 120 s startu (`ZoneStartS`) odlicza sam, a panel PB pokazuje, co podaje blok. Wpisz te słowa do CONFIG.
-- **Godziny liczy z całych chipów:** `ZoneChipHours = 1` to 1 chip na godzinę, jak w plikach gry. Serwer może to zmienić, a PB tego nie odczyta: sprawdź w panelu bloku i popraw stałą. Czasu do następnego chipa PB też nie widzi, więc prawdziwy czas jest o część godziny dłuższy.
+- **Godziny liczy z całych chipów:** `ZoneChipHours = 1` to 1 chip na godzinę, jak w plikach gry. Serwer może to zmienić, a PB tego nie odczyta: sprawdź w panelu bloku i popraw stałą. Czasu do następnego chipa skrypt celowo nie czyta z opisu bloku, więc prawdziwy czas jest o część godziny dłuższy.
 - Alarm `MALO CHIPOW`: strefa włączona, a chipy w bloku starczą na mniej niż 12 h (`ZoneAlarmH`). Chipy w kontenerach się nie liczą, dopóki nie trafią do bloku.
-- Alarm `STREFA NIE DZIALA`: któraś strefa była włączona i zgasła, albo przełącznik jest włączony, a blok podaje `Inactive`. Gra sama ją wyłącza, gdy blok straci prąd, zostanie uszkodzony albo zabraknie chipa, a PB nie odróżni tego od wyłączenia ręką. Alarm znika, gdy strefa wróci albo po argumencie `strefa`.
+- Alarm `STREFA NIE DZIALA`: któraś strefa była włączona i zgasła, albo przełącznik jest włączony, a blok podaje `Inactive` albo kolizję stref. Gra sama ją wyłącza, gdy blok straci prąd, zostanie uszkodzony albo zabraknie chipa, a PB nie odróżni tego od wyłączenia ręką. Alarm znika, gdy strefa wróci. Po zgaszeniu strefy albo zdjęciu bloku gasi go też argument `strefa`; kolizja i `Inactive` przy włączonym przełączniku alarmują, dopóki trwają.
 - Blok z `Ignore` w nazwie skrypt pomija.
 
 ## Ekrany kokpitu
