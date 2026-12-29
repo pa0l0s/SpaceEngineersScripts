@@ -40,6 +40,10 @@ Tag `SWFNet`, dane `MyTuple<long, long, string, string>`:
 - Po Recompile statku dron, który dalej mówi `LECE`, zostaje. Przez pierwsze 30 s także wtedy, gdy statek nie zna jeszcze swoich uszkodzeń.
 - Dron, który 3 razy zgłosił się na próżno, pomija ten statek przez minutę.
 
+## Łącze laserowe
+
+Rodzaje `LASER` i `WROG`: `docs/laser-protocol.md`.
+
 ## Moduły
 
 Do `.csproj` obok `Program.cs`: `Net.cs` oraz `NetHelp.cs` (statek) albo `NetWork.cs` (dron), wszystkie z `src/Modules`. Klasa: `public partial class Program : MyGridProgram`. Sklei je `tools/pbmin.py`.
