@@ -1,6 +1,6 @@
 # Łącze laserowe statek-baza
 
-Dla każdego, kto pisze skrypt statku albo bazy we frakcji. Stan 2026-12-29: kod się kompiluje i przechodzi kompilator gry, w grze sprawdzone: pierwsze połączenie (latająca baza, `baza` w Custom Data), obrót statku o 180°, lot na ponad 5 km bez radia z zasięgiem idącym za dystansem (6,5 km przy 5,0 km), chwilami dwa łącza naraz. zgłoszenie wroga laserem i start zadokowanego drona., powrót łącza po zerwaniu. **Nie sprawdzone:** sterowanie statkiem z bazy przez Remote Control.
+Dla każdego, kto pisze skrypt statku albo bazy we frakcji. Stan 2026-12-29: kod się kompiluje i przechodzi kompilator gry, w grze sprawdzone: pierwsze połączenie (latająca baza, `baza` w Custom Data), obrót statku o 180°, lot na ponad 5 km bez radia z zasięgiem idącym za dystansem (6,5 km przy 5,0 km), chwilami dwa łącza naraz. zgłoszenie wroga laserem i start zadokowanego drona., powrót łącza po zerwaniu, sterowanie statkiem z bazy przez Remote Control.
 
 Po co: radio zdradza pozycję, laser nie. Scout lata z radiem na krótki zasięg, a z bazą rozmawia laserem. Dokowanie i naprawy zostają na radiu (`docs/dock-protocol.md`, `docs/net-protocol.md`).
 
@@ -54,6 +54,8 @@ Skrypt bez własnej logiki: gotowy `src/ShipLaser`, ten sam dla statku i bazy.
 ## Sterowanie dronem z bazy
 
 Moduł tylko trzyma łącze. Gracz siada w bazie, w terminalu wybiera statek widoczny przez laser, na jego Remote Control klika Control. Dopóki jest choć jedno łącze, sterowanie działa.
+
+**Statek strzela, ale nie leci ani się nie obraca:** któryś kokpit ma zaznaczone `Main Cockpit`. Wtedy tylko on steruje silnikami i żyroskopami. Odznacz to. Drugi powód: włączone AI Behavior na bloku AI Flight.
 
 ## Co trzeba wiedzieć
 

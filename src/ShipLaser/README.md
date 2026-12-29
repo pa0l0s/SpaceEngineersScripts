@@ -2,7 +2,7 @@
 
 Łącze laserowe między jednym statkiem a bazą. Statek zgłasza nim bazie każdego wroga, którego widzi, a baza wzywa drony bojowe (`src/AssaultDrone`). Przez to samo łącze gracz steruje statkiem z bazy. Jak to działa: `docs/laser-protocol.md`.
 
-Stan 2026-12-29: w grze jeszcze nie sprawdzony.
+Stan 2026-12-29: sprawdzony w grze (łącze, obrót, 5 km, powrót po zerwaniu, wróg i start drona, sterowanie z bazy).
 
 ## Wgranie
 
@@ -25,3 +25,4 @@ Stan 2026-12-29: w grze jeszcze nie sprawdzony.
 - Baza trzyma jeden statek naraz.
 - `Ignore` w nazwie anteny laserowej, wieżyczki albo sensora wyłącza ten blok ze skryptu.
 - Zgłaszani są tylko wrogowie, nie neutralni.
+- Sterowanie z bazy: na statku nie może być zaznaczone `Main Cockpit`, inaczej Remote Control strzela, ale nie leci.
