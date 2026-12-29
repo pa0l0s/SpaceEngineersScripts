@@ -39,6 +39,7 @@ Tag `SWFNet`, dane `MyTuple<long, long, string, string>`:
 - 60 s ciszy zrywa umowę po obu stronach.
 - Po Recompile statku dron, który dalej mówi `LECE`, zostaje. Przez pierwsze 30 s także wtedy, gdy statek nie zna jeszcze swoich uszkodzeń.
 - Dron, który 3 razy zgłosił się na próżno, pomija ten statek przez minutę.
+- **Cisza:** skrypt statku ustawia `_nhQuiet = true` (domyślnie `false`), gdy dron ma nie przylatywać, np. w walce. Statek nie nadaje wtedy `NAPRAWA`, umówionego drona odsyła od razu `KONIEC` z `powod=walka`, a `ServiceGuest.cs` przywraca zasięg anten. Używa tego LargeFighter.
 
 ## Łącze laserowe
 

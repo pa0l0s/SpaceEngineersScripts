@@ -105,6 +105,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ShipService", "ShipService\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ShipLaser", "ShipLaser\ShipLaser.csproj", "{5BC892F2-9B8E-4825-AA4F-AB996017D313}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TrafficControl", "TrafficControl\TrafficControl.csproj", "{92E9FED3-FCC7-4351-8AE6-94593D50347C}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WelderDroneBase", "WelderDroneBase\WelderDroneBase.csproj", "{DF67EFE8-FADD-4829-B6DF-9461587D69A3}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StartShip", "StartShip\StartShip.csproj", "{1015EBE1-3670-4F05-8870-4E8989BDC707}"
@@ -117,7 +119,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HydroMiner", "HydroMiner\Hy
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HydroSpaceMiner", "HydroSpaceMiner\HydroSpaceMiner.csproj", "{4289681B-0CB9-40BD-A3A2-A0580E931C08}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TrafficControl", "TrafficControl\TrafficControl.csproj", "{92E9FED3-FCC7-4351-8AE6-94593D50347C}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LargeFighter", "LargeFighter\LargeFighter.csproj", "{21F073E5-5D6E-4917-BBC9-6C96B314F6A5}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -329,6 +331,10 @@ Global
 		{5BC892F2-9B8E-4825-AA4F-AB996017D313}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{5BC892F2-9B8E-4825-AA4F-AB996017D313}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{5BC892F2-9B8E-4825-AA4F-AB996017D313}.Release|Any CPU.Build.0 = Release|Any CPU
+		{92E9FED3-FCC7-4351-8AE6-94593D50347C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{92E9FED3-FCC7-4351-8AE6-94593D50347C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{92E9FED3-FCC7-4351-8AE6-94593D50347C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{92E9FED3-FCC7-4351-8AE6-94593D50347C}.Release|Any CPU.Build.0 = Release|Any CPU
 		{DF67EFE8-FADD-4829-B6DF-9461587D69A3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{DF67EFE8-FADD-4829-B6DF-9461587D69A3}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{DF67EFE8-FADD-4829-B6DF-9461587D69A3}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -353,10 +359,10 @@ Global
 		{4289681B-0CB9-40BD-A3A2-A0580E931C08}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{4289681B-0CB9-40BD-A3A2-A0580E931C08}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{4289681B-0CB9-40BD-A3A2-A0580E931C08}.Release|Any CPU.Build.0 = Release|Any CPU
-		{92E9FED3-FCC7-4351-8AE6-94593D50347C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{92E9FED3-FCC7-4351-8AE6-94593D50347C}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{92E9FED3-FCC7-4351-8AE6-94593D50347C}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{92E9FED3-FCC7-4351-8AE6-94593D50347C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{21F073E5-5D6E-4917-BBC9-6C96B314F6A5}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{21F073E5-5D6E-4917-BBC9-6C96B314F6A5}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{21F073E5-5D6E-4917-BBC9-6C96B314F6A5}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{21F073E5-5D6E-4917-BBC9-6C96B314F6A5}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

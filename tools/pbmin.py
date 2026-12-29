@@ -8,6 +8,7 @@ clipboard (Windows) and to <script>.min.cs next to the source file.
 Fields named _like_this, local variables, the methods, types and constants of the script (not those
 in CONFIG) get short names (_a, _b, ... most used first); so do public fields of its classes,
 when nothing in lib/*.xml has the same name; --no-rename keeps them.
+--no-clip leaves the clipboard alone.
 
 Modules: a script may be a "partial class Program" in several files. Every
 other file that the .csproj next to the script compiles and that has the same
@@ -350,7 +351,7 @@ def modules(path):
     return found
 
 
-def main(path, rename=True):
+def main(path, rename=True, clip=True):
     extra = modules(path)
     bodies = [body_of(p) for p in [path] + extra]
     if bodies[0] is None:
@@ -371,10 +372,10 @@ def main(path, rename=True):
         print("  with module " + os.path.relpath(f))
     if len(result) > LIMIT:
         sys.exit("pbmin: TOO LONG for the programmable block, %d characters over %d; not copied" % (len(result) - LIMIT, LIMIT))
-    if os.name == "nt":
+    if clip and os.name == "nt":
         subprocess.run(["clip"], input=result.encode("utf-16-le"), check=True)
         print("copied to clipboard")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], "--no-rename" not in sys.argv[2:])
+    main(sys.argv[1], "--no-rename" not in sys.argv[2:], "--no-clip" not in sys.argv[2:])
