@@ -200,6 +200,8 @@ namespace ScriptingClass
             bool other = _llPeer != 0 && m.From != _llPeer;
             if (_llBase)
             {
+                // The ship gives the link up (it has docked, or its pilot said so): the next one does not wait for LaserLose.
+                if (m.Get("koniec") == "1") { if (!other) _llPeer = 0; return; }
                 // One ship at a time.
                 if (other && _netT - _llGot <= LaserLose) { NetSend(m.From, "LASER", "zajety=1"); return; }
             }

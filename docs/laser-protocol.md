@@ -12,7 +12,7 @@ Po co: radio zdradza pozycję, laser nie. Scout lata z radiem na krótki zasięg
 4. **Zerwane łącze:** statek celuje od nowa tam, gdzie baza jest teraz (ostatnia pozycja + prędkość x czas). Próba trwa 20 s, potem następna antena.
 5. **Dwie pary anten:** gdy obie pary się widzą, statek zestawia drugie łącze. Obrót statku zrywa wtedy jedno, drugie zostaje.
 
-Baza trzyma jeden statek. Drugi dostaje `zajety=1` i pyta dalej; miejsce zwalnia się po 120 s ciszy.
+Baza trzyma jeden statek, na wszystkich swoich antenach. Drugi dostaje `zajety=1` i pyta dalej; miejsce zwalnia się po 120 s ciszy albo od razu, gdy statek sam je odda (`koniec=1`, np. po zadokowaniu).
 
 ## Wiadomości
 
@@ -23,6 +23,7 @@ Kanał `SWFNet`, forma jak w `docs/net-protocol.md`.
 | statek do wszystkich | `LASER` | `n` (ile anten), `p0`..`p3` (pozycje anten), `v` (prędkość), `on` (bity połączonych anten) | co 5 s, dopóki nie ma bazy albo baza nie odbiera |
 | statek do bazy, baza do statku | `LASER` | to samo | co 3 s |
 | baza do statku | `LASER` | `zajety=1` | baza ma inny statek |
+| statek do bazy | `LASER` | `koniec=1` | statek oddaje łącze (zadokował albo na komendę); baza jest od razu wolna dla następnego. Od innego statku niż trzymany nic nie znaczy |
 | statek do bazy | `WROG` | `id`, `poz`, `v`, `nazwa`, `wiek` (s, gdy zgłoszenie czekało na łącze) | ten sam wróg najwyżej co 5 s |
 
 Po `WROG` baza nadaje wezwanie dla dronów bojowych: kanał `PaoloDrone.foe`, dane `MyTuple<Vector3D, double>(pozycja, 0)`, czyli to samo, co `src/AssaultDrone` nadaje sam. Drony zadokowane w bazie startują jak na wezwanie innego drona. `WROG` baza przyjmuje od każdego statku frakcji, także radiem.

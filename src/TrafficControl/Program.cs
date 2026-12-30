@@ -27,7 +27,8 @@ namespace ScriptingClass
         static readonly bool DronePort = true; // welder drone: gets a free connector; Ignore in the name keeps a connector out
         const string DroneChannel = "PaoloWelder";   // the same text as Channel in the script of the drone
         static readonly bool DockPort = true;  // other ships: each one that asks on DockChannel gets a free connector too (docs/dock-protocol.md)
-        const string DockChannel = "PaoloDock";
+        const string DockChannel = "PaoloDock"; // a line DockChannel=name in Custom Data of this block goes before it: each base its own channel,
+                                               // and a new version of the script does not change it. The ships get the same line
         static readonly bool DockCheckClearance = false; // true: other ships get no port whose way out is blocked. The check is rough and refused good ports
         const float DroneRange = 2000;         // m, the antenna gets at least this range when there is a port for the drone
         static readonly bool LaserBase = true; // laser antennas on this grid: it is the base end of the laser link to one scout (docs/laser-protocol.md)
@@ -69,9 +70,30 @@ namespace ScriptingClass
             if (DronePort || DockPort) DroneRadio();
         }
 
+        // A line "key=value" in Custom Data of this block; none or an empty one = def. Any other text there is left alone.
+        string Setting(string key, string def)
+        {
+            foreach (var l in (Me.CustomData ?? "").Split('\n'))
+            {
+                string t = l.Trim(); int i = t.IndexOf('=');
+                if (i <= 0 || !string.Equals(t.Substring(0, i).Trim(), key, StringComparison.OrdinalIgnoreCase)) continue;
+                t = t.Substring(i + 1).Trim();
+                if (t.Length > 0) return t;
+            }
+            return def;
+        }
+
+        string _dkCh = DockChannel;            // the channel of the ports now
+
         void Refresh()
         {
             _lookT = _time; _pit = null;
+            string ch = Setting("DockChannel", DockChannel);
+            if (ch != _dkCh)
+            {
+                _dkCh = ch;
+                if (_dkIn != null) { IGC.DisableBroadcastListener(_dkIn); _dkIn = null; }
+            }
             _ctrl.Clear(); _cons.Clear(); _moves.Clear(); _defs.Clear(); _mech.Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
             int best = -1;
@@ -350,7 +372,7 @@ namespace ScriptingClass
 
         void DockTick()
         {
-            if (DockPort && _dkIn == null) _dkIn = IGC.RegisterBroadcastListener(DockChannel + ".ask");
+            if (DockPort && _dkIn == null) _dkIn = IGC.RegisterBroadcastListener(_dkCh + ".ask");
             if (DronePort && _drIn == null) _drIn = IGC.RegisterBroadcastListener(DroneChannel + ".dron");
             while (_dkIn != null && _dkIn.HasPendingMessage)
             {
@@ -379,7 +401,7 @@ namespace ScriptingClass
                 DockPick(s);
                 if (_time - s.Sent < (DockAsks(s) || DockWay(s) ? 0.1 : 1)) continue;
                 s.Sent = _time;
-                if (s.P == null || s.P.Closed) { AtcTransmit(s.Con, IGC.SendUnicastMessage(s.Src, (s.Drone ? DroneChannel : DockChannel) + ".port", NoPort()), null, false, false, "brak portu" + s.Why); continue; }
+                if (s.P == null || s.P.Closed) { AtcTransmit(s.Con, IGC.SendUnicastMessage(s.Src, (s.Drone ? DroneChannel : _dkCh) + ".port", NoPort()), null, false, false, "brak portu" + s.Why); continue; }
                 bool docked = DroneHost(s.Con) != null, works = s.P.IsWorking && (docked || DroneFits(s.P) && !DockTaken(s.P, s)), ok = false;
                 s.No = !DockAsks(s) ? "" : BaseNo(s.P);
                 if (DockFix(s))
@@ -396,7 +418,7 @@ namespace ScriptingClass
                     else if (!DockTurn(s.Con, DockWay(s))) s.No = OtherDocks;
                     else ok = true;
                 }
-                bool sent = IGC.SendUnicastMessage(s.Src, (s.Drone ? DroneChannel : DockChannel) + ".port", PortMsg(s.P, DroneHull(s.P.CubeGrid, DockGrid(s.Con)), ok, works, s.Shut, s.B0, s.B1));
+                bool sent = IGC.SendUnicastMessage(s.Src, (s.Drone ? DroneChannel : _dkCh) + ".port", PortMsg(s.P, DroneHull(s.P.CubeGrid, DockGrid(s.Con)), ok, works, s.Shut, s.B0, s.B1));
                 AtcTransmit(s.Con, sent, s.P, ok, works, s.No);
             }
             _sm = _sg = false;

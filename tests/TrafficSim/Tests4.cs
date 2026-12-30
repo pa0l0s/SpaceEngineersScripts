@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Sandbox.ModAPI.Ingame;
+using VRage;
 using VRageMath;
 using Xunit;
 using Prog = ScriptingClass.Program;
@@ -209,5 +210,47 @@ public class SmallGridPorts
         big.Flags = 1;
         Assert.True(w.Until(() => big.MayGo, 10), w.Panel);
         Assert.Equal(World.IdOf(niche), big.Last.Port);
+    }
+}
+
+/// <summary>DockChannel=name in Custom Data of the programmable block: the channel of this base.</summary>
+public class ChannelFromCustomData
+{
+    static MyTuple<long, long, long, int, double, double> Q(Ship s) { return new MyTuple<long, long, long, int, double, double>(s.ConId, 0, 0, 0, 2, 6); }
+    static void AskOn(World w, Ship s, string channel, double sec) { for (int i = 0; i < sec; i++) { w.Say(s, channel + ".ask", Q(s)); w.Sec(1); } }
+
+    [Fact]
+    public void The_base_listens_and_answers_on_the_channel_of_its_Custom_Data_only()
+    {
+        var w = new World();
+        w.Pb.V["CustomData"] = "notatki gracza\n  dockchannel = Zbig \nx=1";
+        w.Sec(Prog.TestRefreshSec + 2);
+        Ship mine = w.Ship("Koparka Zbiga"), other = w.Ship("Koparka obca");
+        AskOn(w, other, Prog.TestDockChannel, 5);
+        Assert.Empty(other.Inbox);
+        AskOn(w, mine, "Zbig", 5);
+        Assert.NotEmpty(mine.Inbox);
+        Assert.All(mine.Inbox, m => Assert.Equal("Zbig.port", m.Tag));
+        Assert.Equal("notatki gracza\n  dockchannel = Zbig \nx=1", w.Pb.Get<string>("CustomData"));
+    }
+
+    [Fact]
+    public void Without_the_line_and_after_it_is_removed_the_channel_of_the_script_counts()
+    {
+        var w = new World();
+        w.Pb.V["CustomData"] = "DockChannel=";
+        var s = w.Ship("Koparka");
+        s.Flags = 0;
+        Assert.True(w.Until(() => s.Last != null, 5), "an empty line switched the default off");
+        w.Pb.V["CustomData"] = "DockChannel=Zbig";
+        w.Sec(Prog.TestRefreshSec + 2);
+        // What the base still says to a ship it knew goes out on the new channel: the ship does not take it.
+        int n = s.Got.Count;
+        w.Sec(10);
+        Assert.Equal(n, s.Got.Count);
+        Assert.DoesNotContain(w.Sent, m => m.Time > w.Time - 9 && m.Tag == Prog.TestDockChannel + ".port");
+        w.Pb.V["CustomData"] = "";
+        w.Sec(Prog.TestRefreshSec + 2);
+        Assert.True(s.Got.Count > n, "the default channel did not come back");
     }
 }

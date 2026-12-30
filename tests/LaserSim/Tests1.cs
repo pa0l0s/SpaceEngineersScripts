@@ -360,4 +360,28 @@ public class Tests1
         Assert.True(w.Until(() => b.F<long>("_llPeer") == s2.Id, Prog.TestAsk + 2 * World.Dt), b.Panel);
         Assert.True(w.Until(() => s2.Links > 0, Prog.TestTry + 10), s2.Panel);
     }
+
+    [Fact]
+    public void A_ship_that_gives_the_link_up_frees_the_base_at_once_and_only_its_own_ship_can()
+    {
+        Side b, s;
+        var w = Pair(out b, out s, new Vector3D(0, 100, 0));
+        Assert.True(w.Until(() => s.Links > 0, 30));
+        var s2 = w.Ship("Skaut 2", new Vector3D(0, -100, 0));
+        s2.Radio = Radio;
+        w.BootAll();
+        w.Sec(Prog.TestSay + 1);
+        // From a ship the base does not keep: nothing.
+        w.Inject(s2, b, "SWFNet", new VRage.MyTuple<long, long, string, string>(s2.Id, b.Id, "LASER", "koniec=1;"));
+        w.Sec(1);
+        Assert.Equal(s.Id, b.F<long>("_llPeer"));
+        // From its own ship, which then is silent and lets its antennas go.
+        s.Off = true;
+        foreach (var a in s.Ants) a.V["Enabled"] = false;
+        w.Inject(s, b, "SWFNet", new VRage.MyTuple<long, long, string, string>(s.Id, b.Id, "LASER", "koniec=1;"));
+        w.Sec(2 * World.Dt);
+        Assert.NotEqual(s.Id, b.F<long>("_llPeer"));
+        Assert.True(w.Until(() => b.F<long>("_llPeer") == s2.Id, Prog.TestAsk + 1), b.Panel);
+        Assert.True(w.Until(() => s2.Links > 0, Prog.TestTry + 10), s2.Panel);
+    }
 }

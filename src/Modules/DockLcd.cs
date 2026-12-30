@@ -206,7 +206,7 @@ namespace ScriptingClass
                 Color dim = new Color(135, 161, 181), line = new Color(30, 65, 85), card = new Color(10, 23, 35);
                 // Head: title, the channel, and the three counts as icons (docked, coming, waiting).
                 Txt(frame, screen, "KONTROLA DOKOW", x + w * .04f, y + h * .036f, w * .42f, h * .044f, CCyan, AtLeft);
-                Txt(frame, screen, "MATKA / " + (DockPort ? DockChannel : "DOK RADIO WYL"), x + w * .04f, y + h * .074f, w * .42f, h * .022f, dim, AtLeft);
+                Txt(frame, screen, "MATKA / " + (DockPort ? _dkCh : "DOK RADIO WYL"), x + w * .04f, y + h * .074f, w * .42f, h * .022f, dim, AtLeft);
                 int[] counts = { _atcConnected, _atcApproach, _atcWaiting };
                 Color[] colors = { CGreen, CCyan, CYellow };
                 float icon = Math.Min(w * .045f, h * .045f);

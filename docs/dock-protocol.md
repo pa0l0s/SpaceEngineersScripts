@@ -93,6 +93,10 @@ W korytarzu trzymaj się portu, do którego wchodzisz, nawet gdy przyjdzie id in
 2. `Disconnect()`, **wyłącz connector** (`Enabled = false`) i odlatuj po osi. Connector gry przyciąga ponownie po 4 s. Włącz go z powrotem co najmniej 6 m od portu.
 3. W korytarzu wysyłaj flagi `3`. Po wyjściu wyślij raz `0`, wtedy port jest wolny dla innych.
 
+## Kilka baz obok siebie
+
+Każda baza może mieć własny kanał. W Custom Data bloku programowalnego bazy (TrafficControl) i każdego jej statku wpisz tę samą linię, np. `DockChannel=Zbig`. Statek pyta wtedy tylko na `Zbig.ask` i słucha tylko `Zbig.port`, baza tak samo. Bez tej linii obowiązuje kanał ze skryptu (`PaoloDock`). Linia zostaje przy wklejaniu nowej wersji skryptu. Baza czyta ją co 30 s, statek przy Recompile. Inny tekst w Custom Data nie przeszkadza. Naprawy przez drona spawającego (`PaoloWelder`, `SWFNet`) są wspólne, linia ich nie zmienia.
+
 ## Wymagania i pułapki
 
 - Pełnowymiarowy connector dostaje pełnowymiarowy port. Statek z małym connectorem (`ConnectorSmall` albo `SmallBlockInsetConnector`) wysyła flagę `32` i dostaje tylko małe porty bazy (`LargeBlockInsetConnectorSmall`); moduł `DockRadio.cs` robi to sam. Port z `[SMALL]` w nazwie (`SmallGridTag` w skrypcie bazy) dostaje tylko statek z flagą `64`, czyli small grid; `DockRadio.cs` wysyła ją sam, statek ze starszą wersją modułu takiego portu nie dostanie. Portów z `Ignore` w nazwie baza nie daje.

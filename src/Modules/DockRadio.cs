@@ -17,7 +17,8 @@ namespace ScriptingClass
         // =====================================================================
 
         // ------- CONFIG -------
-        const string DockRadioChannel = "PaoloDock";   // the same as DockChannel in the script of the base
+        const string DockRadioChannel = "PaoloDock";   // the same as DockChannel in the script of the base. A line DockChannel=name in Custom Data
+                                                       // of this block goes before it: the ship then talks to the base with that line only
         const float DockRadioRange = 2000;             // m, set on the antennas at the start; 0 = leaves them alone
         // ----------------------
 
@@ -25,6 +26,7 @@ namespace ScriptingClass
         double _dpT, _dpSentT = -1e9, _dpAskT = -1e9, _dpHeardT = -1e9;
         long _dpHome, _dpPort;                         // base and its connector, 0 = not known
         int _dpFlags = -1;
+        string _dpCh = DockRadioChannel;               // the channel now
         bool _dpSmallGrid;                             // a small grid: the base may give it a port that no large grid fits into
         bool _dpSmall;                                 // a small connector: the base gives it only its small ports
         double _dpHalf, _dpLen;
@@ -36,6 +38,12 @@ namespace ScriptingClass
         {
             _dpCon = con;
             _dpHalf = _dpLen = 0;
+            _dpCh = DockRadioChannel;
+            foreach (var l in (Me.CustomData ?? "").Split('\n'))
+            {
+                string t = l.Trim(); int e = t.IndexOf('=');
+                if (e > 0 && string.Equals(t.Substring(0, e).Trim(), "DockChannel", StringComparison.OrdinalIgnoreCase) && t.Substring(e + 1).Trim().Length > 0) { _dpCh = t.Substring(e + 1).Trim(); break; }
+            }
             var all = new List<IMyTerminalBlock>();
             GridTerminalSystem.GetBlocksOfType(all, b => b.IsSameConstructAs(Me));
             var grids = new HashSet<IMyCubeGrid>();
@@ -82,14 +90,14 @@ namespace ScriptingClass
             int flags = (want ? 1 : 0) + (lane ? 2 : 0) + (sameTurn ? 4 : 0) + (_dpSmall ? 32 : 0) + (_dpSmallGrid ? 64 : 0);
             if (flags == _dpFlags && _dpT - _dpSentT < (want || lane ? 1 : 4)) return;
             _dpFlags = flags; _dpSentT = _dpT;
-            IGC.SendBroadcastMessage(DockRadioChannel + ".ask", new MyTuple<long, long, long, int, double, double>(
+            IGC.SendBroadcastMessage(_dpCh + ".ask", new MyTuple<long, long, long, int, double, double>(
                 _dpCon.EntityId, _dpHome, docked ? _dpCon.OtherConnector.EntityId : _dpPort, flags, _dpHalf, _dpLen));
         }
 
         // A script that reads the unicast listener itself passes the messages here. false = not from the base.
         bool DockRadioHear(MyIGCMessage m)
         {
-            if (m.Tag != DockRadioChannel + ".port" || !(m.Data is MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>)) return false;
+            if (m.Tag != _dpCh + ".port" || !(m.Data is MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>)) return false;
             var d = (MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>)m.Data;
             if (_dpHome != 0 && d.Item6.Item5 != _dpHome) return true;
             if (_dpKeep != 0 && d.Item6.Item3 != _dpKeep) return true;
