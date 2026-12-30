@@ -41,6 +41,20 @@ Tag `SWFNet`, dane `MyTuple<long, long, string, string>`:
 - Dron, który 3 razy zgłosił się na próżno, pomija ten statek przez minutę.
 - **Cisza:** skrypt statku ustawia `_nhQuiet = true` (domyślnie `false`), gdy dron ma nie przylatywać, np. w walce. Statek nie nadaje wtedy `NAPRAWA`, umówionego drona odsyła od razu `KONIEC` z `powod=walka`, a `ServiceGuest.cs` przywraca zasięg anten. Używa tego LargeFighter.
 
+## Surowce: czego bazie brakuje
+
+Dla koparek. Nadaje baza (`src/StartShipBase`), sama z siebie, co 30 s. Sprawdzone tylko kompilacją, żadna koparka jeszcze tego nie czyta.
+
+| Kto | Rodzaj | Treść | Kiedy |
+|---|---|---|---|
+| baza do wszystkich | `SUROWCE` | `prog` (np. `0.3`), `lista` = `nazwa:ile,nazwa:ile,...` | co 30 s |
+
+- `lista` ma każdy surowiec, o który baza dba, od najgorszego. `ile` to zapas jako część potrzeb: `0.12` = 12%, najwyżej `99`. Ruda leżąca na bazie jest już wliczona.
+- Poniżej `prog` baza uznaje surowiec za brakujący (`KOP` na jej ekranie). Gdy nic nie jest poniżej, koparka może wziąć pierwszy z listy albo nie lecieć.
+- `nazwa` to podtyp rudy: `Iron`, `Nickel`, `Cobalt`, `Silicon`, `Silver`, `Gold`, `Platinum`, `Magnesium`, `Stone` (żwir), `Ice`. Nieznaną nazwę pomiń.
+- Nadawcę (`Item1`) zapamiętaj, gdy koparka obsługuje więcej niż jedną bazę. Pozycji bazy w wiadomości nie ma.
+- Przykład: `prog=0.3;lista=Cobalt:0.12,Ice:0.25,Iron:0.84,Platinum:11.36`
+
 ## Łącze laserowe
 
 Rodzaje `LASER` i `WROG`: `docs/laser-protocol.md`.

@@ -81,7 +81,7 @@ Ag  ████████ 120%   822 kg / 685 kg
 - Ekran ma 10 wierszy (`MatRows`). Większa liczba to gęstsza lista, przy większej liczbie surowców wiersze same się zwężają.
 - Sztabki zarezerwowane przez kolejki assemblerów się nie liczą, a to, co już w kolejce, liczy się jak zrobione. Gdy kolejkom brakuje sztabek, ten brak dolicza się do potrzeb.
 - **Gwiazdka w tytule (`SUROWCE*`)**: w kolejce assemblera jest coś spoza receptur skryptu (butle, narzędzia, amunicja). Sztabek na to skrypt nie odejmuje, więc wolnych jest mniej, niż pokazuje ekran.
-- Lista jest gotowa do wysłania koparkom przez radio; wysyłki jeszcze nie ma.
+- **Radio dla koparek:** co 30 s (`MatRadioSec`) baza nadaje całą listę na kanale frakcji `SWFNet`, rodzaj `SUROWCE`. Potrzebna jest działająca antena na bazie. Wyłącznik: `MatRadio`. Format: `docs/net-protocol.md`. Koparki jeszcze tego nie czytają.
 
 ## Alarmy
 

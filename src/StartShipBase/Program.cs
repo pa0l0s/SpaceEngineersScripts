@@ -58,6 +58,9 @@ namespace ScriptingClass
         // Ice has a row too: what fills the empty part of the tanks, plus IceSpare kg. L of gas from 1 kg of ice: game files, the PB cannot read them.
         const double IceSpare = 20000, IceO2 = 10, IceH2 = 20;
         const double MatSpare = 2;             // sets of StockList the base wants ingots for, on top of the components it still has to make
+        static readonly bool MatRadio = true;  // the list goes out by radio to the miners of the faction, kind SUROWCE on NetChannel (docs/net-protocol.md)
+        const double MatRadioSec = 30;         // how often; it needs a working antenna on the base
+        const string NetChannel = "SWFNet";    // the same text in all scripts of the faction
         const int MatRows = 10;                // rows of that screen; more materials than that make the rows thinner
         const double MatLow = 0.30;            // a material is to be mined below this share of the wanted ingots; the ore on the base counts as its ingots
         // Ore, blueprint, ingot, kg of ingot from 1 kg of ore: game files, the PB cannot read them. ScrapIngot is the scrap metal ingot.
@@ -305,7 +308,7 @@ namespace ScriptingClass
             }
             _o2 = co > 0 ? fo / co : -1; _h2 = ch > 0 ? fh / ch : -1; _o2All = fo; _h2All = fh;
             _gasIce = Math.Max(0, ch - fh) / IceH2 + Math.Max(0, co - fo) / IceO2;   // the generator takes ice for each gas apart
-            if (_time - _iceT >= 10) { _iceT = _time; UnloadTick(); CountItems(true); CargoTick(); StockTick(); MatTick(); }   // in this order: what was moved counts at once
+            if (_time - _iceT >= 10) { _iceT = _time; UnloadTick(); CountItems(true); CargoTick(); StockTick(); MatTick(); MatSend(); }   // in this order: what was moved counts at once
             else if (_algNew) CountItems(false);
             _algNew = false;
         }
@@ -1275,6 +1278,19 @@ namespace ScriptingClass
             _matOrder.Sort((a, b) => MatRatio(a).CompareTo(MatRatio(b)));
             _matLow = "";
             for (int i = 0; i < _matOrder.Count; i++) if (MatRatio(_matOrder[i]) < MatLow) _matLow += (_matLow.Length > 0 ? "," : "") + _matOrder[i];
+        }
+
+        double _matSent = -1e9;
+
+        // To everybody of the faction: every row, the worst first, as name:share of what is wanted. Names are those of the ores, Ice too.
+        void MatSend()
+        {
+            if (!MatRadio || _matOrder.Count == 0 || _time - _matSent < MatRadioSec) return;
+            _matSent = _time;
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            _hb.Clear(); _hb.Append("prog=").Append(MatLow.ToString("0.##", inv)).Append(";lista=");
+            for (int i = 0; i < _matOrder.Count; i++) _hb.Append(i > 0 ? "," : "").Append(_matOrder[i]).Append(':').Append(Math.Min(99, MatRatio(_matOrder[i])).ToString("0.##", inv));
+            IGC.SendBroadcastMessage(NetChannel, new MyTuple<long, long, string, string>(Me.EntityId, 0, "SUROWCE", _hb.ToString()));
         }
 
         static string MatSym(string n)
