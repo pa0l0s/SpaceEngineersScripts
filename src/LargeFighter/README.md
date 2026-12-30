@@ -300,6 +300,8 @@ Bez działającego kokpitu i Remote Control nie ma kierunków, więc skaner jest
 
 Komenda `skaner` wyłącza rysowanie i promienie kamer (ekran gaśnie; do wybranego celu promienie idą dalej) i włącza je z powrotem. Drugi blok programowalny zna jej stan; po Recompile głównego bloku skaner jest znów włączony.
 
+Kod skanera z jego częścią CONFIG to moduł `src/Modules/Scanner.cs`, a gotowy skrypt z samym skanerem dla innych statków to `src/ShipScanner`.
+
 Ustawienia w CONFIG: `ContactKeep`, `TurretFresh`, `ContactStale`, `ScanDim`, `ScanDark`, `ContactMax`, `RayEvery`, `ScanTag`, `ScannerMirror` (zamienia lewo z prawym), `ScanRanges`, `ScanBack` i kolory `ScanFoe` (duży statek), `ScanSmall`, `ScanMan` (postać), `ScanNeutral`, `ScanFriend`.
 
 ## Wybrany cel
@@ -680,5 +682,5 @@ Najpierw na własnym nieużywanym wraku bez właściciela albo na wrogu, nie na 
 
 ## Rozmiar i testy
 
-- Po minifikacji: 97 713 znaków z 100 000, które przyjmuje blok programowalny.
+- Po minifikacji: 98 036 znaków z 100 000, które przyjmuje blok programowalny.
 - `dotnet test tests/LargeFighterSim/sim.csproj` uruchamia skrypt na atrapach bloków. Potrzebuje zainstalowanej gry.

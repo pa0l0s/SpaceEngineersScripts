@@ -40,6 +40,7 @@ python tools/pbmin.py src/<Project>/Program.cs
 
 - `src/TrafficControl` is the radio script of a base, station or ship, in a programmable block of its own: ports (the base side of `docs/dock-protocol.md`), flight control screens (`DockLcd.cs`), calling the welder drone (`Service.cs`) and the base end of the laser link. StartShip and StartShipBase have no radio code; TrafficControl tells StartShip on `PaoloShip.hold` (same construct only) when it must not turn.
 - Laser link between one ship and the base (enemy reports, remote control from the base): `src/Modules/LaserLink.cs` with `Net.cs`; `src/ShipLaser` is the ready script for both sides. How it works: `docs/laser-protocol.md`.
+- Contact scanner (who is around the ship, drawn on a panel): `src/Modules/Scanner.cs`; `src/LargeFighter` joins it, `src/ShipScanner` is the ready script with nothing else in it, for any ship with turrets or a sensor. What the host must have: the comment at the top of the module.
 
 ## Blueprint maps
 
