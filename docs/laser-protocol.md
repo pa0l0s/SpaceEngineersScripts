@@ -51,6 +51,17 @@ public void Main(string arg, UpdateType u)
 
 Skrypt bez własnej logiki: gotowy `src/ShipLaser`, ten sam dla statku i bazy. Baza z portami i naprawami: `src/TrafficControl` ma stronę "baza" w sobie, osobny ShipLaser jest tam zbędny.
 
+## LaserShip: tylko strona statku
+
+`src/Modules/LaserShip.cs` (z `Net.cs`) to mniejszy moduł dla skryptu, który nigdy nie jest bazą, na przykład `src/FiteBriteDrone`. Mówi tymi samymi wiadomościami do bazy z `LaserLink.cs` i ma te same nazwy (`LaserSetup`, `LaserTick`, `LaserHear`, `LaserFoe`, `LaserText`, `_llUp`). Dołącz jeden z tych dwóch plików, nigdy oba.
+
+- **Zostało:** uzgodnienie przez radio, celowanie w miejsce, gdzie baza jest teraz, nowa próba co `LaserTry` następną anteną, zasięg za dystansem, odznaczanie Permanent.
+- **Drugie łącze** jak w `LaserLink.cs`: gdy jedno działa, druga wolna antena statku celuje w wolną antenę bazy. Gdy coś zasłoni jedną antenę, druga trzyma łącze. Wyłącznik: `LaserTwo`. Anteny jednej siatki bliżej niż 12 m (`LaserApart`): jedno łącze.
+- **`LaserOn`:** łącze z bazą, która się odzywa. Samo `_llUp` znaczy tylko, że jakaś antena jest połączona, może z obcą stacją.
+- **Oddanie łącza:** `LaserFree(true)` wysyła bazie raz `koniec=1`, rozłącza wszystkie anteny laserowe statku i nie wysyła już `LASER`. Wrogów (`WROG`) zgłasza dalej, radiem albo przez connector. `LaserFree(false)` pyta bazę od razu. API nie ma rozłączania, moduł używa akcji terminala `Idle`. `src/FiteBriteDrone` oddaje łącze w porcie i na komendę `laser`.
+- **Anteny bazy** moduł bierze od nowa z każdej odpowiedzi `LASER` (od 1 do 4). Po `zajety=1` pyta dalej co `LaserAsk`, bez końca.
+- **Nie ma:** strony bazy, wyboru anteny według kierunku (anteny próbują po kolei) i kolejki wrogów. Wróg widziany bez łącza i poza radiem nie jest zgłaszany później.
+
 ## Sterowanie dronem z bazy
 
 Moduł tylko trzyma łącze. Gracz siada w bazie, w terminalu wybiera statek widoczny przez laser, na jego Remote Control klika Control. Dopóki jest choć jedno łącze, sterowanie działa.

@@ -27,6 +27,7 @@ namespace ScriptingClass
         const string GsMark = "SWFNet zasieg ";    // in the Custom Data of the antenna: the range to put back, also after a recompile
         string _gsNo = "";
         double _gsMechT = -1e9;
+        bool _gsQuiet = false;                     // set by the host: it looks after the range of the antennas itself, the module leaves them alone
 
         // no: why the drone must not come now, for example "wierci"; "" = it may.
         void GuestTick(string no)
@@ -41,7 +42,7 @@ namespace ScriptingClass
             }
             ServiceTick();
             FixFlame();
-            if (_time - _gsAntT > 2) { _gsAntT = _time; GuestRadio(_nhWant || _nhWho != 0); }
+            if (!_gsQuiet && _time - _gsAntT > 2) { _gsAntT = _time; GuestRadio(_nhWant || _nhWho != 0); }
         }
         double _gsAntT;
 

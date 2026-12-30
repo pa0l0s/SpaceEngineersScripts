@@ -123,6 +123,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HydroSpaceMiner", "HydroSpa
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LargeFighter", "LargeFighter\LargeFighter.csproj", "{21F073E5-5D6E-4917-BBC9-6C96B314F6A5}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FiteBriteDrone", "FiteBriteDrone\FiteBriteDrone.csproj", "{0C9FBD45-BF6D-4283-BC1C-354DBFB5783B}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -369,6 +371,10 @@ Global
 		{21F073E5-5D6E-4917-BBC9-6C96B314F6A5}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{21F073E5-5D6E-4917-BBC9-6C96B314F6A5}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{21F073E5-5D6E-4917-BBC9-6C96B314F6A5}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0C9FBD45-BF6D-4283-BC1C-354DBFB5783B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0C9FBD45-BF6D-4283-BC1C-354DBFB5783B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0C9FBD45-BF6D-4283-BC1C-354DBFB5783B}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0C9FBD45-BF6D-4283-BC1C-354DBFB5783B}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

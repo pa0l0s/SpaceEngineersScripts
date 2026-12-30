@@ -1,0 +1,20 @@
+<!-- The other end of the laser link for the tests of FiteBriteDrone: the real src/ShipLaser/Program.cs with LaserLink.cs, in an assembly of its own.
+     LaserLink.cs and LaserShip.cs have the same names and cannot be in one Program; sim.csproj sees this one under the alias "baseside". -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>9</LangVersion>
+    <AssemblyName>baseside</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <SEBin Condition="'$(SEBin)' == ''">C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64</SEBin>
+    <AssemblySearchPaths>$(AssemblySearchPaths);$(SEBin)</AssemblySearchPaths>
+    <ResolveAssemblyWarnOrErrorOnTargetArchitectureMismatch>None</ResolveAssemblyWarnOrErrorOnTargetArchitectureMismatch>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\..\src\ShipLaser\Program.cs;..\..\..\src\Modules\Net.cs;..\..\..\src\Modules\LaserLink.cs" />
+    <Reference Include="Sandbox.Common;Sandbox.Game;SpaceEngineers.Game;SpaceEngineers.ObjectBuilders;VRage;VRage.Game;VRage.Library;VRage.Math" Private="false" />
+    <Reference Include="netstandard" Private="false" />
+  </ItemGroup>
+</Project>
