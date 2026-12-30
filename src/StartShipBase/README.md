@@ -65,12 +65,12 @@ Dodaj panel LCD i wpisz `[SUROWCE]` w jego nazwie (`MatTag`), potem `refresh`. E
 
 ```
 SUROWCE  na 1 x baza  KOP!
-Co  ██░░░░░░  21%   980 kg / 4.6 t        KOP
-Fe  █████▒▒░  84%   210.0 t / 274.7 t  +ruda 20.0 t
+Co  ██░░░░░░  21%   2.6 t / 12.2 t        KOP
+Fe  █████▒▒░  84%   246.0 t / 317.3 t  +ruda 20.0 t
 Ag  ████████ 120%   822 kg / 685 kg
 ```
 
-- **Ile to "mało":** tyle sztabek, ile trzeba, żeby zbudować tę bazę jeszcze raz (`BaseCost`, razy `MatBases = 1`), plus sztabki na komponenty z `StockList`, których jeszcze brakuje do zapasu. Dla `PaoloStartShipBase` to 275 t Fe, 10,7 t Si, 8,4 t Ni, 4,6 t Co, 2,1 t żwiru, 685 kg Ag, 306 kg Au i 19 kg Pt.
+- **Ile to "mało":** tyle sztabek, ile trzeba, żeby zbudować tę bazę jeszcze raz (`BaseCost`, razy `MatBases = 1`), plus sztabki na komponenty z `StockList`, których jeszcze brakuje do zapasu. Dla `PaoloStartShipBase` to 317 t Fe, 12,2 t Co, 10,7 t Si, 8,9 t Ni, 2,1 t żwiru, 1026 kg Au, 685 kg Ag i 307 kg Pt. Każdy silnik jonowy i wodorowy jest liczony w obu wersjach, bo baza zaopatruje też statki z silnikami drugiego rodzaju (`--as-built` liczy blueprint taki, jaki jest).
 - **Magnez** idzie na amunicję, a z komponentów tylko na `Explosives` (w `StockList` domyślnie 0), więc ma próg wpisany ręcznie: `MatExtra = "Magnesium=300"` (kg sztabek, czyli ok. 100 skrzynek do gatlinga po 3 kg). Tak samo dopiszesz inne surowce.
 - **Lód** ma własny wiersz (`lod`): potrzeba to lód na dopełnienie pustej części zbiorników H2 i O2 plus `IceSpare = 20000` kg rezerwy. 1 kg lodu daje 10 L O2 albo 20 L H2 (pliki gry: `IceO2`, `IceH2`), generator bierze lód na każdy gaz osobno.
 - **Po przebudowie bazy** odpal `python tools/bpcost.py "PaoloStartShipBase"` i wklej wypisany wiersz `BaseCost` do CONFIG. PB nie odczyta, ile kosztuje blok, więc ta liczba jest z blueprintu i plików gry.

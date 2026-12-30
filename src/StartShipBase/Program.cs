@@ -49,8 +49,9 @@ namespace ScriptingClass
         static readonly bool MatScreen = true; // LCD panels with MatTag in the name: which ingots for the components run low, the worst first
         const string MatTag = "[SUROWCE]";
         // Ingots (kg) to build this base once more: python tools/bpcost.py "<blueprint>" prints the line. The PB cannot read what a block costs.
+        // The tool counts every ion and hydrogen thruster in both versions: the base supplies ships with the other kind too.
         // The base wants MatBases times that, on top of the ingots for the components of StockList it still has to make. Empty = MatSpare sets instead.
-        const string BaseCost = "Iron=274710, Silicon=10743, Nickel=8365, Cobalt=4646, Stone=2060, Silver=685, Gold=306, Platinum=19";
+        const string BaseCost = "Iron=317265, Cobalt=12158, Silicon=10743, Nickel=8885, Stone=2060, Gold=1026, Silver=685, Platinum=307";
         const double MatBases = 1;
         // Ingots (kg) wanted on top of that, for things that are no components. Magnesium is for ammunition: 3 kg in a gatling box, 2 kg in an autocannon clip (game files).
         const string MatExtra = "Magnesium=300";
