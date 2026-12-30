@@ -2,7 +2,7 @@
 
 Skrypt dużego jonowego statku bojowego `Fite Brite Drone_7` (large grid). Jeden blok programowalny.
 
-**Stan:** przechodzi build, kompilator gry i 371 testów w symulatorze. **W grze jeszcze nie latał.** Zacznij od listy [Do sprawdzenia w grze](#do-sprawdzenia-w-grze).
+**Stan:** przechodzi build, kompilator gry i 416 testów w symulatorze. **W grze jeszcze nie latał.** Zacznij od listy [Do sprawdzenia w grze](#do-sprawdzenia-w-grze).
 
 Projekt: `docs/superpowers/specs/2026-12-30-fite-brite-drone-design.md`.
 
@@ -45,13 +45,14 @@ Odliczanie trwa 5 s (`BoomSec`). **Warhead nie zostanie uzbrojony**, gdy:
 
 Skrypt sprawdza to przed odliczaniem i drugi raz tuż przed uzbrojeniem, w każdym przebiegu.
 
-**Lot z człowiekiem.** Raz na sekundę skrypt patrzy, czy ktoś jest na pokładzie albo widzi go czujnik. Jeśli tak, zapamiętuje to: możesz wstać z fotela i chodzić po statku, także przy zepsutym czujniku i po Recompile, a warhead zostaje zablokowany. Blokada znika dopiero, gdy statek stoi zadokowany i nikogo nie widać. Tryb ręczny też ją zakłada. Skutki:
+**Lot z człowiekiem.** Raz na sekundę skrypt patrzy, czy ktoś jest na pokładzie albo widzi go czujnik. Jeśli tak, zapamiętuje to: możesz wstać z fotela i chodzić po statku, także przy zepsutym czujniku i po Recompile, a warhead zostaje zablokowany. Blokada znika dopiero, gdy statek stoi zadokowany, **czujnik działa** i nikogo nie widać. Tryb ręczny też ją zakłada, a także start skryptu w locie bez zapisanego stanu (nowy albo odbudowany blok programowalny). Skutki:
 
 - taki statek w tym locie **nigdy** się nie wysadzi, także gdy wysiadłeś w przestrzeni i zostawiłeś go wrogowi;
 - żyroskopy zniszczone: puszcza stery, włącza tłumiki i pisze `gyro zniszczone, zabierz mnie`;
-- skończył się prąd: leci dalej, dopóki może.
+- skończył się prąd: leci dalej, dopóki może. Wyjątek: jeśli czekał już na ratunek bez ciągu w jedną stronę i silniki naprawiono przy pustych bateriach, staje w `STOI` i pisze `koniec pradu, zabierz mnie`. `wroc` wysyła go wtedy do domu;
+- wystarczy, że w chwili wylotu albo w czasie lotu ktoś z frakcji jest w zasięgu czujnika (skrypt ustawia zasięg na pełny), na przykład stoi w bazie obok portu: autodestrukcja jest wyłączona na cały ten lot.
 
-**Uwaga w porcie:** jeśli czujnik nie działa, a Ty stoisz na zadokowanym statku poza fotelem, skrypt uzna go za pusty. Napraw czujnik albo usiądź na chwilę po wylocie.
+**Uwaga w porcie:** jeśli czujnik nie działa, a Ty wszedłeś na pokład dopiero w porcie i nie usiadłeś w żadnym fotelu, skrypt Cię nie widzi i uzna statek za pusty. Napraw czujnik albo usiądź na chwilę. Kto był na pokładzie wcześniej, chroniony jest dalej, dopóki czujnik nie zadziała i nie pokaże, że statek jest pusty.
 
 **Odliczanie zatrzymuje `stop`** (z fotela albo z terminala PB). `auto` go nie zatrzymuje.
 
@@ -67,7 +68,7 @@ Poza autodestrukcją skrypt co sekundę rozbraja warhead. Ręcznie go nie uzbroi
 2. Ustaw antenie radiowej bazy **co najmniej 3000 m** (`LeashM`). Baza musi mieć wolny pełnowymiarowy port bez `Ignore` i `[SMALL]` w nazwie, z wolnym miejscem przed nim.
 3. Zadokuj statek ręcznie w porcie bazy.
 4. **Na pierwsze loty ustaw `SelfDestruct = false`** w CONFIG w `src/FiteBriteDrone/Program.cs`, zanim uruchomisz `pbmin`.
-5. `python tools/pbmin.py src/FiteBriteDrone/Program.cs` - skrypt jest w schowku. Ma 93 388 znaków ze 100 000, które przyjmuje blok.
+5. `python tools/pbmin.py src/FiteBriteDrone/Program.cs` - skrypt jest w schowku. Ma 97 936 znaków ze 100 000, które przyjmuje blok.
 6. Wklej do bloku programowalnego statku i kliknij Recompile.
 
 Potem ustaw ręcznie jedno: w bloku **AI Offensive** zaznacz działo artyleryjskie na liście broni wzorca "Stay at range". Tego skrypt nie umie.
@@ -83,7 +84,7 @@ Potem ustaw ręcznie jedno: w bloku **AI Offensive** zaznacz działo artyleryjsk
 - Nazwy: przed każdą nazwą dopisuje wielkie litery i cyfry z nazwy grida (`Fite Brite Drone_7` -> `FBD7.`). Po zmianie nazwy grida podmienia stary przedrostek. Ukrywa bloki na HUD.
 - AI Offensive: włączony, bez celów neutralnych, cel najbliższy, "Stay at range" 1700-1900 m, uniki. AI Flight: omijanie przeszkód.
 - Czujnik: gracze (właściciel, sojusznicy, wrogowie), pełny zasięg. Kamery: raycast włączony, gdy jest ekran skanera.
-- Warhead rozbrojony, żyroskopy 100%, beacon włączony na 1500 m (`BeaconRange`), connector bez wyrzucania i zbierania, autopilot Remote Control wyłączony.
+- Warhead rozbrojony, żyroskopy 100%, beacon włączony na 1500 m (`BeaconRange`), connector bez wyrzucania i zbierania, linie zapasów w Custom Data i znacznik `[Ammo]` ([Zaopatrzenie](#zaopatrzenie-w-porcie)), "Use Conveyor System" reaktorów i generatora wyłączone w porcie, autopilot Remote Control wyłączony.
 - Gasi reflektory. Antenami radiowymi i światłami steruje dalej przez cały czas.
 
 ## Bloki
@@ -113,7 +114,8 @@ Bloku AI Defensive i beacona skrypt do niczego nie potrzebuje.
 | Znacznik | Działa na |
 |---|---|
 | `[Skaner]` | panel, który jest ekranem skanera. Bez niego skrypt dopisuje go do pierwszego przezroczystego LCD (tylko z `NameBlocks = true`) |
-| `Ignore` | antena radiowa i laserowa, broń, światło, silnik wodorowy, generator, czujnik, kamera, wieżyczka jako źródło skanera, kokpit (ekrany), panel skanera, projektor, naprawa bloku |
+| `[Ammo]` | skrzynia na zapas amunicji. Bez niej skrypt wybiera tę najbliżej środka statku i dopisuje znacznik (tylko z `NameBlocks = true`) |
+| `Ignore` | reaktor, skrzynia (zaopatrzenie), antena radiowa i laserowa, broń, światło, silnik wodorowy, generator, czujnik, kamera, wieżyczka jako źródło skanera, kokpit (ekrany), panel skanera, projektor, naprawa bloku |
 
 Żyroskop, silnik jonowy, bateria i connector z `Ignore` są używane normalnie (tylko dron spawacz ich nie naprawia). Nazwę z przedrostkiem dostaje każdy blok, także z `Ignore`.
 
@@ -128,7 +130,7 @@ Bloku AI Defensive i beacona skrypt do niczego nie potrzebuje.
 | `dziala` | nie wyleci do walki |
 | `warhead` | nie ma autodestrukcji |
 | `antena` | nie słyszy bazy, nie dokuje |
-| `sensor` | **skrypt nie widzi ludzi poza fotelami.** Warhead może się uzbroić, jeśli w tym locie nie zauważył Cię wcześniej |
+| `sensor` | **skrypt nie widzi ludzi poza fotelami.** Warhead może się uzbroić, jeśli nie zauważył Cię wcześniej. Statek, na którym ktoś był, zostaje zablokowany, dopóki czujnik nie zadziała |
 
 `sensor` sprawdza się co sekundę: czujnika nie ma, ma `Ignore`, jest zniszczony, uszkodzony, wyłączony albo bez prądu. Wtedy lewy górny ekran kokpitu ma żółty tytuł `BEZ CZUJNIKA` zamiast `ENERGIA`. Pozostałe pozycje skrypt sprawdza przy Recompile i `odswiez`.
 
@@ -168,7 +170,7 @@ Wraca, gdy:
 
 Smycz działa tylko, gdy baza odpowiada. Walkę zaczętą już poza nią toczy tam, a smycz wraca, gdy raz wejdzie do środka.
 
-Amunicji skrypt nie zamawia ani nie przenosi. Bronie dociągają ją z bazy przenośnikami przez connector.
+Bronie dociągają amunicję same, przenośnikami, w porcie także z bazy. Zapas ponad to, co mieszczą, skrypt bierze w porcie: [Zaopatrzenie w porcie](#zaopatrzenie-w-porcie).
 
 ## Powrót i dokowanie
 
@@ -191,7 +193,7 @@ Położenie bazy skrypt zapisuje w Custom Data PB jako `Baza=x;y;z;promień`. Mo
 ## Tryb ręczny
 
 - `stop` puszcza stery, wyłącza bloki AI, włącza tłumiki. Od tej chwili skrypt statkiem nie rusza i nie uzbraja warheada.
-- **W czasie dokowania** `stop` zatrzymuje statek tam, gdzie jest, także metr przed portem. Dalej lecisz Ty. Przy bazie, która się rusza, tłumiki za nią nie nadążą: od razu przejmij stery.
+- **W czasie dokowania** `stop` zatrzymuje statek tam, gdzie jest, także metr przed portem. Dalej lecisz Ty. `atak` po `stop` w czasie wylotu z portu zaczyna walkę od razu, metry od portu: najpierw odleć kawałek. Przy bazie, która się rusza, tłumiki za nią nie nadążą: od razu przejmij stery.
 - Działo stałe włącza raz, w chwili `stop`. Potem należy do Ciebie.
 - **Silnik rakietowy H2 włącz sam.** W trybie automatycznym jest wyłączony, a przy przejęciu skrypt go nie włącza.
 - Bloki AI są wyłączone, więc statek sam nie zauważy wroga i nie wyleci.
@@ -218,12 +220,48 @@ Silnik wodorowy to ostatnia rezerwa.
 
 | Blok | Kiedy |
 |---|---|
-| generator O2/H2 | pracuje, gdy zbiornik H2 jest poniżej 90% i jest lód (od 1 kg); w porcie także bez lodu, żeby go dociągnąć |
+| generator O2/H2 | pracuje, gdy zbiornik H2 jest poniżej 90% i jest lód (od 1 kg); w porcie także bez lodu: dobiera go skrypt, a przy `Lod=0` sam generator |
 | baterie | w porcie `Recharge`, poza nim `Auto` |
 
 - `BRAK ZASILANIA: silnik H2 niedostepny`: silnik jest potrzebny, a nie ma sprawnego albo brak wodoru i lodu.
 - Skrypt przełącza silnik i generator także po Twojej ręcznej zmianie. `Ignore` w nazwie je zwalnia.
 - Tlenu skrypt nie pilnuje: przy pełnym H2 generator stoi, choćby tlenu było mało.
+
+## Zaopatrzenie w porcie
+
+Zadokowany statek dobiera z bazy uran, lód i zapas amunicji. **Ile, mówi linia w Custom Data bloku, do którego to trafia:**
+
+| Blok | Linia | Domyślnie |
+|---|---|---|
+| każdy reaktor | `Uran=20` | 20 sztabek (`UranDefault`), tyle samo dla każdego reaktora |
+| każdy generator O2/H2 | `Lod=500` | 500 lodu (`IceDefault`) |
+| skrzynia `[Ammo]` | `Zapas LargeCalibreAmmo=20`, osobna linia na każdy rodzaj, który biorą działa | 20 magazynków (`AmmoDefault`) |
+
+- **Nic nie musisz wpisywać.** Brakujące linie skrypt dopisuje przy Recompile i `odswiez`. Twoich linii i innego tekstu nie zmienia.
+- Zmieniasz liczbę w Custom Data: działa w porcie po najwyżej 10 s, bez komendy. **`0` wyłącza dobieranie.**
+- Wpisz samą liczbę, bez spacji w środku i bez jednostek. Przecinek to ułamek: `Lod=1,000` znaczy 1. Linia, której nie da się odczytać (`Lod=1 000`, `Lod=500 kg`), liczy się jak `0`.
+- **Skrzynia na amunicję:** jedna. Ta z `[Ammo]` w nazwie, a bez znacznika najbliższa środka statku; skrypt dopisuje jej `[Ammo]`. Chcesz inną: przenieś znacznik i podaj `odswiez`. W `Fite Brite Drone_7` jest 9 małych skrzyń w osi statku, a ta najbliżej środka jest zabudowana z sześciu stron. Liczy się tylko to, co leży w tej skrzyni.
+- Bez żadnej skrzyni zapasu amunicji nie ma, a panel o nim nie wspomina.
+
+**Przełącznik "Use Conveyor System".** Reaktor i generator z włączonym same ciągną z bazy, ponad wpisaną ilość. Dlatego przy liczbie większej od 0:
+
+- **w porcie i przy dokowaniu skrypt go wyłącza;**
+- **w locie włącza,** żeby reaktory i generator mogły zużyć uran i lód ze skrzyń statku.
+
+Gdy dokujesz ręcznie, przełącznik gaśnie dopiero po zapięciu: blok może zdążyć raz pobrać z bazy ponad liczbę.
+
+Przy `0` skrypt przełącznika nie rusza, więc po zmianie na `0` ustaw go sam.
+
+**Baza:**
+
+- skrypt bierze **tylko ze skrzyń** (cargo container) bazy, w której porcie stoi. Nie rusza jej reaktorów, wieżyczek, rafinerii, skrzyń z `Ignore` ani innych zadokowanych statków;
+- skrzynie muszą być połączone przenośnikami z portem i udostępnione właścicielowi statku (ten sam właściciel albo frakcja).
+
+**Zadokowany ręcznie do innej stacji albo statku** skrypt tak samo bierze z ich skrzyń, jeśli są Ci udostępnione. Żeby tego nie robił: `Ignore` w nazwie tamtej skrzyni albo `0` w liniach na swoim statku.
+
+Skrypt przenosi najwyżej jedną rzecz na sekundę, nigdy ponad liczbę i nigdy niczego nie oddaje. Uran i lód dobiera, gdy brakuje co najmniej 5%. Napełniony blok dostaje następną porcję najwcześniej po 10 s (`SupplySec`), więc pracujący generator może mieć w porcie mniej niż w linii. Na odlot nie czeka: przy wrogu statek leci z tym, co ma.
+
+Panel w porcie: `Zapas: uran 40/40, lod 500/500, amunicja 80/80` (sumy). `brak w bazie`: żadna dostępna skrzynia tego nie ma, następna próba co 10 s (`SupplySec`). `brak miejsca`: nie mieści się.
 
 ## Naprawy dronem spawaczem
 
@@ -349,6 +387,8 @@ Bloki CONFIG są na początku wklejonego skryptu i kolejno dalej przy modułach.
 | `SensorSetup` | `true` | skrypt ustawia czujnik (potrzebny warheadowi) |
 | `EngOnPct`, `EngOffPct` | 0,20, 0,40 | silnik wodorowy |
 | `H2Fill`, `IceMin` | 0,90, 1 kg | generator |
+| `UranDefault`, `IceDefault`, `AmmoDefault` | 20, 500, 20 | liczby, które skrypt wpisuje do Custom Data, gdy linii brak |
+| `AmmoTag`, `SupplySec` | `[Ammo]`, 10 s | znacznik skrzyni; co ile pyta o to, czego w bazie nie było; najkrótsza przerwa między porcjami dla napełnionego bloku |
 | `SelfDestruct`, `SafeM`, `BoomSec` | `true`, 200 m, 5 s | warhead |
 
 ### Radio, laser, naprawy, nazwy
@@ -417,7 +457,12 @@ Kolejność: od tego, co sprawdzić najpierw. Na czas pierwszych prób ustaw `Se
 18. Artyleria jest na liście broni i strzela z 1,7-1,9 km; po walce statek sam wraca.
 19. Silnik wodorowy rusza pod obciążeniem przy baterii poniżej 20%.
 20. Reaktor bez uranu jest dla gry niesprawny (inaczej silnik H2 nie ruszy w porę).
-21. Generator dociąga lód z bazy przez connector.
+21. **Zaopatrzenie:** po zadokowaniu uran, lód i amunicja przechodzą ze skrzyń bazy przez connector, a panel dochodzi do pełnych liczb.
+    - W porcie reaktor zostaje przy swojej liczbie, nie ciągnie więcej.
+    - Po odlocie generator bierze lód, a reaktory uran ze skrzyń statku.
+    - Zabudowana skrzynia `[Ammo]` ma połączenie przenośnikami z portem. Bez niego panel pisze `brak w bazie`, choć baza amunicję ma: przenieś wtedy znacznik na inną skrzynię.
+    - Znacznik `[Ammo]` ma właściwa skrzynia, a w jej Custom Data są linie dla wszystkich dział.
+    - `instr.` w porcie dużej bazy, zaraz po zadokowaniu.
 
 ### Na końcu
 
@@ -428,9 +473,9 @@ Kolejność: od tego, co sprawdzić najpierw. Na czas pierwszych prób ustaw `Se
 
 - Skrypt liczy lot jak w przestrzeni. W grawitacji nie był sprawdzany.
 - Jedna baza, jeden statek na laserze. Drugi czeka na swoją kolej.
-- Nie ma patrolu, wzywania innych dronów bojowych ani zamawiania amunicji.
+- Nie ma patrolu, wzywania innych dronów bojowych ani wołania bazy o zapasy, których nie ma w jej skrzyniach.
 - W trybie automatycznym nic nie wstrzymuje wylotu, gdy ktoś stoi obok albo na statku. Podaj wcześniej `stop`.
-- Kogo od ostatniego pustego postoju w porcie nie widział ani fotel, ani czujnik (wylogowana postać, zepsuty czujnik), ten jest dla warheada nieobecny.
+- Kogo od ostatniego pustego postoju w porcie (z działającym czujnikiem) nie widział ani fotel, ani czujnik (wylogowana postać, zepsuty czujnik), ten jest dla warheada nieobecny.
 - Każda zmiana stanu i Recompile poza portem włącza wszystkie silniki jonowe, także wyłączony przez Ciebie.
 - Droga hamowania na ekranie nie liczy silnika wodorowego: prawdziwa jest krótsza.
 - `ODLATUJE` nie ma limitu czasu.

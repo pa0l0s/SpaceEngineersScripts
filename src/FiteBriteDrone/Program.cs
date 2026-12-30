@@ -26,6 +26,7 @@ namespace ScriptingClass
         // With modules: she calls the welder drone when she is damaged and stands still, and keeps a laser link to the base, with the radio short meanwhile.
         // While somebody is seated the screens of the cockpit show flight, power, gas and repairs with icons.
         // The scanner shows on the transparent LCD who is around, for whoever is seated; the base hears of every enemy it sees.
+        // In the port it takes uranium, ice and spare magazines from the containers of the base, up to the amounts in the Custom Data of the blocks they go into.
         // Commands: atak, wroc (dock), stop, auto, odswiez (looks for new blocks), laser (gives the laser link back, and again: takes it), skaner (the picture off, on).
         // =====================================================================
 
@@ -79,6 +80,11 @@ namespace ScriptingClass
                                                      // 2 top right, 3 keyboard, 4 bottom left, 5 bottom right
         const double LowGas = 0.25, LowUran = 1;     // hydrogen and oxygen (share of the tanks) and kg of uranium: red on the screens below this, yellow below twice as much
         const int LowShots = 5;                      // the same for the rounds of the big guns. The battery goes by HomeCharge
+        const double UranDefault = 20;               // uranium ingots in every reactor, ice in every O2/H2 generator, spare magazines of every kind the guns take: what the script writes
+        const double IceDefault = 500;               // into the Custom Data of the block (Uran=20, Lod=500, Zapas LargeCalibreAmmo=20) where such a line is missing. The lines count,
+        const double AmmoDefault = 20;               // not these numbers: in the port the ship takes up to so much from the containers of the base. 0 = it takes none
+        const string AmmoTag = "[Ammo]";             // in the name of the container for the spare magazines. None has it: the one nearest to the middle of the ship, and it gets it (NameBlocks)
+        const double SupplySec = 10;                 // s until it asks again for what the base did not have, and reads the lines again
         const int MaxTries = 5;                      // failed approaches before it gives up and waits beside the base
         const double MaxPush = 0.9;                  // share of the thrust it uses
         const double AttitudeSign = -1;              // SE gyro override polarity; 1 if the drone turns away
@@ -166,6 +172,8 @@ namespace ScriptingClass
             _netOn += LaserHear;
             _gsQuiet = true;                   // the range of the antennas is set by Radio() alone, with Stealth and without
             Find();
+            // Nothing saved by this block, in flight: nobody knows who is aboard.
+            _manned = !Attached;
             St saved = Load();
             ReadBase();
             Setup();
@@ -384,6 +392,7 @@ namespace ScriptingClass
             }
             catch (Exception e) { _why = "blok AI Offensive: ustaw recznie (" + e.Message + ")"; }
             if (!_hold) H2Thrusters(false);
+            Wants();
             _scr = Me.SurfaceCount > 0 ? Me.GetSurface(0) : null;
             if (_scr != null) { _scr.ContentType = ContentType.TEXT_AND_IMAGE; _scr.FontSize = 1.1f; _scr.Alignment = TextAlignment.LEFT; }
         }
@@ -528,7 +537,7 @@ namespace ScriptingClass
         {
             _sits = Seated();
             _sensOk = _sens.Exists(z => Ok(z) && z.IsWorking);
-            bool on = Anybody() || _manned && _st != St.Docked;
+            bool on = Anybody() || _manned && (_st != St.Docked || !_sensOk);      // who stands up in the port where no sensor works is aboard still
             if (on != _manned) { _manned = on; Save(); }
             if (!_hold) return;
             if (_sits) { _sitT = _time; if (!_had) { _had = true; Save(); } }
@@ -609,6 +618,7 @@ namespace ScriptingClass
             {
                 if (_st != St.Doomed) Disarm();        // whoever armed it
                 Power();
+                Supply();
                 Tell();
             }
             // In every run: the game wipes what the last one wrote.
@@ -985,6 +995,152 @@ namespace ScriptingClass
                 }
             bool make = _h2 < H2Fill && (ice || Attached);
             for (int i = 0; i < _gens.Count; i++) if (Ok(_gens[i]) && _gens[i].Enabled != make) _gens[i].Enabled = make;
+        }
+
+        // ---------- supplies from the base ----------
+
+        // What one block is to hold of one thing: the line Key=Aim in its Custom Data. Kind: 0 uranium, 1 ice, 2 ammunition.
+        class Want
+        {
+            public IMyTerminalBlock Block; public IMyInventory Inv; public MyItemType Type; public string Key; public int Kind;
+            public double Aim, Have, T;        // T: not asked for before that
+            public bool None, Full;            // the base had none; there was no room
+            public bool Low { get { return Aim - Have >= (Kind == 2 ? 1 : Math.Max(0.001, Aim * 0.05)); } }     // what burns all the time is not taken by the crumb
+        }
+        readonly List<Want> _wants = new List<Want>();
+        readonly List<IMyCargoContainer> _store = new List<IMyCargoContainer>();      // of the base in whose port it stands
+        static readonly string[] Goods = { "uran", "lod", "amunicja" };
+        long _storeOf;                         // the port they were looked for from
+        bool _storeOld;                        // something was not in them: look again
+        double _storeT, _aimT;
+
+        // Who is to be filled with what, and the lines that are missing. When the blocks were looked for.
+        void Wants()
+        {
+            _wants.Clear();
+            for (int i = 0; i < _reacs.Count; i++) if (!_reacs[i].CustomName.Contains(IgnoreTag)) Wish(_reacs[i], 0, "Uran", MyItemType.MakeIngot("Uranium"), UranDefault);
+            for (int i = 0; i < _gens.Count; i++) Wish(_gens[i], 1, "Lod", MyItemType.MakeOre("Ice"), IceDefault);
+            IMyTerminalBlock box = null;
+            bool tag = false;
+            double near = 0;
+            Vector3D mid = Me.CubeGrid.WorldVolume.Center;
+            for (int i = 0; !tag && i < _tmp.Count; i++)
+            {
+                var b = _tmp[i];
+                if (!(b is IMyCargoContainer) || b.CustomName.Contains(IgnoreTag)) continue;
+                tag = b.CustomName.IndexOf(AmmoTag, StringComparison.OrdinalIgnoreCase) >= 0;
+                double d = Vector3D.DistanceSquared(b.GetPosition(), mid);
+                if (tag || box == null || d < near) { box = b; near = d; }
+            }
+            if (box != null)
+            {
+                if (!tag && NameBlocks) box.CustomName += " " + AmmoTag;
+                var kinds = new HashSet<string>();
+                foreach (var gun in _shells) foreach (string k in gun) if (kinds.Add(k)) Wish(box, 2, "Zapas " + k, MyItemType.MakeAmmo(k), AmmoDefault);
+            }
+            Aims();
+        }
+
+        void Wish(IMyTerminalBlock b, int kind, string key, MyItemType type, double most)
+        {
+            var inv = b.GetInventory();
+            if (inv == null) return;
+            string d = b.CustomData;
+            if (Line(d, key) < 0) b.CustomData = d + (d.Length == 0 || d.EndsWith("\n") ? "" : "\n") + key + "=" + most;
+            _wants.Add(new Want { Block = b, Inv = inv, Type = type, Key = key, Kind = kind });
+        }
+
+        // The number behind key=, -1 = no such line. One that cannot be read is 0: nothing is taken for it.
+        static double Line(string data, string key)
+        {
+            foreach (var line in data.Split('\n'))
+            {
+                var f = line.Split('=');
+                double v;
+                if (f.Length > 1 && f[0].Trim().Equals(key, StringComparison.OrdinalIgnoreCase))
+                    return double.TryParse(f[1].Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) && v > 0 ? v : 0;
+            }
+            return -1;
+        }
+
+        void Aims()
+        {
+            _aimT = _time + SupplySec;
+            foreach (var w in _wants) w.Aim = Math.Max(0, Line(w.Block.CustomData, w.Key));
+        }
+
+        // Once a second, after Power(). At most one transfer, or one look for a thing that is short.
+        void Supply()
+        {
+            // A reactor or a generator on the conveyor would fill itself from the base, past the amount: off in the port, and before contact. In flight on: it draws what the ship has in her hold.
+            bool alone = !Attached && _st != St.Dock;
+            foreach (var w in _wants)
+            {
+                var g = w.Block as IMyGasGenerator;
+                if (g != null && w.Aim > 0 && Ok(g) && g.UseConveyorSystem != alone) g.UseConveyorSystem = alone;
+                var r = w.Block as IMyReactor;
+                if (r != null && w.Aim > 0 && Ok(r) && r.UseConveyorSystem != alone) r.UseConveyorSystem = alone;
+            }
+            long port = _st == St.Docked ? Mate() : 0;
+            if (port != _storeOf)
+            {
+                _storeOf = port; _store.Clear(); _storeOld = true; _storeT = 0; _aimT = 0;
+                foreach (var w in _wants) { w.T = 0; w.None = w.Full = false; }
+            }
+            if (port == 0) return;
+            if (_time >= _aimT) Aims();
+            Want next = null;
+            foreach (var w in _wants)
+            {
+                if (w.Block.Closed) continue;
+                w.Have = (double)w.Inv.GetItemAmount(w.Type);
+                if (!w.Low) w.None = w.Full = false;
+                else if (_time >= w.T && Ok(w.Block) && (next == null || w.T < next.T)) next = w;     // who has waited longest
+            }
+            if (next != null) Take(next);
+        }
+
+        // From the first container of the base that has it and a conveyor way here. Never from her other blocks, nor from another ship in her ports.
+        void Take(Want w)
+        {
+            if (_storeOld && _time >= _storeT)
+            {
+                _storeOld = false; _storeT = _time + SupplySec;
+                var port = _con.OtherConnector;
+                GridTerminalSystem.GetBlocksOfType(_store, c => c.IsSameConstructAs(port) && !c.CustomName.Contains(IgnoreTag));
+            }
+            for (int i = 0; i < _store.Count; i++)
+            {
+                if (_store[i].Closed) continue;
+                var from = _store[i].GetInventory();
+                var it = from.FindItem(w.Type);
+                if (!it.HasValue || !from.CanTransferItemTo(w.Inv, w.Type)) continue;
+                double had = w.Have, n = Math.Min(w.Aim - had, (double)it.Value.Amount);
+                from.TransferItemTo(w.Inv, it.Value, (MyFixedPoint)(w.Kind == 2 ? Math.Floor(n) : n));
+                // The answer of the game does not say whether anything fitted.
+                w.Have = (double)w.Inv.GetItemAmount(w.Type);
+                w.None = false; w.Full = w.Have <= had;
+                // A generator at work is short again at once: what is filled rests, and what is not goes behind the others.
+                w.T = _time + (w.Full || !w.Low ? SupplySec : 0);
+                return;
+            }
+            _storeOld = true;
+            foreach (var x in _wants) if (x.Type == w.Type) { x.None = true; x.T = _time + SupplySec; }
+        }
+
+        // For the panel, in the port: how much of what it is to have it has.
+        string Got()
+        {
+            string t = "";
+            for (int k = 0; _st == St.Docked && k < 3; k++)
+            {
+                double aim = 0, have = 0;
+                bool none = false, full = false;
+                foreach (var w in _wants)
+                    if (w.Kind == k && w.Aim > 0 && Ok(w.Block)) { aim += w.Aim; have += Math.Min(w.Aim, w.Have); none |= w.None; full |= w.Full; }
+                if (aim > 0) t += (t.Length > 0 ? ", " : "") + Goods[k] + " " + Math.Round(have) + "/" + Math.Round(aim) + (none ? " brak w bazie" : full ? " brak miejsca" : "");
+            }
+            return t;
         }
 
         void Disarm()
@@ -1593,6 +1749,8 @@ namespace ScriptingClass
             if (_why.Length > 0) _sb.Append(_why).Append('\n');
             _sb.Append("Bateria ").Append((_charge * 100).ToString("0")).Append("%  Amunicja ").Append(_ammo).Append(", w tym dziala ").Append(_shots).Append('\n');
             _sb.Append("Silnik H2: ").Append(EngText()).Append('\n');
+            string got = Got();
+            if (got.Length > 0) _sb.Append("Zapas: ").Append(got).Append('\n');
             if (_engDead) _sb.Append("BRAK ZASILANIA: silnik H2 niedostepny\n");
             _sb.Append("Wrog: ").Append(_foe ? "TAK" : "nie").Append('\n');
             _sb.Append(DockRadioText()).Append('\n').Append(LaserText()).Append("\nRadio: ").Append(_range == QuietRange ? "cisza (laser)" : _range + " m").Append('\n');

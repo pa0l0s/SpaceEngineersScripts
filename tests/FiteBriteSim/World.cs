@@ -34,6 +34,10 @@ public class Cargo
     public readonly List<MyInventoryItem> Items = new List<MyInventoryItem>();
     /// <summary>What GetAcceptedItems tells: a test or Ship fills it for a gun. Nothing else of the simulator looks at it.</summary>
     public readonly List<MyItemType> Accepts = new List<MyItemType>();
+    /// <summary>How much of anything fits, in units of the items (the volumes of the game are not loaded). A transfer fills it up to that; Add of a test does not look.</summary>
+    public double Room = double.PositiveInfinity;
+    /// <summary>false: no conveyor way to or from it.</summary>
+    public bool Linked = true;
     uint _nextId = 1;
 
     /// <summary>type "Ore", "Ingot", "Component", "AmmoMagazine"; subtype "Ice". Adds to a stack that is there; a negative amount takes away.</summary>
@@ -283,7 +287,7 @@ public class World
             c.Inv.F["GetItems"] = a => { Collect(c.Items.Cast<object>(), (IList)a[0], (Delegate)a[1], false); return null; };
             c.Inv.F["GetAcceptedItems"] = a => { Collect(c.Accepts.Cast<object>(), (IList)a[0], (Delegate)a[1], false); return null; };
             c.Inv.F["IsConnectedTo"] = a => true;
-            c.Inv.F["CanTransferItemTo"] = a => true;
+            c.Inv.F["CanTransferItemTo"] = a => c.Linked && Behind(a[0]).Linked;
             c.Inv.F["CanItemsBeAdded"] = a => c.Inv.Get<MyFixedPoint>("CurrentVolume") < c.Inv.Get<MyFixedPoint>("MaxVolume");
             c.Inv.F["TransferItemTo"] = a => Move(c, a);
         }
@@ -292,14 +296,20 @@ public class World
 
     public Cargo CargoOf(P block, int i = 0) { return _cargo[block][i]; }
 
+    Cargo Behind(object inv) { return _cargo.Values.SelectMany(x => x).First(x => ReferenceEquals(x.Inv.O, inv)); }
+
     bool Move(Cargo from, object[] a)
     {
         if (!(a[1] is MyInventoryItem)) throw new NotSupportedException("World: only TransferItemTo(inventory, item, amount) is simulated");
-        var to = _cargo.Values.SelectMany(x => x).First(x => ReferenceEquals(x.Inv.O, a[0]));
+        var to = Behind(a[0]);
+        if (!from.Linked || !to.Linked) return false;
         var item = (MyInventoryItem)a[1];
         int i = from.Items.FindIndex(x => x.ItemId == item.ItemId);
         if (i < 0) return false;
         MyFixedPoint n = a[2] == null ? from.Items[i].Amount : MyFixedPoint.Min((MyFixedPoint)a[2], from.Items[i].Amount);
+        double room = to.Room - to.Items.Sum(x => (double)x.Amount);
+        if ((double)n > room) n = (MyFixedPoint)Math.Max(0, room);
+        if (n <= 0) return true;                // as in the game: true says that it was tried, not that something fitted
         from.Add(item.Type, -n);
         to.Add(item.Type, n);
         return true;

@@ -323,4 +323,84 @@ public class TestsAboard
         d.Run(Prog.TestPilotGoneSec + 10);
         Assert.Equal(later, d.F<bool>("_hold"));
     }
+
+    // ---- fix round 2
+
+    // Lands with him in the seat and the sensor gone, he stands up in the port, she launches at an enemy by herself and breaks far from the base.
+    void Launch(string sensor, bool power, bool sat)
+    {
+        var b = new Base(w, new Vector3D(-101.25, 0, 0)); b.Solid(); d.SitIn(b.Port);
+        d.Boot(); if (sat) d.Sit();
+        d.Run(5, Hears(b, d));
+        Blind(sensor); d.Run(2, Hears(b, d));
+        d.Sit(false); d.Run(5, Hears(b, d));
+        d.Enemy(11);
+        for (int i = 0; i < 6000 && d.State != "Fight"; i++) { if (i % 6 == 0) b.Answer(d); w.Tick(); }
+        Assert.Equal("Fight", d.State);
+        w.Pos += new Vector3D(1500, 0, 0); d.Run(3, Hears(b, d));
+        Fail(power); d.Run(30, Hears(b, d));
+    }
+
+    [Theory]
+    [InlineData("destroyed", true)]
+    [InlineData("destroyed", false)]
+    [InlineData("no power", true)]
+    [InlineData("no power", false)]
+    public void StandsUp_InThePort_NoSensor_NeverArmsOnTheNextFlight(string sensor, bool power) { Launch(sensor, power, true); Safe(); }
+
+    [Fact]
+    public void NobodyEverAboard_NoSensor_LaunchedFromThePort_StillArms() { Launch("destroyed", false, false); Assert.True(_arms > 0); }
+
+    [Fact]
+    public void Manned_NoSensorInThePort_ClearedWhenItWorksAgain()
+    {
+        var b = new Base(w, new Vector3D(1000, 0, 0)); d.SitIn(b.Port);
+        d.Boot(); d.Sit(); d.Run(3); Blind("damaged"); d.Sit(false); d.Run(20);
+        Assert.True(d.F<bool>("_manned"));
+        d.Sensor.V["IsFunctional"] = true; d.Run(3);
+        Assert.False(d.F<bool>("_manned"));
+    }
+
+    // A new programmable block, or one welded back: nothing says who is aboard.
+    [Theory]
+    [InlineData("")]
+    [InlineData("rubbish")]
+    [InlineData("another block")]
+    public void NoStorage_InFlight_NeverArms(string storage)
+    {
+        var b = new Base(w, new Vector3D(20000, 0, 0)); Blind("destroyed");
+        if (storage == "another block") storage = Prog.TestStNo("Home") + "|9;8|555|0|0|10000|0|20000|0|0|120@77";
+        d.Boot(storage); d.Run(3, Hears(b, d)); w.Tick("wroc"); d.Run(5, Hears(b, d));
+        Assert.Equal("Home", d.State);
+        Fail(false); d.Run(30, Hears(b, d));
+        Safe();
+    }
+
+    [Fact]
+    public void NoStorage_InThePort_IsNotManned()
+    {
+        var b = new Base(w, new Vector3D(1000, 0, 0)); d.SitIn(b.Port); Blind("destroyed");
+        d.Boot(""); d.Run(3);
+        Assert.False(d.F<bool>("_manned"));
+    }
+
+    [Fact]
+    public void Manned_LostSide_LowBattery_Welded_WrocTakesHerHome()
+    {
+        var b = new Base(w, new Vector3D(20000, 0, 0));
+        d.Boot(); d.Sit(); w.Tick("wroc"); d.Run(20, Hears(b, d));
+        var lost = d.Thrusters.Where(t => Vector3D.Dot(World.Matrix(t).Backward, Vector3D.Normalize(-w.Vel)) > 0.7).ToList();
+        foreach (var t in lost) t.V["IsFunctional"] = false;
+        d.Run(60, Hears(b, d));
+        Assert.Equal("Doomed", d.State);
+        d.Charge(0.03); d.Run(5, Hears(b, d));
+        foreach (var t in lost) t.V["IsFunctional"] = true;
+        d.Run(10, Hears(b, d));
+        Assert.Equal("Idle", d.State);
+        Assert.Contains("koniec pradu, zabierz mnie", d.Panel);
+        w.Tick("wroc"); d.Run(20, Hears(b, d));
+        Assert.Equal("Home", d.State);
+        Assert.True(w.Vel.X > 5);
+        Safe();
+    }
 }

@@ -149,8 +149,11 @@ public class Drone
     /// <summary>The middle of the face of the connector.</summary>
     public Vector3D Tip { get { var c = World.Matrix(Con); return c.Translation + c.Forward * Face; } }
 
-    /// <summary>Recompile: a new Program in the programmable block, with this Storage.</summary>
-    public ScriptingClass.Program Boot(string storage = "") { return Prog = _w.Boot(Pb, storage); }
+    /// <summary>What a ship saves that hangs in space with nobody aboard since her last port, and does not know the base.</summary>
+    public string Fresh { get { return "0|0;0|0|0|0|10000|0|||||0@" + Pb.Get<long>("EntityId"); } }
+
+    /// <summary>Recompile: a new Program in the programmable block, with this Storage; none given: Fresh. "" is a block that never ran: for all it knows somebody is aboard.</summary>
+    public ScriptingClass.Program Boot(string storage = null) { return Prog = _w.Boot(Pb, storage ?? Fresh); }
 
     public string State { get { return Prog.TestState; } }
     public T F<T>(string field) { return World.Fld<T>(Prog, field); }
