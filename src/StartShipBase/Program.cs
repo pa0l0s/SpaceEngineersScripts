@@ -46,6 +46,25 @@ namespace ScriptingClass
         const string StockList = "SteelPlate=100, InteriorPlate=40, Construction=60, SmallTube=20, LargeTube=10, MetalGrid=20, Motor=15, Computer=30, Display=5, BulletproofGlass=10, Girder=10, PowerCell=10, SolarCell=8, Detector=2, RadioCommunication=2, Thrust=0, Medical=0, Superconductor=0, Reactor=20, GravityGenerator=0, Explosives=0";
         static readonly bool UnloadControl = true; // products of refineries and assemblers, and ingots of survival kits, go to the containers: once a minute, from half full every 10 s
         const double StockSets = 5, StockShare = 0.10;
+        static readonly bool MatScreen = true; // LCD panels with MatTag in the name: which ingots for the components run low, the worst first
+        const string MatTag = "[SUROWCE]";
+        // Ingots (kg) to build this base once more: python tools/bpcost.py "<blueprint>" prints the line. The PB cannot read what a block costs.
+        // The base wants MatBases times that, on top of the ingots for the components of StockList it still has to make. Empty = MatSpare sets instead.
+        const string BaseCost = "Iron=274710, Silicon=10743, Nickel=8365, Cobalt=4646, Stone=2060, Silver=685, Gold=306, Platinum=19";
+        const double MatBases = 1;
+        // Ingots (kg) wanted on top of that, for things that are no components. Magnesium is for ammunition: 3 kg in a gatling box, 2 kg in an autocannon clip (game files).
+        const string MatExtra = "Magnesium=300";
+        // Ice has a row too: what fills the empty part of the tanks, plus IceSpare kg. L of gas from 1 kg of ice: game files, the PB cannot read them.
+        const double IceSpare = 20000, IceO2 = 10, IceH2 = 20;
+        const double MatSpare = 2;             // sets of StockList the base wants ingots for, on top of the components it still has to make
+        const int MatRows = 10;                // rows of that screen; more materials than that make the rows thinner
+        const double MatLow = 0.30;            // a material is to be mined below this share of the wanted ingots; the ore on the base counts as its ingots
+        // Ore, blueprint, ingot, kg of ingot from 1 kg of ore: game files, the PB cannot read them. ScrapIngot is the scrap metal ingot.
+        const string OreYield = "Iron IronOreToIngot Iron 0.7|Nickel NickelOreToIngot Nickel 0.4|Cobalt CobaltOreToIngot Cobalt 0.3|Silicon SiliconOreToIngot Silicon 0.7|Silver SilverOreToIngot Silver 0.1|Gold GoldOreToIngot Gold 0.01"
+            + "|Platinum PlatinumOreToIngot Platinum 0.005|Magnesium MagnesiumOreToIngot Magnesium 0.007|Stone StoneOreToIngot Stone 0.014|Stone StoneOreToIngot Iron 0.03|Stone StoneOreToIngot Nickel 0.0024|Stone StoneOreToIngot Silicon 0.004"
+            + "|Scrap ScrapToIronIngot Iron 0.8|ScrapIngot ScrapIngotToIronIngot Iron 0.8";
+        // Refineries that give more or less than that (block subtype = factor): game files too. The yield modules the script reads itself.
+        const string RefYield = "Blast Furnace=0.7, LargePrototechRefinery=2, SmallPrototechRefinery=1.25";
         // Cockpit screen for each view, -1 = none (OpenCockpitLarge: 0 middle, 1 top left, 2 top right, 3 bottom left, 4 bottom right)
         const int ScrWork = 0, ScrEnergy = 1, ScrSun = 2, ScrGas = 4, ScrFarm = 3;
         // Slow screens, drawn once per SlowSec; a new alarm shows at once. The cockpit too while nobody sits in it.
@@ -161,7 +180,7 @@ namespace ScriptingClass
         {
             _lookT = _time; _missing = ""; _pit = null; _iceT = -1e9;
             _ctrl.Clear(); _panels.Clear(); _bats.Clear(); _prod.Clear(); _reacs.Clear(); _tanks.Clear(); _gens.Clear();
-            _doors.Clear(); _vents.Clear(); _farms.Clear(); _algae.Clear(); _algaeB.Clear(); _algLeft.Clear(); _algFrom.Clear(); _sens.Clear(); _idle.Clear(); _kits.Clear(); _kitchens.Clear(); _redraw = true; _zones.Clear(); _asms.Clear(); _refs.Clear(); _grids.Clear(); _grids.Add(Me.CubeGrid); _inv.Clear(); _tmp.Clear();
+            _doors.Clear(); _vents.Clear(); _farms.Clear(); _algae.Clear(); _algaeB.Clear(); _algLeft.Clear(); _algFrom.Clear(); _sens.Clear(); _idle.Clear(); _kits.Clear(); _kitchens.Clear(); _matLcd.Clear(); _redraw = true; _zones.Clear(); _asms.Clear(); _refs.Clear(); _grids.Clear(); _grids.Add(Me.CubeGrid); _inv.Clear(); _tmp.Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
             int best = -1;
             for (int i = 0; i < _tmp.Count; i++)
@@ -178,6 +197,7 @@ namespace ScriptingClass
                 {
                     _idle.Add((IMyFunctionalBlock)b);
                     var rf = b as IMyRefinery; if (rf != null) _refs.Add(rf);
+                    if (b is IMyTextPanel && mine && b.CustomName.Contains(MatTag)) _matLcd.Add(b);
                     var am = b as IMyAssembler;
                     if (b.BlockDefinition.SubtypeId.Contains("FoodProcessor")) _kitchens.Add(b); else if (am != null) _asms.Add(am);
                     continue;
@@ -274,7 +294,7 @@ namespace ScriptingClass
             for (int i = 0; i < _tanks.Count; i++)
             {
                 var t = _tanks[i];
-                if (t.Closed) continue;
+                if (t.Closed || !Ours(t)) continue;
                 bool hy = t.BlockDefinition.SubtypeId.Contains("Hydrogen");
                 int st = !t.IsWorking ? 2 : t.Stockpile ? 1 : 0;
                 if (hy) _h2St = Math.Max(_h2St, st); else _o2St = Math.Max(_o2St, st);
@@ -283,7 +303,8 @@ namespace ScriptingClass
                 else { co += t.Capacity; fo += t.Capacity * t.FilledRatio; if (t.IsWorking) { _o2Cap += t.Capacity; _o2Free += t.Capacity * (1 - t.FilledRatio); } }
             }
             _o2 = co > 0 ? fo / co : -1; _h2 = ch > 0 ? fh / ch : -1; _o2All = fo; _h2All = fh;
-            if (_time - _iceT >= 10) { _iceT = _time; UnloadTick(); CountItems(true); CargoTick(); StockTick(); }   // in this order: what was moved counts at once
+            _gasIce = Math.Max(0, ch - fh) / IceH2 + Math.Max(0, co - fo) / IceO2;   // the generator takes ice for each gas apart
+            if (_time - _iceT >= 10) { _iceT = _time; UnloadTick(); CountItems(true); CargoTick(); StockTick(); MatTick(); }   // in this order: what was moved counts at once
             else if (_algNew) CountItems(false);
             _algNew = false;
         }
@@ -291,7 +312,7 @@ namespace ScriptingClass
         void CountItems(bool moveBottles)
         {
             _iceKg = _algaeN = _foodN = _food = _botIn = _botOut = _oreKg = _chipsAll = 0;
-            _have.Clear(); _ingots.Clear();
+            _have.Clear(); _ingots.Clear(); _ores.Clear();
             for (int i = 0; i < _inv.Count; i++)
             {
                 var b = _inv[i];
@@ -314,7 +335,7 @@ namespace ScriptingClass
                             _botOut += n;
                             if (moveBottles && BottleControl && b is IMyCargoContainer && !b.CustomName.Contains(IgnoreTag)) { _botInv.Add(b.GetInventory(k)); _bots.Add(_items[j]); }
                         }
-                        else if (_items[j].Type.TypeId.EndsWith("_Ore")) _oreKg += (double)_items[j].Amount;
+                        else if (_items[j].Type.TypeId.EndsWith("_Ore")) { _oreKg += (double)_items[j].Amount; Add(_ores, s, (double)_items[j].Amount); }
                         else if (_items[j].Type.TypeId.EndsWith("_Component")) Add(_have, s, (double)_items[j].Amount);
                         else if (_items[j].Type.TypeId.EndsWith("_Ingot")) { if (feeds) Add(_ingots, s, (double)_items[j].Amount); }
                         else if (_items[j].Type.TypeId.EndsWith("ConsumableItem"))   // a seed pack has the same subtype as its fruit
@@ -407,25 +428,13 @@ namespace ScriptingClass
         void StockTick()
         {
             _stockMsg = _lack = "";
-            if (!StockControl || _asms.Count == 0) return;
             if (_recipes.Count == 0) ReadRecipes();
-            if (_setM3 <= 0) return;
+            if (!StockControl || _asms.Count == 0 || _setM3 <= 0) { Queued(); return; }
             double sets = Math.Min(StockSets, _cargoMax * StockShare / _setM3);
             string why = _cargoUsed >= _cargoMax * 0.9 ? "ladownie pelne" : _batPct >= 0 && _batPct < BatAlarm ? "slaba bateria" : "";
             for (int i = 0; i < _recipes.Count; i++) _recipes[i].Tried = false;
             for (int i = 0; i < _asms.Count; i++) if (Runs(_asms[i]) && _asms[i].IsQueueEmpty) Share(_asms[i]);   // before the queues take their ingots
-            for (int i = 0; i < _asms.Count; i++)   // what is already queued counts as made
-            {
-                if (!Ours(_asms[i])) continue;
-                _queue.Clear(); _asms[i].GetQueue(_queue);
-                for (int q = 0; q < _queue.Count && _asms[i].Mode == MyAssemblerMode.Assembly; q++)
-                {
-                    var c = Find(_queue[q].BlueprintId);
-                    if (c == null) continue;
-                    Add(_have, c.Name, (double)_queue[q].Amount);   // and its ingots are taken
-                    for (int k = 0; k < c.Ing.Length; k++) Add(_ingots, c.Ing[k], -c.Kg[k] * (double)_queue[q].Amount);
-                }
-            }
+            Queued();
             bool idle = false, works = false;
             for (int i = 0; i < _asms.Count; i++)
             {
@@ -452,6 +461,24 @@ namespace ScriptingClass
             }
             if (_stockMsg.Length == 0) _stockMsg = !works ? "assembler nie pracuje" : why.Length > 0 ? "stoi, " + why : idle && _lack.Length > 0 ? "stoi, brak surowca" : low >= Enough ? "zapas pelny" : "stoi, assembler nie umie zrobic reszty";
             if (first.Length > 0) _stockMsg += ", najmniej: " + first + " " + Pct(low);
+        }
+
+        // What is already queued counts as made, and its ingots as taken.
+        void Queued()
+        {
+            _queueOdd = false;
+            for (int i = 0; i < _asms.Count; i++)
+            {
+                if (!Ours(_asms[i])) continue;
+                _queue.Clear(); _asms[i].GetQueue(_queue);
+                for (int q = 0; q < _queue.Count && _asms[i].Mode == MyAssemblerMode.Assembly; q++)
+                {
+                    var c = Find(_queue[q].BlueprintId);
+                    if (c == null) { _queueOdd = true; continue; }
+                    Add(_have, c.Name, (double)_queue[q].Amount);
+                    for (int k = 0; k < c.Ing.Length; k++) Add(_ingots, c.Ing[k], -c.Kg[k] * (double)_queue[q].Amount);
+                }
+            }
         }
 
         bool Runs(IMyAssembler a) { return Ours(a) && a.IsWorking && !a.CustomName.Contains(IgnoreTag) && a.Mode == MyAssemblerMode.Assembly && !a.Repeating; }
@@ -925,6 +952,7 @@ namespace ScriptingClass
             if (_zoneRaw != "") _sb.Append("Strefa niepotwierdzona, blok podaje:\n").Append(_zoneRaw).Append('\n');
             _sb.Append("Rafinerie: pracuje ").Append(_refOn).Append(" z ").Append(_refAll).Append(", ruda ").Append(Kg(_oreKg)).Append('\n');
             _sb.Append("Assemblery: pracuje ").Append(_asmOn).Append(" z ").Append(_asmAll).Append('\n');
+            if (_matOrder.Count > 0) _sb.Append("Surowce do wydobycia: ").Append(_matLow.Length > 0 ? _matLow : "brak").Append('\n');
             if (_stockMsg.Length > 0) _sb.Append("Produkcja: ").Append(_stockMsg).Append('\n');
             if (_jam.Length > 0) _sb.Append("Zapchane: ").Append(_jam).Append('\n');
             if (_lack.Length > 0) _sb.Append("Brakuje: ").Append(_lack).Append('\n');
@@ -1050,7 +1078,7 @@ namespace ScriptingClass
 
         int _tick;
         int _phase;   // odd = the empty sprite, see Open
-        readonly int[] _slow = new int[4];   // drawings of each slow screen
+        readonly int[] _slow = new int[5];   // drawings of each slow screen
         bool _redraw = true;   // all of them now
         string _alarmWas = "";
 
@@ -1106,6 +1134,11 @@ namespace ScriptingClass
             {
                 _phase = ++_slow[3];
                 for (int i = 0; i < _kits.Count; i++) if (MayDraw(_kits[i])) { s = Screen(_kits[i], 0); if (s != null) HudKit(s); }
+            }
+            if (MatScreen && (all || turn == 4))
+            {
+                _phase = ++_slow[4];
+                for (int i = 0; i < _matLcd.Count; i++) if (MayDraw(_matLcd[i])) { s = Screen(_matLcd[i], 0); if (s != null) HudMat(s); }
             }
         }
 
@@ -1169,6 +1202,117 @@ namespace ScriptingClass
         }
 
         // Survival kit: supplies to read while standing at it. Idea and layout by a friend of Paolo (SEAI).
+        // =====================================================================
+        // Materials: which ingots for the components run low. What "low" means comes from the recipes: the ingots for the
+        // components of StockList that are still to be made, plus MatSpare sets on top. So iron is wanted by the ton and
+        // gold by the kilogram, and a change of StockList changes the limits. Ore on the base counts as the ingots it gives.
+        // =====================================================================
+
+        readonly List<IMyTerminalBlock> _matLcd = new List<IMyTerminalBlock>();
+        readonly Dictionary<string, double> _ores = new Dictionary<string, double>(), _matNeed = new Dictionary<string, double>(), _matOre = new Dictionary<string, double>(), _matIng = new Dictionary<string, double>();
+        readonly List<IMyRefinery> _refU = new List<IMyRefinery>();   // refineries that can work, and what each gives relative to OreYield
+        readonly List<double> _refK = new List<double>();
+        readonly List<string> _matOrder = new List<string>();   // the worst first
+        readonly Dictionary<string, float> _up = new Dictionary<string, float>();
+        string _matLow = "";   // ingots below MatLow, the worst first: for the screen now, for the miners later
+        double _matSets;
+        double _gasIce;   // kg of ice that fills the empty part of the tanks
+        bool _queueOdd;   // a queue holds something that is not in Recipes: its ingots are not taken off
+        bool _matAny;     // StockList wants something
+
+        double MatRatio(string n) { return (Get(_matIng, n) + Get(_matOre, n)) / _matNeed[n]; }
+
+        // Right after StockTick.
+        void MatTick()
+        {
+            if (_recipes.Count == 0) ReadRecipes();
+            double sets = _setM3 > 0 ? Math.Min(StockSets, _cargoMax * StockShare / _setM3) : 0;
+            _matSets = sets + MatSpare;
+            _matNeed.Clear(); _matOre.Clear(); _matIng.Clear(); _matOrder.Clear(); _refU.Clear(); _refK.Clear(); _matAny = false;
+            for (int i = 0; i < _recipes.Count; i++)
+            {
+                var c = _recipes[i];
+                if (c.Set <= 0) continue;
+                _matAny = true;
+                double n = Math.Max(0, Math.Floor(c.Set * sets) - Get(_have, c.Name)) + (BaseCost.Length > 0 ? 0 : c.Set * MatSpare);
+                for (int k = 0; k < c.Ing.Length; k++) Add(_matNeed, c.Ing[k], c.Kg[k] * n);
+            }
+            foreach (var t in MatExtra.Split(',')) { var q = t.Split('='); if (q.Length == 2 && Num(q[1]) > 0) { Add(_matNeed, q[0].Trim(), Num(q[1])); _matAny = true; } }
+            foreach (var t in BaseCost.Split(',')) { var q = t.Split('='); if (q.Length == 2 && Num(q[1]) * MatBases > 0) { Add(_matNeed, q[0].Trim(), Num(q[1]) * MatBases); _matAny = true; } }
+            for (int i = 0; i < _refs.Count; i++)
+            {
+                var r = _refs[i];
+                if (!Ours(r) || !r.IsFunctional) continue;
+                double k = 1; float e;
+                foreach (var t in RefYield.Split(',')) { var q = t.Split('='); if (q.Length == 2 && q[0].Trim() == r.BlockDefinition.SubtypeId) k = Num(q[1]); }
+                var u = r as IMyUpgradableBlock;
+                if (u != null) { _up.Clear(); u.FillUpgradesDictionary(_up); if (_up.TryGetValue("Effectiveness", out e) && e > 0) k *= e; }
+                _refU.Add(r); _refK.Add(k);
+            }
+            // Each ore goes by the best refinery that can melt it; no such refinery: the ore gives nothing.
+            foreach (var line in OreYield.Split('|'))
+            {
+                var q = line.Split(' ');
+                double kg = q[0] == "ScrapIngot" ? Math.Max(0, Get(_ingots, "Scrap")) : Get(_ores, q[0]), best = 0;
+                MyDefinitionId id;
+                if (kg <= 0 || !MyDefinitionId.TryParse("MyObjectBuilder_BlueprintDefinition/" + q[1], out id)) continue;
+                for (int i = 0; i < _refU.Count; i++) if (_refK[i] > best && _refU[i].CanUseBlueprint(id)) best = _refK[i];
+                Add(_matOre, q[2], kg * Num(q[3]) * best);
+            }
+            // A measurement of its own: the screen is drawn later, when the ingots may have been counted again.
+            // Ingots below zero are owed to the queues: that is wanted too, also of a material nothing else needs.
+            foreach (var e in _ingots) { double debt = Math.Round(-e.Value, 6); if (debt > 0) Add(_matNeed, e.Key, debt); }   // the game counts to 6 places, less is a rounding error
+            foreach (var e in _matNeed)
+            {
+                if (e.Value <= 0) continue;
+                _matIng[e.Key] = Math.Max(0, Get(_ingots, e.Key));
+                _matOrder.Add(e.Key);
+            }
+            // Ice is no ingot: it is what it is, no ore behind it.
+            _matNeed["Ice"] = _gasIce + IceSpare; _matIng["Ice"] = _iceKg; _matOre.Remove("Ice");
+            if (_matNeed["Ice"] > 0) _matOrder.Add("Ice");
+            _matOrder.Sort((a, b) => MatRatio(a).CompareTo(MatRatio(b)));
+            _matLow = "";
+            for (int i = 0; i < _matOrder.Count; i++) if (MatRatio(_matOrder[i]) < MatLow) _matLow += (_matLow.Length > 0 ? "," : "") + _matOrder[i];
+        }
+
+        static string MatSym(string n)
+        {
+            return n == "Iron" ? "Fe" : n == "Nickel" ? "Ni" : n == "Cobalt" ? "Co" : n == "Silicon" ? "Si" : n == "Silver" ? "Ag" : n == "Gold" ? "Au" : n == "Platinum" ? "Pt" : n == "Magnesium" ? "Mg" : n == "Stone" ? "zwir" : n == "Ice" ? "lod" : n;
+        }
+
+        static string Amt(double kg) { return kg >= 1000 ? (kg / 1000).ToString("0.0") + " t" : kg >= 10 ? kg.ToString("0") + " kg" : kg.ToString("0.0") + " kg"; }
+
+        // Symbol | bar: ingots in color, then the ore as its ingots in gray | percent | ingots / wanted | to mine, or the ore.
+        void HudMat(IMyTextSurface s)
+        {
+            RectangleF v; float h;
+            var f = Open(s, out v);
+            float hh = v.Height * 0.1f;   // a thin title, the rows are what matters here
+            Box(f, "SquareSimple", v.Center.X, v.Y + hh / 2, v.Width * 0.98f, hh * 0.9f, _matLow.Length > 0 ? CRed : CCyan);
+            Txt(f, s, (_queueOdd ? "SUROWCE*  na " : "SUROWCE  na ") + (BaseCost.Length > 0 ? MatBases.ToString("0.#") + " x baza" : _matSets.ToString("0.#") + " zest.") + (_matLow.Length > 0 ? "  KOP!" : ""), v.X + v.Width * 0.04f, v.Y + hh / 2, v.Width * 0.92f, hh * 0.8f, Color.Black, AtLeft);
+            v = new RectangleF(v.X, v.Y + hh, v.Width, v.Height - hh);
+            h = v.Height / Math.Max(MatRows, _matOrder.Count);
+            if (_matOrder.Count == 0) Txt(f, s, _matAny ? "niczego nie potrzeba" : "StockList jest pusta", v.Center.X, v.Y + h, v.Width * 0.9f, h * 0.6f, CGray);
+            for (int i = 0; i < _matOrder.Count; i++)
+            {
+                string n = _matOrder[i];
+                double need = _matNeed[n], ing = Get(_matIng, n), ore = Get(_matOre, n), r = (ing + ore) / need;
+                Color c = Level(r, MatLow);
+                float cy = v.Y + h * (i + 0.5f), w = v.Width, x = v.X + w * 0.14f, bw = w * 0.28f, bh = h * 0.6f;
+                Txt(f, s, MatSym(n), v.X + w * 0.03f, cy, w * 0.1f, h * 0.85f, CWhite, AtLeft);
+                Box(f, "SquareSimple", x + bw / 2, cy, bw, bh, CBarBg);
+                float all = (float)Math.Min(1, r) * bw, own = (float)Math.Min(1, ing / need) * bw;
+                if (all > 0.5f) Box(f, "SquareSimple", x + all / 2, cy, all, bh, CGray);
+                if (own > 0.5f) Box(f, "SquareSimple", x + own / 2, cy, own, bh, c);
+                Txt(f, s, Pct(r), v.X + w * 0.54f, cy, w * 0.1f, h * 0.85f, c, AtRight);
+                Txt(f, s, Amt(ing) + " / " + Amt(need), v.X + w * 0.57f, cy, w * 0.24f, h * 0.75f, CWhite, AtLeft);
+                if (r < MatLow) Txt(f, s, "KOP", v.Right - w * 0.03f, cy, w * 0.13f, h * 0.85f, CRed, AtRight);
+                else if (ore > 0) Txt(f, s, "+ruda " + Amt(ore), v.Right - w * 0.03f, cy, w * 0.14f, h * 0.7f, CGray, AtRight);
+            }
+            f.Dispose();
+        }
+
         void HudKit(IMyTextSurface s)
         {
             RectangleF v;
