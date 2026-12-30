@@ -25,7 +25,7 @@ public class TestsScreens
     List<MySprite> Sprites(int i) { return Scr(i).Get<List<MySprite>>("Sprites"); }
     string Words(int i) { return string.Join("|", Sprites(i).Where(Text).Select(s => s.Data)); }
     Color? Ink(int i, string text) { return Sprites(i).First(s => Text(s) && s.Data == text).Color; }
-    void Piloted() { d.Boot(); d.Sit(); d.Run(6); }
+    void Piloted() { d.Boot(); d.Sit(); w.Tick("stop"); d.Run(6); }
 
     // ---- the icon screens
 
@@ -117,17 +117,26 @@ public class TestsScreens
     }
 
     [Fact]
-    public void EmptyCockpit_RedrawsOnlyEverySlowSec()
+    public void Seated_Auto_ScreensDrawn_TitleAuto()
     {
-        // Somebody stands beside the ship: pilot mode, and nobody in the cockpit.
-        d.Boot(); d.Beside(MyRelationsBetweenPlayerAndBlock.Owner); d.Run(40);
-        int a = Drawn(0), b = Drawn(1), c = Drawn(2);
-        Assert.True(a > 0 && b > 0 && c > 0);
-        d.Run(60);
-        foreach (int n in new[] { Drawn(0) - a, Drawn(1) - b, Drawn(2) - c }) Assert.InRange(n, 1, 3);
-        // He sits down: once a second again.
-        d.Sit(); int all = All; d.Run(10);
-        Assert.InRange(All - all, 8, 11);
+        d.Boot(); d.Sit(); d.Run(6);
+        foreach (int i in new[] { Flight, Energy, Gas }) Assert.True(Drawn(i) > 1);
+        Assert.Contains("AUTO: STOI", Words(Flight));
+        int n = d.Lcd.Count("DrawFrame"); Assert.True(n > 5);      // the scanner too
+        w.Tick("atak"); d.Run(3);
+        Assert.Contains("AUTO: WALCZY", Words(Flight));
+        w.Tick("stop"); d.Run(3);
+        Assert.Contains("PILOT: STOI", Words(Flight));
+    }
+
+    [Fact]
+    public void NobodySeated_NothingDrawn()
+    {
+        // Neither beside the ship nor in manual.
+        d.Boot(); d.Beside(MyRelationsBetweenPlayerAndBlock.Owner); d.Run(20);
+        w.Tick("stop"); d.Run(20);
+        Assert.Equal(0, All);
+        Assert.Equal(0, d.Lcd.Count("DrawFrame"));
     }
 
     [Fact]
@@ -146,8 +155,8 @@ public class TestsScreens
             if (port) d.SitIn(new Base(w, new Vector3D(5000, 0, 0)).Port);
             Func<int, int> n = i => w.Screen(d.Pit, i).Count("DrawFrame");
             d.Boot(); d.Sit(); d.Run(6); d.Sit(false);
-            for (int i = 0; i < 600 && d.F<bool>("_pilot"); i++) w.Tick();
-            Assert.False(d.F<bool>("_pilot"));
+            for (int i = 0; i < 600 && d.F<bool>("_sits"); i++) w.Tick();
+            Assert.False(d.F<bool>("_sits"));
             int a = n(0), b = n(1), c = n(2), was = a + b + c;
             d.Run(8, i => { int all = n(0) + n(1) + n(2); Assert.InRange(all - was, 0, 1); was = all; });
             Assert.Equal(new[] { 1, 1, 1 }, new[] { n(0) - a, n(1) - b, n(2) - c });
@@ -161,8 +170,8 @@ public class TestsScreens
     [Fact]
     public void PilotGone_CockpitBroken_TheScriptStillSlowsDown()
     {
-        Piloted(); d.Sit(false); d.Pit.V["IsFunctional"] = false; d.Run(75);
-        Assert.False(d.F<bool>("_pilot"));
+        Piloted(); d.Sit(false); d.Pit.V["IsFunctional"] = false; d.Run(Prog.TestPilotGoneSec + 15);
+        Assert.False(d.F<bool>("_hold"));
         Assert.Equal(UpdateFrequency.Update100, w.RuntimeOf(d.Pb).Get<UpdateFrequency>("UpdateFrequency"));
     }
 
@@ -196,7 +205,7 @@ public class TestsScreens
         Piloted();
         int first = All, was = first;
         d.Run(30, i => { Assert.InRange(All - was, 0, 1); was = All; });
-        Assert.InRange(All - first, 27, 31);
+        Assert.InRange(All - first, 45, 61);
         // Also at 60 runs a second: by the clock.
         var run = w.RuntimeOf(d.Pb); first = was = All;
         for (int i = 0; i < 600; i++)
@@ -204,7 +213,7 @@ public class TestsScreens
             run.V["TimeSinceLastRun"] = TimeSpan.FromSeconds(1 / 60.0); d.Prog.Main("", UpdateType.Update1);
             Assert.InRange(All - was, 0, 1); was = All;
         }
-        Assert.InRange(All - first, 9, 11);
+        Assert.InRange(All - first, 17, 21);
     }
 
     [Fact]
@@ -225,7 +234,7 @@ public class TestsScreens
             screens++;
             Assert.Equal(0, looks + rays + d.Lcd.Count("DrawFrame") - f);
         }
-        Assert.InRange(screens, 25, 41);
+        Assert.InRange(screens, 50, 81);
         Assert.True(sent > 5, "rays " + sent);                     // the screens leave the cameras their turn
     }
 
@@ -267,7 +276,7 @@ public class TestsScreens
     }
 
     [Fact]
-    public void Lights_WhiteInPilotCalm_BlueWithWelder()
+    public void Manual_PilotTable()
     {
         Piloted();
         Shows(White, false);
@@ -276,14 +285,27 @@ public class TestsScreens
         Shows(3, true);
         d.Set("_nhWho", 77L); d.Prog.TestLights();
         Shows(1, false);
-        d.Prog.TestEnter("Idle"); d.Set("_pilot", false); d.Prog.TestEnter("Fight"); d.Prog.TestLights();
+        d.Prog.TestEnter("Idle"); d.Set("_hold", false); d.Prog.TestEnter("Fight"); d.Prog.TestLights();
+        Shows(4, true);
+    }
+
+    [Fact]
+    public void Auto_Seated_DroneTable()
+    {
+        d.Boot(); d.Sit(); d.Run(6);
+        Shows(0, false);
+        d.Gatlings[0].F["GetTargetedEntity"] = a => Foe(); d.Run(2);
+        Shows(0, false);                                           // red is for the fight
+        d.Charge(0.01); d.Run(3);
+        Shows(3, true);
+        d.Charge(1); w.Tick("atak"); d.Run(2);
         Shows(4, true);
     }
 
     [Fact]
     public void Lights_PilotMode_NeverTheOrangeOfCannotReturn()
     {
-        d.Boot(); d.Sit(); d.Run(2); d.Charge(0.01); d.Run(5);
+        Piloted(); d.Charge(0.01); d.Run(5);
         Assert.NotNull(d.Prog.TestCant());
         Shows(2, true);
         d.Charge(1); d.Run(3);
@@ -323,7 +345,7 @@ public class TestsScreens
     {
         d.Boot(); d.Run(2);
         Assert.StartsWith("DRON", d.Panel);
-        d.Sit(); w.Slim(d.Beacon).V["BuildIntegrity"] = 500f; d.Run(70);
+        d.Sit(); w.Tick("stop"); w.Slim(d.Beacon).V["BuildIntegrity"] = 500f; d.Run(70);
         Assert.StartsWith("PILOT", d.Panel);
         Assert.Contains("\nSilnik H2: wyl", d.Panel);
         Assert.Contains("\nLASER: ", d.Panel);

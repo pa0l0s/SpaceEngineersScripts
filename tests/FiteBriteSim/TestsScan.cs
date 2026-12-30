@@ -132,7 +132,7 @@ public class TestsScan
     [Fact]
     public void Skaner_Command_Toggles()
     {
-        d.Boot(); d.Sit(); Aim(d.Gatlings[0]); d.Run(3);
+        d.Boot(); d.Sit(); w.Tick("stop"); Aim(d.Gatlings[0]); d.Run(3);
         w.Tick("skaner");
         Assert.Contains("Skaner wylaczony", d.F<string>("_why"));
         d.Run(1);
@@ -207,15 +207,13 @@ public class TestsScan
     }
 
     [Fact]
-    public void SensorSeesTheOwner_HeIsNear_AndNoContact()
+    public void SensorSeesTheOwner_NoContact()
     {
         d.Boot();
         d.Beside(MyRelationsBetweenPlayerAndBlock.Owner);
         d.Run(4);
-        Assert.True(d.Prog.TestNear());
-        Assert.True(d.F<bool>("_pilot"));
+        Assert.True(d.Prog.TestAnybody());
         Assert.Equal(0, Contacts);
-        Assert.True(Frames > 0);
     }
 
     // ---- fix round 1

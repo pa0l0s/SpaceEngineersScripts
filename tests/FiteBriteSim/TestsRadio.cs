@@ -140,7 +140,7 @@ public class TestsRadio
     {
         var w = new World(); Drone d;
         var r = Near(w, out d, new Vector3D(1000, 0, 0));
-        d.Sit(); d.Run(62);
+        d.Sit(); w.Tick("stop"); d.Run(62);
         Hurt(w, d);
         w.Hover = true; w.Vel = new Vector3D(0, 3, 0);
         d.Run(30);
@@ -1099,7 +1099,7 @@ public class TestsRadio
     {
         var w = new World(); Drone d;
         var r = Near(w, out d, new Vector3D(1000, 0, 0));
-        d.Sit();
+        d.Sit(); w.Tick("stop");
         var t = Nozzle(w, d, r);
         d.Run(5, i => r.Work());
         Assert.False(t.Get<bool>("Enabled"));           // he only sits there

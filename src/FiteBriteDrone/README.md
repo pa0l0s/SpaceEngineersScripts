@@ -2,21 +2,25 @@
 
 Skrypt dużego jonowego statku bojowego `Fite Brite Drone_7` (large grid). Jeden blok programowalny.
 
-**Stan:** przechodzi build, kompilator gry i 319 testów w symulatorze. **W grze jeszcze nie latał.** Zacznij od listy [Do sprawdzenia w grze](#do-sprawdzenia-w-grze).
+**Stan:** przechodzi build, kompilator gry i 371 testów w symulatorze. **W grze jeszcze nie latał.** Zacznij od listy [Do sprawdzenia w grze](#do-sprawdzenia-w-grze).
 
 Projekt: `docs/superpowers/specs/2026-12-30-fite-brite-drone-design.md`.
 
 ## Co robi
 
-- **Dron** (nikogo nie ma): stoi w porcie bazy, sam wylatuje na wroga, walczy blokami AI z około 1,7-1,9 km, sam wraca i dokuje tyłem.
-- **Asystent pilota:** Ty latasz i strzelasz. Skrypt daje ekrany, skaner, zasilanie, łącze laserowe i wzywa drona spawacza.
+Statek jest zwykłym dronem. Ma dwa tryby:
 
-Tryb przełącza się sam. Pilot jest, gdy:
+- **Automatyczny** (domyślny): stoi w porcie bazy, sam wylatuje na wroga, walczy blokami AI z około 1,7-1,9 km, sam wraca i dokuje tyłem. **Robi to także z Tobą w kokpicie** albo obok statku.
+- **Ręczny**: Ty latasz i strzelasz. Skrypt daje ekrany, skaner, zasilanie, łącze laserowe i wzywa drona spawacza.
 
-- ktoś siedzi w kokpicie, steruje wieżyczką albo Remote Control (w każdym stanie);
-- czujnik widzi Ciebie albo gracza z frakcji, **a statek nic nie robi** (`W PORCIE` albo `STOI`, także gdy dryfuje). W drodze liczy się tylko ktoś za sterami.
+| Chcę | Komenda |
+|---|---|
+| przejąć stery | `stop` - od razu, w każdym stanie, także w walce i w czasie dokowania |
+| oddać stery | `auto`; albo `atak` (oddaje i wylatuje), `wroc` (oddaje i leci do doku) |
 
-Po 60 s bez nikogo (`PilotGoneSec`) statek znów jest dronem.
+**Samo siadanie w fotelu i ruszanie sterami niczego nie przełącza.** Najwygodniej dodać `stop` i `auto` na pasek kokpitu.
+
+**Gdy wyjdziesz z kokpitu, po 180 s (`PilotGoneSec`) statek sam wraca do trybu automatycznego.** Liczy się tylko fotel, wieżyczka i Remote Control; to, że czujnik widzi Cię obok, niczego nie wstrzymuje. Powrót na fotel przed czasem zostawia tryb ręczny. `stop` podany, gdy nikt nie siedzi, trwa bez limitu: 180 s liczy się dopiero, gdy ktoś usiądzie i wstanie. Tryb zostaje po Recompile, a 180 s liczy się wtedy od nowa.
 
 ## Warhead - przeczytaj przed wgraniem
 
@@ -27,15 +31,29 @@ Skrypt uzbraja warhead tylko wtedy, gdy dron w locie przez 3 s nie może wróci�
 
 Dopóki reaktor daje moc albo działa choć jeden silnik wodorowy (także z `Ignore`), same puste baterie nie uruchomią autodestrukcji. Silnik ma własny zapas paliwa: działa jeszcze po opróżnieniu zbiorników, choć panel pisze już `NIEDOSTEPNY`.
 
-**Brak ciągu w jedną stronę nie uruchamia autodestrukcji**, bez względu na `SelfDestruct`. Statek hamuje (w razie potrzeby obraca się silniejszą stroną), staje, pisze `brak ciagu w jedna strone, zabierz mnie` i wzywa drona spawacza. Gdy ciąg wróci, leci do domu. Jeśli w tym czasie straci też wszystkie żyroskopy, warhead działa jak zwykle.
+**Brak ciągu w jedną stronę nie uruchamia autodestrukcji**, bez względu na `SelfDestruct`. Statek hamuje (w razie potrzeby obraca się silniejszą stroną), staje, pisze `brak ciagu w jedna strone, zabierz mnie` i wzywa drona spawacza. Gdy ciąg wróci, leci do domu. Tak samo z Tobą na pokładzie; jeśli wolisz lecieć sam, podaj `stop`. Jeśli w tym czasie straci też wszystkie żyroskopy, warhead działa jak zwykle.
 
 Odliczanie trwa 5 s (`BoomSec`). **Warhead nie zostanie uzbrojony**, gdy:
 
 - ktoś jest na pokładzie: fotel, kokpit, kriokomora, wieżyczka, Remote Control;
-- czujnik widzi obok Ciebie albo gracza z frakcji;
+- czujnik widzi na pokładzie albo obok Ciebie lub gracza z frakcji;
+- **ktoś taki był na statku albo obok, odkąd statek ostatnio stał pusty w porcie**, choćby nic go już nie widziało;
+- statek jest w trybie ręcznym;
 - statek jest w porcie;
 - jest bliżej niż 200 m od kadłuba bazy (`SafeM`, plus zapas na to, ile baza i dron mogły przelecieć);
 - nie wie na pewno, gdzie jest baza (ostatnia odpowiedź starsza niż 2 s, także poza zasięgiem radia).
+
+Skrypt sprawdza to przed odliczaniem i drugi raz tuż przed uzbrojeniem, w każdym przebiegu.
+
+**Lot z człowiekiem.** Raz na sekundę skrypt patrzy, czy ktoś jest na pokładzie albo widzi go czujnik. Jeśli tak, zapamiętuje to: możesz wstać z fotela i chodzić po statku, także przy zepsutym czujniku i po Recompile, a warhead zostaje zablokowany. Blokada znika dopiero, gdy statek stoi zadokowany i nikogo nie widać. Tryb ręczny też ją zakłada. Skutki:
+
+- taki statek w tym locie **nigdy** się nie wysadzi, także gdy wysiadłeś w przestrzeni i zostawiłeś go wrogowi;
+- żyroskopy zniszczone: puszcza stery, włącza tłumiki i pisze `gyro zniszczone, zabierz mnie`;
+- skończył się prąd: leci dalej, dopóki może.
+
+**Uwaga w porcie:** jeśli czujnik nie działa, a Ty stoisz na zadokowanym statku poza fotelem, skrypt uzna go za pusty. Napraw czujnik albo usiądź na chwilę po wylocie.
+
+**Odliczanie zatrzymuje `stop`** (z fotela albo z terminala PB). `auto` go nie zatrzymuje.
 
 Obok bazy dron tylko czeka i pisze `..., zabierz mnie`.
 
@@ -49,15 +67,16 @@ Poza autodestrukcją skrypt co sekundę rozbraja warhead. Ręcznie go nie uzbroi
 2. Ustaw antenie radiowej bazy **co najmniej 3000 m** (`LeashM`). Baza musi mieć wolny pełnowymiarowy port bez `Ignore` i `[SMALL]` w nazwie, z wolnym miejscem przed nim.
 3. Zadokuj statek ręcznie w porcie bazy.
 4. **Na pierwsze loty ustaw `SelfDestruct = false`** w CONFIG w `src/FiteBriteDrone/Program.cs`, zanim uruchomisz `pbmin`.
-5. `python tools/pbmin.py src/FiteBriteDrone/Program.cs` - skrypt jest w schowku. Ma 94 621 znaków ze 100 000, które przyjmuje blok.
+5. `python tools/pbmin.py src/FiteBriteDrone/Program.cs` - skrypt jest w schowku. Ma 93 388 znaków ze 100 000, które przyjmuje blok.
 6. Wklej do bloku programowalnego statku i kliknij Recompile.
 
 Potem ustaw ręcznie jedno: w bloku **AI Offensive** zaznacz działo artyleryjskie na liście broni wzorca "Stay at range". Tego skrypt nie umie.
 
+- **Po wgraniu tej wersji na starszą:** zapisany dawny `stop` staje się trybem ręcznym. Kończy się 180 s po tym, jak ktoś wstanie z fotela, albo od razu po `auto`.
 - Oba PB (baza i statek) muszą mieć tego samego właściciela albo frakcję.
 - Po dobudowaniu albo wymianie bloku kliknij Recompile albo podaj `odswiez`. Na zegarze skrypt nie szuka bloków.
 - **Recompile nowego PB rób w porcie.** W przestrzeni statek zostaje w stanie `STOI` i atakuje widzianego wroga.
-- **Recompile w locie:** zaczęta walka trwa dalej; `ODLATUJE`, `WRACA`, `DOKUJE` i `AUTODESTRUKCJA` zmieniają się w lot do domu. Z pilotem na pokładzie skrypt puszcza stery.
+- **Recompile w locie:** zaczęta walka trwa dalej; `ODLATUJE`, `WRACA`, `DOKUJE` i `AUTODESTRUKCJA` zmieniają się w lot do domu. W trybie ręcznym skrypt nigdzie nie leci.
 
 ### Co ustawia Recompile
 
@@ -77,7 +96,7 @@ Potem ustaw ręcznie jedno: w bloku **AI Offensive** zaznacz działo artyleryjsk
 | AI Flight, AI Offensive | wykrycie wroga i walka | po 1 |
 | broń | walka | 1 działo artyleryjskie, 2 assault, 2 gatlingi, 4 wewnętrzne |
 | antena radiowa | baza i dron spawacz | 2 |
-| czujnik | czy jesteś obok | 1 |
+| czujnik | wstrzymuje warhead, gdy ktoś jest na pokładzie albo obok; źródło skanera | 1 |
 | warhead | autodestrukcja | 1 |
 | anteny laserowe (opcja) | łącze z bazą, cisza radiowa | 2 |
 | baterie, reaktory | zasilanie | 4 i 2 |
@@ -109,7 +128,9 @@ Bloku AI Defensive i beacona skrypt do niczego nie potrzebuje.
 | `dziala` | nie wyleci do walki |
 | `warhead` | nie ma autodestrukcji |
 | `antena` | nie słyszy bazy, nie dokuje |
-| `sensor` | **nie widzi, że stoisz obok.** Może wylecieć albo uzbroić warhead przy Tobie |
+| `sensor` | **skrypt nie widzi ludzi poza fotelami.** Warhead może się uzbroić, jeśli w tym locie nie zauważył Cię wcześniej |
+
+`sensor` sprawdza się co sekundę: czujnika nie ma, ma `Ignore`, jest zniszczony, uszkodzony, wyłączony albo bez prądu. Wtedy lewy górny ekran kokpitu ma żółty tytuł `BEZ CZUJNIKA` zamiast `ENERGIA`. Pozostałe pozycje skrypt sprawdza przy Recompile i `odswiez`.
 
 `Wlacz recznie AI Behavior w blokach AI`: gra nie dała przełączyć tego ze skryptu. `blok AI Offensive: ustaw recznie (...)`: nie dała ustawić wzorca.
 
@@ -119,22 +140,22 @@ Argument bloku programowalnego. Wielkość liter i polskie znaki nie mają znacz
 
 | Argument | Co robi |
 |---|---|
-| `atak` | z portu: wylatuje, gdy jest gotowy, i walczy; bez wroga wraca po 3 min. W locie: oddaje stery blokom AI. Z pilotem za sterami: `Pilot na pokladzie` |
-| `wroc` (`dock`) | leci do bazy i dokuje, także z Tobą na pokładzie |
-| `stop` | puszcza stery i zatrzymuje; wyłącza samodzielny wylot do `atak` albo `auto` |
-| `auto` | włącza samodzielny wylot |
+| `atak` | z portu: wylatuje, gdy jest gotowy, i walczy; bez wroga wraca po 3 min. W locie: oddaje stery blokom AI. W czasie dokowania najpierw wycofuje się z korytarza portu. Działa też z Tobą w fotelu. Gdy statek nie jest gotowy, pisze powód i **nic nie zmienia: tryb ręczny zostaje ręczny** |
+| `wroc` (`dock`) | leci do bazy i dokuje, także z Tobą na pokładzie. Kończy tryb ręczny |
+| `stop` | **tryb ręczny:** od razu puszcza stery, włącza tłumiki, wyłącza bloki AI; do `auto`, `atak`, `wroc` albo 180 s po wyjściu z fotela |
+| `auto` | **tryb automatyczny:** oddaje statek dronowi |
 | `laser` | oddaje łącze laserowe i trzyma je oddane; drugie `laser` prosi o nie znowu |
 | `skaner` | wyłącza albo włącza skaner |
 | `odswiez` | szuka bloków od nowa i ustawia je |
 
-`stop` i `laser` zostają po Recompile. `skaner` po Recompile jest znów włączony. Nieznana komenda: `nie znam: ...`.
+Tryb (`stop`/`auto`) i `laser` zostają po Recompile. `skaner` po Recompile jest znów włączony. Nieznana komenda: `nie znam: ...`.
 
 ## Walka
 
-- **Wylot sam:** AI Offensive widzi wroga przez 3 s, bateria 60%, jest amunicja do dużych dział, napęd cały. W porcie nikt nie siedzi i czujnik nikogo nie widzi.
+- **Wylot sam:** AI Offensive widzi wroga przez 3 s, bateria 60%, jest amunicja do dużych dział, napęd cały. Kto siedzi w statku albo stoi obok, nie ma znaczenia.
 - **Pod ostrzałem w porcie** (uszkodzenie w ostatnich 60 s) wystarczy bateria 30%.
 - **Zgoda bazy:** czeka 10 s, potem wylatuje bez niej.
-- Latają i strzelają bloki AI. Wieżyczki są włączone zawsze, działo stałe tylko w walce i u pilota.
+- Latają i strzelają bloki AI. Wieżyczki są włączone zawsze, działo stałe tylko w walce i w trybie ręcznym.
 - **W przestrzeni** (`STOI`) też atakuje widzianego wroga, przy baterii od 30%.
 
 Wraca, gdy:
@@ -161,25 +182,28 @@ Gdy w drodze albo w walce straci ciąg w jedną stronę, nie wraca i nie wybucha
 
 Po 5 nieudanych podejściach pisze `nie moge zadokowac, zabierz mnie` i czeka obok.
 
-W porcie: silniki jonowe i żyroskopy wyłączone, baterie się ładują. Po ręcznym odpięciu skrypt włącza je sam. Statek nie odlatuje, dopóki nie zobaczy wroga (jako dron, stan `STOI`).
+W porcie: silniki jonowe i żyroskopy wyłączone, baterie się ładują. Po ręcznym odpięciu skrypt włącza je sam. Statek nie odlatuje, dopóki nie zobaczy wroga (tryb automatyczny, stan `STOI`).
 
 **Ręczne dokowanie do dowolnego connectora** (także cudzego statku) działa tak samo: silniki jonowe i żyroskopy gasną, baterie idą na `Recharge`, łącze laserowe wraca do bazy. Jeśli port nie daje prądu, statek żyje tylko z reaktorów.
 
 Położenie bazy skrypt zapisuje w Custom Data PB jako `Baza=x;y;z;promień`. Możesz tę linię wpisać ręcznie. Protokół portów: [docs/dock-protocol.md](../../docs/dock-protocol.md).
 
-## Tryb pilota
+## Tryb ręczny
 
-- Skrypt puszcza stery, wyłącza bloki AI, włącza tłumiki i czeka. Sam statkiem nie rusza i nie uzbraja warheada.
-- Działo stałe włącza raz, w chwili przejęcia. Potem należy do Ciebie. Dzieje się to też w porcie, gdy tylko podejdziesz.
-- **Silnik rakietowy H2 włącz sam.** Dron go wyłącza, a przy przejęciu skrypt go nie włącza.
-- W korytarzu portu statek najpierw kończy dokowanie (albo się wycofuje), dopiero potem jest Twój.
-- `wroc` z Tobą na pokładzie: autopilot leci do doku, ruch sterami go nie przerywa. Przerywa `stop`. Silniki mają wtedy Override 0,1%, żeby klawisze i tłumiki nie walczyły ze skryptem.
+- `stop` puszcza stery, wyłącza bloki AI, włącza tłumiki. Od tej chwili skrypt statkiem nie rusza i nie uzbraja warheada.
+- **W czasie dokowania** `stop` zatrzymuje statek tam, gdzie jest, także metr przed portem. Dalej lecisz Ty. Przy bazie, która się rusza, tłumiki za nią nie nadążą: od razu przejmij stery.
+- Działo stałe włącza raz, w chwili `stop`. Potem należy do Ciebie.
+- **Silnik rakietowy H2 włącz sam.** W trybie automatycznym jest wyłączony, a przy przejęciu skrypt go nie włącza.
+- Bloki AI są wyłączone, więc statek sam nie zauważy wroga i nie wyleci.
 
-Jeśli wysiądziesz w czasie takiego lotu, statek leci dalej i pusta bateria nie uruchomi wtedy autodestrukcji.
+**Zostawiony w przestrzeni** po 180 s jest dronem w `STOI`: atakuje widzianego wroga, ale sam do bazy nie wraca. Podaj `wroc`.
 
-**Zostawiony w przestrzeni** po 60 s jest dronem w `STOI`: sam do bazy nie wraca. Podaj `wroc`.
+### W fotelu, gdy statek leci sam
 
-Czujnik widzi też graczy z frakcji. Ktoś z frakcji obok portu wstrzymuje samodzielny wylot. `atak` wylatuje mimo to.
+- Dokowanie i powrót: skrypt trzyma na wszystkich silnikach jonowych Override (co najmniej 0,1%) i steruje żyroskopami, więc klawisze, mysz i tłumiki mu nie przeszkadzają. Chcesz lecieć sam: `stop`.
+- Walka: steruje blok AI Flight.
+- `STOI` w trybie automatycznym: stery są wolne, więc klawisze działają, ale statek może w każdej chwili ruszyć na wroga.
+- **Wysiadając w porcie pamiętaj:** w trybie automatycznym statek odleci na wroga, choć stoisz obok albo na nim. Przed pracą przy statku podaj `stop`, gdy już wstaniesz (na przykład z terminala PB): trzyma wtedy bez limitu.
 
 ## Zasilanie
 
@@ -242,29 +266,29 @@ Protokół: [docs/laser-protocol.md](../../docs/laser-protocol.md).
 ## Skaner
 
 - Na przezroczystym LCD przed kokpitem: dysk widziany z góry i z tyłu, statek w środku.
-- Rysuje tylko w trybie pilota, co 0,5 s.
+- Rysuje, gdy ktoś siedzi w fotelu (w obu trybach), co 0,5 s.
 - Kontakty daje wieżyczka albo czujnik. Kamery śledzą je dalej, same nikogo nie znajdą.
 - Kolory i jasność jak w [LargeFighter](../LargeFighter/README.md#skaner). Komendy `cel` tu nie ma.
 
 ## Ekrany
 
-Trzy ekrany kokpitu, tylko w trybie pilota:
+Trzy ekrany kokpitu, gdy ktoś siedzi w fotelu, w obu trybach:
 
 | Ekran (nr) | Co pokazuje |
 |---|---|
-| środek na górze (0) | tytuł `PILOT: stan` (czerwony, gdy skaner ma wroga); prędkość; droga hamowania albo `NIEMOZLIWE`; najbliższy wróg i liczba kontaktów; amunicja dużych dział |
-| lewy górny (1) | `ENERGIA`: baterie z paskiem, reaktory (`wl` dają moc, `czeka` sprawne bez obciążenia, `wyl` żaden nie działa, `-` nie ma), uran, silnik wodorowy `wyl`/`PRACUJE`/`NIEDOSTEPNY` |
+| środek na górze (0) | tytuł `AUTO: stan` albo `PILOT: stan` (czerwony, gdy skaner ma wroga); prędkość; droga hamowania albo `NIEMOZLIWE`; najbliższy wróg i liczba kontaktów; amunicja dużych dział |
+| lewy górny (1) | `ENERGIA` (żółte `BEZ CZUJNIKA`, gdy czujnik nie działa): baterie z paskiem, reaktory (`wl` dają moc, `czeka` sprawne bez obciążenia, `wyl` żaden nie działa, `-` nie ma), uran, silnik wodorowy `wyl`/`PRACUJE`/`NIEDOSTEPNY` |
 | prawy górny (2) | tytuł `ZADOKOWANY`, `PORT: N m` albo `PORT: -`; kafelki: H2, O2, lód, uszkodzone bloki, dron (`-`, `wzywa`, `leci`, `spawa`), laser (`laser`, `brak`, `wolny`) |
 
 - Kolory: zielony dobrze, żółty uważaj, czerwony źle. H2 i O2 czerwone poniżej 25%, uran poniżej 1 kg, amunicja poniżej 5 sztuk (żółte poniżej dwa razy tyle). Bateria czerwona poniżej 30%.
-- Z pilotem za sterami co sekundę rysuje się jeden ekran, więc każdy odświeża się co około 3 s. Gdy stoisz obok: co 30 s.
-- Gdy pilot odejdzie, każdy ekran rysuje się jeszcze raz z samym napisem `DRON`. W trybie drona nic więcej się nie rysuje.
+- Dwa razy na sekundę rysuje się jeden ekran, więc każdy odświeża się co około 1,5 s. Częściej nie, bo kamery skanera nie miałyby kiedy działać.
+- Gdy wstaniesz, każdy ekran rysuje się jeszcze raz z samym napisem `DRON`. Przy pustych fotelach nic więcej się nie rysuje.
 
 ### Panel bloku programowalnego
 
 Ma wszystko tekstem, odświeżany co sekundę:
 
-- `DRON OBRONNY:` albo `PILOT:` i stan (`STOI`, `W PORCIE`, `ODLATUJE`, `WALCZY`, `WRACA`, `DOKUJE`, `CZEKA NA RATUNEK`, `AUTODESTRUKCJA`);
+- `DRON OBRONNY:` (automatyczny) albo `PILOT:` (ręczny) i stan (`STOI`, `W PORCIE`, `ODLATUJE`, `WALCZY`, `WRACA`, `DOKUJE`, `CZEKA NA RATUNEK`, `AUTODESTRUKCJA`);
 - powód powrotu i ostatni komunikat;
 - bateria, amunicja, silnik H2, wróg, port, laser, radio;
 - `Podejscie:` w czasie dokowania, `Brak:`, uszkodzone bloki, naprawa.
@@ -277,16 +301,16 @@ Wszystkie interior lights pokazują jeden stan, pierwszy od góry, który trwa:
 
 | Stan | Kolor | Miganie |
 |---|---|---|
-| autodestrukcja; dron, który nie może wrócić, także czekający na ratunek | pomarańczowy | szybkie (co 0,5 s) |
-| walka; pilot, a wieżyczki albo czujnik widzą wroga | czerwony | szybkie (co 0,5 s) |
+| autodestrukcja; tryb automatyczny, a statek nie może wrócić, także czekający na ratunek | pomarańczowy | szybkie (co 0,5 s) |
+| walka; tryb ręczny, a wieżyczki albo czujnik widzą wroga | czerwony | szybkie (co 0,5 s) |
 | dron spawacz leci albo spawa | niebieski | stałe |
 | uszkodzone bloki | pomarańczowy | wolne (co 1,5 s) |
 | ostrzeżenie: w porcie niegotowy, powrót z powodu, komunikat na panelu | żółty | wolne (co 1,5 s) |
-| pilot: silnik wodorowy niedostępny, brak amunicji dużych dział albo statek nie może wrócić | żółty | wolne (co 1,5 s) |
-| pilot, spokój | biały | stałe (w locie co 3 s) |
-| dron, w porządku | zielony | stałe (w locie co 3 s) |
+| tryb ręczny: silnik wodorowy niedostępny, brak amunicji dużych dział albo statek nie może wrócić | żółty | wolne (co 1,5 s) |
+| tryb ręczny, spokój | biały | stałe (w locie co 3 s) |
+| tryb automatyczny, w porządku | zielony | stałe (w locie co 3 s) |
 
-Z pilotem "nie może wrócić" nigdy nie świeci na pomarańczowo.
+O kolorach decyduje tryb, nie to, czy ktoś siedzi. W trybie ręcznym "nie może wrócić" nigdy nie świeci szybkim pomarańczowym.
 
 Światło z `Ignore` w nazwie zostaje w spokoju. `StatusLights = false` zostawia wszystkie.
 
@@ -321,8 +345,8 @@ Bloki CONFIG są na początku wklejonego skryptu i kolejno dalej przy modułach.
 
 | Stała | Domyślnie | Co to |
 |---|---|---|
-| `PilotGoneSec` | 60 s | po ilu znów dron |
-| `SensorSetup` | `true` | skrypt ustawia czujnik |
+| `PilotGoneSec` | 180 s | ile po wyjściu z fotela kończy się tryb ręczny |
+| `SensorSetup` | `true` | skrypt ustawia czujnik (potrzebny warheadowi) |
 | `EngOnPct`, `EngOffPct` | 0,20, 0,40 | silnik wodorowy |
 | `H2Fill`, `IceMin` | 0,90, 1 kg | generator |
 | `SelfDestruct`, `SafeM`, `BoomSec` | `true`, 200 m, 5 s | warhead |
@@ -351,7 +375,6 @@ Bloki CONFIG są na początku wklejonego skryptu i kolejno dalej przy modułach.
 | `ScannerMirror` | `false` | zamienia lewo z prawym |
 | `CockpitScreens`, `StatusLights` | `true` | ekrany, światła |
 | `ScrFlight`, `ScrEnergy`, `ScrGas` | 0, 1, 2 | numer ekranu kokpitu, -1: nie ruszać |
-| `SlowSec` | 30 s | odświeżanie, gdy stoisz obok |
 | `LowGas`, `LowUran`, `LowShots` | 0,25, 1 kg, 5 | progi czerwonego |
 
 ## Do sprawdzenia w grze
@@ -360,7 +383,7 @@ Kolejność: od tego, co sprawdzić najpierw. Na czas pierwszych prób ustaw `Se
 
 ### Najpierw
 
-- **`instr.` i czas (ms)** w terminalu PB, z listą bloków w Custom Data: w porcie, w trybie pilota i podczas dokowania. `instr.` musi być wyraźnie poniżej 50 000.
+- **`instr.` i czas (ms)** w terminalu PB, z listą bloków w Custom Data: w porcie, z Tobą w fotelu i podczas dokowania. `instr.` musi być wyraźnie poniżej 50 000.
 - **Zanim włączysz `SelfDestruct`:** zajęty fotel pasażera i kriokomora liczą się jako obecność (gracz online), a czujnik widzi osobę w każdym miejscu kadłuba.
 
 ### W porcie, zaraz po Recompile
@@ -369,15 +392,15 @@ Kolejność: od tego, co sprawdzić najpierw. Na czas pierwszych prób ustaw `Se
 2. Statek po Recompile stoi w `W PORCIE`, baterie się ładują.
 3. Ikonki widać i są czytelne; ekrany 0, 1, 2 to środek i dwa górne.
 4. Skaner: obraz nie jest odbity (inaczej `ScannerMirror = true`), dysk czytelny z fotela.
-5. Czujnik widzi Cię obok i w każdym miejscu kadłuba: panel pisze `PILOT:`. Działo stałe włącza się, ale nie strzela.
+5. Usiądź: ekrany rysują się z tytułem `AUTO: W PORCIE`. Podaj `stop`: panel i ekran piszą `PILOT:`, światła są białe, działo stałe włącza się, ale nie strzela. `auto` cofa to wszystko. Na koniec `stop`, wstań i sprawdź, że po 180 s wraca `DRON OBRONNY:`.
 
 ### Pierwszy lot i dokowanie (z Tobą w kokpicie)
 
-6. Odepnij ręcznie, odleć, podaj `wroc`. Statek obraca się w dobrą stronę (`AttitudeSign`).
+6. Podaj `stop`, odepnij ręcznie, odleć, podaj `wroc`. Bądź gotów na `stop`. Statek obraca się w dobrą stronę (`AttitudeSign`).
 7. **Dysze 6 głównych silników celują w port** przy hamowaniu tyłem. Po pierwszym dokowaniu obejrzyj blok portu.
 8. Connector łapie, kontakt jest miękki, 2 żyroskopy nadążają.
 9. Droga hamowania z ekranu zgadza się z prawdziwą.
-10. Override 0,1%: klawisze i tłumiki nie przeszkadzają autopilotowi.
+10. Override 0,1%: klawisze, mysz i tłumiki nie przeszkadzają skryptowi, a po `stop` (także w połowie dokowania) stery są od razu Twoje.
 
 ### Laser i radio
 
@@ -389,29 +412,30 @@ Kolejność: od tego, co sprawdzić najpierw. Na czas pierwszych prób ustaw `Se
 
 ### Dron i walka
 
-16. AI Offensive widzi wroga w porcie przy wyłączonym AI Flight (inaczej `RadarNeedsMove = true`).
-17. Artyleria jest na liście broni i strzela z 1,7-1,9 km; po walce statek sam wraca.
-18. Silnik wodorowy rusza pod obciążeniem przy baterii poniżej 20%.
-19. Reaktor bez uranu jest dla gry niesprawny (inaczej silnik H2 nie ruszy w porę).
-20. Generator dociąga lód z bazy przez connector.
+16. **Walka z Tobą w fotelu:** AI Flight lata, choć kokpit jest zajęty (w kodzie gry ma pierwszeństwo przed kokpitem), a `stop` oddaje stery.
+17. AI Offensive widzi wroga w porcie przy wyłączonym AI Flight (inaczej `RadarNeedsMove = true`).
+18. Artyleria jest na liście broni i strzela z 1,7-1,9 km; po walce statek sam wraca.
+19. Silnik wodorowy rusza pod obciążeniem przy baterii poniżej 20%.
+20. Reaktor bez uranu jest dla gry niesprawny (inaczej silnik H2 nie ruszy w porę).
+21. Generator dociąga lód z bazy przez connector.
 
 ### Na końcu
 
-21. Czujnik widzi postać w fotelu albo kriokomorze po wylogowaniu gracza.
-22. Autodestrukcja: tylko z daleka od wszystkiego i dopiero, gdy reszta działa. Potem włącz `SelfDestruct = true`.
+22. Czujnik widzi postać w fotelu albo kriokomorze po wylogowaniu gracza.
+23. Autodestrukcja: tylko z daleka od wszystkiego i dopiero, gdy reszta działa. Potem włącz `SelfDestruct = true`.
 
 ## Znane ograniczenia
 
 - Skrypt liczy lot jak w przestrzeni. W grawitacji nie był sprawdzany.
 - Jedna baza, jeden statek na laserze. Drugi czeka na swoją kolej.
 - Nie ma patrolu, wzywania innych dronów bojowych ani zamawiania amunicji.
-- Kto stoi poza zasięgiem czujnika, przy zepsutym czujniku albo jako wylogowana postać, jest dla skryptu nieobecny.
+- W trybie automatycznym nic nie wstrzymuje wylotu, gdy ktoś stoi obok albo na statku. Podaj wcześniej `stop`.
+- Kogo od ostatniego pustego postoju w porcie nie widział ani fotel, ani czujnik (wylogowana postać, zepsuty czujnik), ten jest dla warheada nieobecny.
 - Każda zmiana stanu i Recompile poza portem włącza wszystkie silniki jonowe, także wyłączony przez Ciebie.
 - Droga hamowania na ekranie nie liczy silnika wodorowego: prawdziwa jest krótsza.
 - `ODLATUJE` nie ma limitu czasu.
-- Po Recompile w czasie wylotu z portu, z pilotem w fotelu, connector może zostać wyłączony. Włącz go ręcznie albo podaj `wroc`.
+- Po Recompile w trybie ręcznym, gdy `stop` padł w czasie wylotu z portu, connector może zostać wyłączony. Włącz go ręcznie albo podaj `wroc`.
 - Smycz nie działa, gdy baza odpowiada, że nie ma wolnego portu.
-- Blok sterowania wieżyczkami (Custom Turret Controller) nie liczy się jako obecność.
+- Blok sterowania wieżyczkami (Custom Turret Controller) nie liczy się jako zajęty fotel.
 - Brak ciągu w jedną stronę znaczy "nie może wrócić": statek czeka na ratunek, bez detonacji. Zostaje tam, gdzie stanął, także obok wroga. Dron spawacz przyleci tylko, gdy jest w zasięgu.
-- Gdy pilot dopiero co odszedł, skrypt pyta czujnik w każdym przebiegu, aż minie `PilotGoneSec`.
 - Czujnik widzi też sojuszniczą bazę obok: może trafić na skaner i dostawać promienie kamer.

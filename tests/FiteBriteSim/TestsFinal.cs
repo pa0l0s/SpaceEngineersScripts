@@ -95,18 +95,6 @@ public class TestsFinal
         Assert.DoesNotContain("Enabled", e.Log);                   // it is still not switched
     }
 
-    // ---- I1: somebody aboard a ship that drifts
-
-    [Fact]
-    public void IdleCoasting_SomebodyAboard_NeverFights()
-    {
-        d.Boot(); d.Run(2);
-        w.Dampeners = false; w.Vel = new Vector3D(20, 0, 0);
-        d.Beside(Rel.Owner); d.Enemy(11);
-        d.Run(60, i => { w.Dampeners = false; w.Vel = new Vector3D(20, 0, 0); Assert.Equal("Idle", d.State); });
-        Assert.True(d.F<bool>("_pilot"));
-    }
-
     // ---- I2: an error in flight
 
     [Theory]
@@ -130,7 +118,7 @@ public class TestsFinal
     // ---- I4: 60 runs a second
 
     [Fact]
-    public void Docking_At60Runs_SlowWorkTenTimesASecond_PilotNoticedIn01s()
+    public void Docking_At60Runs_SlowWorkTenTimesASecond_StopAtOnce()
     {
         var b = new Base(w, new Vector3D(-101.25, 0, 0));
         w.Pos = new Vector3D(100, 0, 0);
@@ -151,8 +139,10 @@ public class TestsFinal
         Assert.Equal("Dock", d.State);
         // Somebody takes the controls.
         d.Sit();
-        for (int i = 0; i < 6; i++) d.Prog.Main("", UpdateType.Update1);
-        Assert.True(d.F<bool>("_pilot"));
+        for (int i = 0; i < 30; i++) d.Prog.Main("", UpdateType.Update1);
+        Assert.Equal("Dock", d.State);
+        d.Prog.Main("stop", UpdateType.Trigger);
+        Assert.Equal("Idle", d.State);
         Assert.Contains("instr.", w.Echo(d.Pb));
     }
 
@@ -234,20 +224,20 @@ public class TestsFinal
     [Fact]
     public void Connector_SwitchedOffByThePilot_StaysOff_AndTheScriptUndoesOnlyItsOwn()
     {
-        d.Boot(); d.Sit(); d.Run(2);
+        d.Boot(); d.Sit(); w.Tick("stop"); d.Run(2);
         d.Con.V["Enabled"] = false; d.Run(3);
         Assert.False(d.Con.Get<bool>("Enabled"));
         w.Tick("wroc"); d.Run(2);                                  // the script docks: it needs it
         Assert.True(d.Con.Get<bool>("Enabled"));
         w.Tick("stop"); d.Run(1);
         // He takes over while the ship leaves a port: the script has switched it off and gives it back.
-        d.Sit(false); d.Set("_pilot", false);
+        d.Sit(false);
         d.SitIn(new Base(w, new Vector3D(1000, 0, 0)).Port); d.Run(3);
         w.Tick("atak");
         for (int i = 0; i < 200 && d.State != "Leave"; i++) w.Tick();
         d.Run(1);
         Assert.False(d.Con.Get<bool>("Enabled"));
-        d.Sit(); d.Run(1);
+        w.Tick("stop"); d.Run(1);
         Assert.Equal("Idle", d.State);
         w.Pos += new Vector3D(50, 50, 0); d.Run(1);
         Assert.True(d.Con.Get<bool>("Enabled"));

@@ -126,6 +126,8 @@ Update10. Lot i dok w każdym przebiegu (jak AssaultDrone). Reszta po jednym ma�
 
 - **Brak ciągu w jedną stronę (Paweł):** statek czeka na ratunek i woła drona spawacza, warheada nie odpala, niezależnie od `SelfDestruct`. Detonacja zostaje tylko dla zniszczonych żyroskopów i braku zasilania.
 
+- **Tryby bez wykrywania pilota (Paweł, po pierwszej wersji):** to zastępuje przełączanie trybu obecnością opisane wyżej. Statek jest zwykłą droną (`auto`, domyślnie) bez względu na to, kto w nim siedzi albo stoi obok; Paweł chce móc siedzieć w kokpicie, gdy statek działa automatem. `stop` oddaje stery od razu (tryb ręczny = dawny tryb pilota), `auto`, `atak` i `wroc` je zabierają. Tryb ręczny kończy się też sam `PilotGoneSec` = 180 s po wyjściu z fotela; `stop` wydany przy pustym fotelu trzyma bez limitu (to ostatnie to moja decyzja). Reguła "statek nie rusza sam przy ludziach" przestaje obowiązywać. Reguła warheada zostaje i jest mocniejsza: lot, w którym ktokolwiek był na pokładzie, jest "załogowy" aż do zadokowania pustego statku i warhead się w nim nie uzbroi. Beacon włączony na 1500 m.
+
 ## Zostawione budującemu
 
 - Rozkład ikon na ekranach i dokładne progi kolorów (wzór: LargeFighter).

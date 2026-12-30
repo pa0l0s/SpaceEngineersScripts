@@ -24,18 +24,19 @@ public class Tests1
     {
         var w = new World(); var d = new Drone(w);
         d.Boot();
-        d.Set("_hold", true);
+        d.Set("_manned", true); d.Set("_laserOff", true);
         d.Set("_seatPort", 555L); d.Set("_seatUp", new Vector3D(0, 0, 1));
         d.Set("_ballKnown", true); d.Set("_ball", new Vector3D(1000, 2000, -3000)); d.Set("_ballV", Vector3D.Zero); d.Set("_ballR", 120.0);
         d.Set("_dpHome", 9L); d.Set("_dpPort", 8L);
-        d.Prog.TestEnter("Fight");          // Enter() saves
+        d.Prog.TestEnter("Home");           // Enter() saves
         string saved = d.Storage;
         Assert.EndsWith("@" + d.Pb.Get<long>("EntityId"), saved);
         Assert.Equal(12, saved.Split('@')[0].Split('|').Length);
 
         d.Boot(saved);                      // Recompile
-        Assert.Equal("Fight", d.State);
-        Assert.True(d.F<bool>("_hold"));
+        Assert.Equal("Home", d.State);
+        Assert.False(d.F<bool>("_hold"));
+        Assert.True(d.F<bool>("_manned") && d.F<bool>("_laserOff"));
         Assert.Equal(555L, d.F<long>("_seatPort"));
         Assert.Equal(new Vector3D(0, 0, 1), d.F<Vector3D>("_seatUp"));
         Assert.True(d.F<bool>("_ballKnown"));
@@ -64,7 +65,7 @@ public class Tests1
     public void Load_reads_every_field()
     {
         var d = Loaded(Full(Prog.TestStNo("Home")));
-        Assert.Equal("Home", d.State);
+        Assert.Equal("Idle", d.State);              // manual: it flies nowhere by itself
         Assert.True(d.F<bool>("_hold"));
         Assert.Equal(555L, d.F<long>("_seatPort"));
         Assert.Equal(new Vector3D(0, 0, 1), d.F<Vector3D>("_seatUp"));
@@ -79,7 +80,7 @@ public class Tests1
     public void Load_of_a_drone_that_knew_no_base()
     {
         var d = Loaded(Head(Prog.TestStNo("Home")) + "||||");
-        Assert.Equal("Home", d.State);
+        Assert.Equal("Idle", d.State);              // manual: it flies nowhere by itself
         Assert.True(d.F<bool>("_hold"));
         Assert.False(d.F<bool>("_ballKnown"));
     }
@@ -149,7 +150,7 @@ public class Tests1
     [InlineData("Doomed", "Home")]
     public void Loaded_state_in_space(string saved, string now)
     {
-        var d = Loaded(Full(Prog.TestStNo(saved)));
+        var d = Loaded(Full(Prog.TestStNo(saved)).Replace("|10000|1|", "|10000|0|"));       // automatic
         Assert.Equal(now, d.State);
         if (now == "Home") Assert.Equal(Prog.TestOrder, d.F<string>("_homeWhy"));
     }

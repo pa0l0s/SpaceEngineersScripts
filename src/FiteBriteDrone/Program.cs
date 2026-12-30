@@ -21,10 +21,11 @@ namespace ScriptingClass
         // In the port its AI Offensive block watches for enemies. When one shows up the ship leaves, the AI blocks fight
         // from a distance, and this script brings it home and docks it by radio.
         // When it cannot come back (no power, no gyro, no thrust one way) it blows its warhead, never beside the base.
-        // With somebody in the cockpit, or beside the ship while it stands, it is his: the script neither moves it nor arms the warhead by itself, only the command wroc flies it home.
+        // It does all that whoever sits in it. The command stop hands it to the pilot at once, and the script only helps him; auto, atak and wroc take it back,
+        // and so does PilotGoneSec after he has left the seat. The warhead alone asks for people: with anybody aboard, or seen by the sensor, it is never armed.
         // With modules: she calls the welder drone when she is damaged and stands still, and keeps a laser link to the base, with the radio short meanwhile.
-        // In pilot mode the screens of the cockpit show flight, power, gas and repairs with icons.
-        // The scanner shows on the transparent LCD who is around, for whoever is there; the base hears of every enemy it sees.
+        // While somebody is seated the screens of the cockpit show flight, power, gas and repairs with icons.
+        // The scanner shows on the transparent LCD who is around, for whoever is seated; the base hears of every enemy it sees.
         // Commands: atak, wroc (dock), stop, auto, odswiez (looks for new blocks), laser (gives the laser link back, and again: takes it), skaner (the picture off, on).
         // =====================================================================
 
@@ -49,8 +50,8 @@ namespace ScriptingClass
         const double SafeM = 200;                    // m from the hull of the base: nearer the warhead never goes off. Nor when the drone
                                                      // has never heard the base; the longer she is silent, the farther it has to be
         const float BoomSec = 5;                     // s of countdown, shown on the HUD of whoever looks at the drone
-        const double PilotGoneSec = 60;              // s with nobody in the cockpit and nobody of yours beside the ship until it is a drone again
-        static readonly bool SensorSetup = true;     // sets the sensor: people, at its full range. false = as you set it. "Ignore" in the name: that sensor is neither set nor asked
+        const double PilotGoneSec = 180;             // s after the pilot has left the seat until stop is over and it is a drone again. A stop given with nobody seated holds until somebody has sat there
+        static readonly bool SensorSetup = true;     // sets the sensor, which holds the warhead back: people, at its full range. false = as you set it. "Ignore" in the name: that sensor is neither set nor asked
         static readonly bool RadarNeedsMove = false; // true when the AI Offensive block finds nothing in the port with the AI Flight block off
         static readonly bool NameBlocks = true;      // puts a short name of the drone in front of the name of every block
         const string NamePrefix = "";                // that short name; "" = capitals and digits of the name of the grid
@@ -70,13 +71,12 @@ namespace ScriptingClass
         const float QuietRange = 200;                // m, the radio antennas while the laser link is up. The API gives no lowest value
         const double QuietAfter = 3;                 // s of unbroken link before the radio goes short; a broken link brings it back at once
         const double QuietGiveUp = 10;               // s without an answer it needs, of the port or of a welder drone: then the laser does not carry it, and the radio is back until that is over
-        static readonly bool StatusLights = true;    // interior lights show the state: red blinking = fight, with a pilot: an enemy is seen; orange blinking = broken or doomed,
+        static readonly bool StatusLights = true;    // interior lights show the state: red blinking = fight, after stop: an enemy is seen; orange blinking = broken or doomed,
                                                      // yellow blinking = warning (charging, no ammunition, waits), blue = the welder drone comes or works,
-                                                     // white = pilot mode, all calm, green = fine (blinking slowly in flight). false = the script leaves the lights alone. "Ignore" in the name: not that light
-        static readonly bool CockpitScreens = true;  // pictures on the screens of the cockpit, only in pilot mode. "Ignore" in the name of the cockpit: they are left alone
+                                                     // white = after stop, all calm, green = fine (blinking slowly in flight). false = the script leaves the lights alone. "Ignore" in the name: not that light
+        static readonly bool CockpitScreens = true;  // pictures on the screens of the cockpit, while somebody is seated. "Ignore" in the name of the cockpit: they are left alone
         const int ScrFlight = 0, ScrEnergy = 1, ScrGas = 2; // which screen of the cockpit shows what, -1 = none. LargeBlockCockpitSeat: 0 top centre, 1 top left,
                                                      // 2 top right, 3 keyboard, 4 bottom left, 5 bottom right
-        const double SlowSec = 30;                   // s between two drawings of a screen while the pilot is beside the ship and not in it
         const double LowGas = 0.25, LowUran = 1;     // hydrogen and oxygen (share of the tanks) and kg of uranium: red on the screens below this, yellow below twice as much
         const int LowShots = 5;                      // the same for the rounds of the big guns. The battery goes by HomeCharge
         const int MaxTries = 5;                      // failed approaches before it gives up and waits beside the base
@@ -88,7 +88,7 @@ namespace ScriptingClass
         static readonly string[] Names = { "STOI", "W PORCIE", "ODLATUJE", "WALCZY", "WRACA", "DOKUJE", "AUTODESTRUKCJA" };
         const double Kick = 0.3;               // m/s2, enough to get a standing drone moving
         const double Tau = 0.8, LaneTau = 0.4; // s, how fast a velocity error is worked off; the same close to the port
-        const string Calm = "spokoj", Order = "rozkaz", Aboard = "Pilot na pokladzie", Fresh = "Bloki odswiezone", LaserGone = "Laser zwolniony", LaserBack = "Laser wlaczony", Fetch = ", zabierz mnie";
+        const string Calm = "spokoj", Order = "rozkaz", Fresh = "Bloki odswiezone", LaserGone = "Laser zwolniony", LaserBack = "Laser wlaczony", Fetch = ", zabierz mnie";
         const float Grip = 0.001f;             // the smallest override, see Drive
 
         St _st = St.Idle;
@@ -135,7 +135,7 @@ namespace ScriptingClass
         float _gx = float.NaN, _gy, _gz;
         int _gyroOk, _thrOk, _thrAtStart, _gyroAtStart, _hurt, _ammo, _shots, _tries;       // _shots: the part of _ammo that the big guns take
         long _seatPort;
-        bool _weak, _foe, _wantOut, _manual, _hold, _ballKnown, _back, _lined, _was, _nearPort;
+        bool _weak, _foe, _wantOut, _ballKnown, _back, _lined, _was, _nearPort;
         readonly List<Vector3I> _cells = new List<Vector3I>();     // the blocks of the drone's grid, for the damage
         double _hitT = -1e9;       // when the drone was last damaged
         bool _rush;        // leaves the port under fire: with the battery it has
@@ -144,15 +144,17 @@ namespace ScriptingClass
         double _ice, _uran;              // kg in all inventories of the ship
         bool _engOn, _engDead;           // the script wants the hydrogen engine; it wants one, and none can run or no fuel is left for it (for the panel and the lights)
         bool _engRun;                    // one works. It has fuel of its own, for minutes after the tanks are empty
-        bool _sensOk;                    // there is a sensor to ask
+        bool _sensOk;                    // a sensor that works, looked at once a second
         bool _reacOn, _reacUp;           // a reactor gives power; one could
         double _engT;                    // when a dead engine may be switched again
         bool _engSeen;                   // the engines have been looked at once since the script started
-        bool _pilot;       // pilot mode: somebody is there
-        bool _ride;        // he ordered wroc: the script flies with him aboard until it is docked or he says stop
-        bool _kept;        // the pilot left on such a flight: it flies on, and an empty battery is no reason for the warhead. Until it is docked or gets a new order
+        bool _hold;        // manual: after stop the pilot flies and the script only helps him. Until auto, atak, wroc, or PilotGoneSec after he left
+        bool _had;         // somebody has been seated since the stop
+        bool _sits;        // somebody is seated, looked at once a second
+        bool _manned;      // somebody was aboard or seen since it last stood in a port empty: he may be aboard still where nothing sees him, so no warhead
         string _cantWhy;   // what _cantT counts for
-        double _goneT = -1;        // since when nobody is there, in pilot mode; -1 = somebody is
+        double _sitT;      // when somebody was last seated, in manual
+        bool _ordered;     // this fight was ordered by atak: it looks for an enemy longer
         bool _tail;        // on the way home it has begun to turn the connector to the port
         int _leash;        // in a fight: 0 = not decided yet, 1 = begun beyond the leash, 2 = the leash holds
 
@@ -165,12 +167,6 @@ namespace ScriptingClass
             _gsQuiet = true;                   // the range of the antennas is set by Radio() alone, with Stealth and without
             Find();
             St saved = Load();
-            Measure(); _thrT = 0;              // the speed, for Somebody
-            // As Enter will see it: at rest somebody beside the ship counts, in a flight begun before the recompile only who sits at the controls.
-            _st = Attached ? St.Docked : _v.Length() < 1 ? St.Idle : saved;
-            bool boards = !_pilot && Somebody();
-            _st = St.Idle;
-            _pilot |= boards;
             ReadBase();
             Setup();
             Cells();
@@ -179,16 +175,15 @@ namespace ScriptingClass
             // Pasted from a blueprint or let go by hand it does not fly off by itself.
             Enter(Attached ? St.Docked : saved == St.Fight ? St.Fight : saved == St.Idle || saved == St.Docked ? St.Idle : St.Home);
             if (_st == St.Home) _homeWhy = Order;
-            if (boards) GunsOn();
             Runtime.UpdateFrequency = UpdateFrequency.Update10;
         }
 
-        // The state, what the radio of the port knows, the port it has stood in and how it was turned there, stop (1), pilot mode (2), _kept (4) and the laser off by command (8), the place of the base, who holds the other end of the laser.
+        // The state, what the radio of the port knows, the port it has stood in and how it was turned there, manual (1), _had (2), _manned (4) and the laser off by command (8), the place of the base, who holds the other end of the laser.
         // The id at the end: a ship pasted from a blueprint is another one.
         public void Save()
         {
             Vector3D b = BallNow();
-            Storage = (int)_st + "|" + DockRadioSave() + "|" + _seatPort + "|" + Math.Round(_seatUp.X * 1e4) + "|" + Math.Round(_seatUp.Y * 1e4) + "|" + Math.Round(_seatUp.Z * 1e4) + "|" + ((_hold ? 1 : 0) + (_pilot ? 2 : 0) + (_kept ? 4 : 0) + (_laserOff ? 8 : 0))
+            Storage = (int)_st + "|" + DockRadioSave() + "|" + _seatPort + "|" + Math.Round(_seatUp.X * 1e4) + "|" + Math.Round(_seatUp.Y * 1e4) + "|" + Math.Round(_seatUp.Z * 1e4) + "|" + ((_hold ? 1 : 0) + (_had ? 2 : 0) + (_manned ? 4 : 0) + (_laserOff ? 8 : 0))
                 + "|" + (_ballKnown ? Math.Round(b.X) + "|" + Math.Round(b.Y) + "|" + Math.Round(b.Z) + "|" + Math.Round(_ballR) : "|||") + "|" + _llPeer + "@" + Me.EntityId;
         }
 
@@ -247,9 +242,8 @@ namespace ScriptingClass
             int bits;
             int.TryParse(f[6], out bits);
             _hold = (bits & 1) != 0;
-            // Right after a recompile a sensor may not report anybody yet: PilotGoneSec counts from here.
-            _pilot = (bits & 2) != 0;
-            _kept = (bits & 4) != 0;
+            _had = (bits & 2) != 0;            // PilotGoneSec counts from here
+            _manned = (bits & 4) != 0;
             _laserOff = (bits & 8) != 0;
             if (double.TryParse(f[7], out x) && double.TryParse(f[8], out y) && double.TryParse(f[9], out z) && double.TryParse(f[10], out _ballR))
             {
@@ -297,7 +291,6 @@ namespace ScriptingClass
                 else if (b is IMyCockpit) { if (_pit == null && ((IMyCockpit)b).CanControlShip) _pit = (IMyCockpit)b; }
                 else if (b is IMyShipConnector) { _con = (IMyShipConnector)b; _cons.Add(_con); }
             }
-            _sensOk = _sens.Exists(z => !z.CustomName.Contains(IgnoreTag));
             _cab = _pit;
             if (_pit == null) _pit = _rc;
             _huds.Clear();
@@ -390,7 +383,7 @@ namespace ScriptingClass
                 }
             }
             catch (Exception e) { _why = "blok AI Offensive: ustaw recznie (" + e.Message + ")"; }
-            if (!_pilot) H2Thrusters(false);
+            if (!_hold) H2Thrusters(false);
             _scr = Me.SurfaceCount > 0 ? Me.GetSurface(0) : null;
             if (_scr != null) { _scr.ContentType = ContentType.TEXT_AND_IMAGE; _scr.FontSize = 1.1f; _scr.Alignment = TextAlignment.LEFT; }
         }
@@ -436,7 +429,7 @@ namespace ScriptingClass
         // The switch "AI Behavior" of an AI block: the API has no property for it.
         void Behave(IMyTerminalBlock b, bool on)
         {
-            if (!Ok(b) || _aiBad) return;
+            if (!Ours(b) || _aiBad) return;
             // A server with another version of the game must not stop the script here.
             try { if (b.GetProperty("ActivateBehavior") != null && b.GetValueBool("ActivateBehavior") != on) b.SetValueBool("ActivateBehavior", on); }
             catch (Exception) { _aiBad = true; }
@@ -444,35 +437,36 @@ namespace ScriptingClass
 
         bool _aiBad;       // the switch cannot be set from a script here: the player sets it
 
-        // fly: the AI blocks fly the drone and shoot. Otherwise the AI Offensive block only watches; with a pilot it is off too.
+        // fly: the AI blocks fly the drone and shoot. Otherwise the AI Offensive block only watches; in manual it is off too.
+        // Broken ones as well: they would come back switched on when they are welded.
         void Ai(bool fly)
         {
-            bool move = fly || RadarNeedsMove && !_pilot && _st == St.Docked;
+            bool move = fly || RadarNeedsMove && !_hold && _st == St.Docked;
             for (int i = 0; i < _moves.Count; i++)
             {
-                if (!Ok(_moves[i])) continue;
+                if (!Ours(_moves[i])) continue;
                 if (!move) Behave(_moves[i], false);
                 _moves[i].Enabled = move;
                 if (move) Behave(_moves[i], true);
             }
-            for (int i = 0; i < _offs.Count; i++) { if (Ok(_offs[i])) _offs[i].Enabled = !_pilot; Behave(_offs[i], !_pilot); }
-            // Turrets guard the ship always. A gun that looks straight ahead is off outside a fight: in the port the cannon must not fire at all. With a pilot it is his.
+            for (int i = 0; i < _offs.Count; i++) { if (Ours(_offs[i])) _offs[i].Enabled = !_hold; Behave(_offs[i], !_hold); }
+            // Turrets guard the ship always. A gun that looks straight ahead is off outside a fight: in the port the cannon must not fire at all. In manual it is the pilot's.
             for (int i = 0; i < _guns.Count; i++)
             {
                 bool aims = _guns[i] is IMyLargeTurretBase;
-                if (Ok(_guns[i]) && (aims || !_pilot)) _guns[i].Enabled = aims || fly;
+                if (Ours(_guns[i]) && (aims || !_hold)) _guns[i].Enabled = aims || fly;
             }
         }
 
-        // Once, when pilot mode begins: the drone left the guns that look straight ahead off, and he must be able to shoot.
+        // Once, when he takes over: the drone left the guns that look straight ahead off, and he must be able to shoot.
         void GunsOn()
         {
-            for (int i = 0; i < _guns.Count; i++) if (Ok(_guns[i]) && !(_guns[i] is IMyLargeTurretBase)) _guns[i].Enabled = true;
+            for (int i = 0; i < _guns.Count; i++) if (Ours(_guns[i]) && !(_guns[i] is IMyLargeTurretBase)) _guns[i].Enabled = true;
         }
 
         void H2Thrusters(bool on)
         {
-            for (int i = 0; i < _h2Thr.Count; i++) if (Ok(_h2Thr[i]) && _h2Thr[i].Enabled != on) _h2Thr[i].Enabled = on;
+            for (int i = 0; i < _h2Thr.Count; i++) if (Ours(_h2Thr[i]) && _h2Thr[i].Enabled != on) _h2Thr[i].Enabled = on;
         }
 
         // Where the ship's axes, speed and mass come from, null = both are gone. Never the grid: the cockpit of this ship looks to Down of its grid.
@@ -511,17 +505,11 @@ namespace ScriptingClass
             return false;
         }
 
-        // The warhead asks this right before it is armed, in every state and at any speed: the owner or somebody of the faction beside the ship, or anybody
-        // aboard, also who lies in a cryo chamber and is no pilot. The API shows nobody whose player is not in the game: such a one only the sensor may see.
+        // For the warhead alone, which asks it, with _manned, before the countdown and again right before it is armed: anybody aboard, also in a cryo chamber, or the owner
+        // or somebody of the faction seen by the sensor. The API shows nobody whose player is not in the game: such a one only the sensor may see.
         bool Anybody()
         {
             for (int i = 0; i < _cryos.Count; i++) if (Ours(_cryos[i]) && _cryos[i].IsUnderControl) return true;
-            return Seated() || Near(true);
-        }
-
-        // The sensor sees the owner or somebody of the faction. Who lies in a cryo chamber counts only with asleep.
-        bool Near(bool asleep = false)
-        {
             for (int i = 0; i < _sens.Count; i++)
             {
                 if (!Ok(_sens[i]) || !_sens[i].IsWorking) continue;
@@ -529,57 +517,32 @@ namespace ScriptingClass
                 for (int k = 0; k < _sensed.Count; k++)
                 {
                     var e = _sensed[k];
-                    if (e.Type != Human || e.Relationship != Own && e.Relationship != MyRelationsBetweenPlayerAndBlock.FactionShare) continue;
-                    bool sleeps = false;
-                    for (int c = 0; !asleep && c < _cryos.Count; c++)
-                    {
-                        if (!Ours(_cryos[c])) continue;
-                        Vector3I at = _cryos[c].CubeGrid.WorldToGridInteger(e.BoundingBox.Center);
-                        if (Vector3I.Max(at, _cryos[c].Min) == at && Vector3I.Min(at, _cryos[c].Max) == at) sleeps = true;
-                    }
-                    if (!sleeps) return true;
+                    if (e.Type == Human && (e.Relationship == Own || e.Relationship == MyRelationsBetweenPlayerAndBlock.FactionShare)) return true;
                 }
             }
-            return false;
+            return Seated();
         }
 
-        // Seated he counts always. Seen by the sensor only while the ship has nothing to do, at any speed (he may stand in a ship that drifts): it must not
-        // start by itself then, but a drone on its way does not stop for whom it passes.
-        // Locked to a port it stands, however fast the base flies. Doomed: near the warhead he counts in any case. An order to attack goes over his head.
-        bool Somebody()
+        // Once a second. Nobody becomes the pilot by sitting down, but who has been one and left the seat is gone after PilotGoneSec.
+        void Seats()
         {
-            return Seated() || (_st == St.Docked ? !(_wantOut && _manual) : _st == St.Doomed || _st == St.Idle) && Near();
+            _sits = Seated();
+            _sensOk = _sens.Exists(z => Ok(z) && z.IsWorking);
+            bool on = Anybody() || _manned && _st != St.Docked;
+            if (on != _manned) { _manned = on; Save(); }
+            if (!_hold) return;
+            if (_sits) { _sitT = _time; if (!_had) { _had = true; Save(); } }
+            else if (_had && _time - _sitT >= PilotGoneSec) Auto();
         }
 
-        // Switches between drone and pilot mode. Once a second; at once when somebody sits down in flight, and every run where the ship is about to do something by itself.
-        void Presence()
+        // From the pilot back to the script.
+        void Auto()
         {
-            if (Somebody())
-            {
-                _goneT = -1;
-                if (_pilot) return;
-                _pilot = true; _why = ""; _wantOut = false;
-                // In the lane of a port the ship is not let go: it docks, or backs out first (see St.Dock).
-                if (_st == St.Dock || _st == St.Docked) { Ai(false); Disarm(); Save(); }
-                else Enter(Attached ? St.Docked : St.Idle);
-                GunsOn();
-                return;
-            }
-            if (!_pilot) return;
-            if (_goneT < 0) _goneT = _time;
-            if (_time - _goneT < PilotGoneSec) return;
-            if (_why == Aboard) _why = "";
-            Unmanned();
-            // On the way home by his order it goes on.
-            if (_st == St.Home || _st == St.Dock) { _kept = true; Save(); }
-            else Enter(Attached ? St.Docked : St.Idle);
-        }
-
-        // A drone again.
-        void Unmanned()
-        {
-            _pilot = _ride = _kept = false; _goneT = _cantT = -1;
-            Ai(false); H2Thrusters(false);
+            _why = "";
+            if (!_hold) return;
+            _hold = _had = false;
+            _manned = true;                    // whoever gave the stop may be aboard
+            Enter(St.Idle);
         }
 
         // ---------- main loop ----------
@@ -612,10 +575,10 @@ namespace ScriptingClass
             if (sec) { _slowT = _time; Slow(); if (_st != St.Docked || _time - _hullT > 2.5) _hullDue = true; }
             // The walk over the hull not in the run of the inventories, unless every run is that one.
             if (_hullDue && (!sec || Runtime.UpdateFrequency == UpdateFrequency.Update100)) { _hullDue = false; _hullT = _time; Hull(); }
-            // In the lane of a port there are 60 runs a second: what needs no more than ten waits for its turn. Never the flying, nor the look for people where the warhead or a start hangs on it.
+            // In the lane of a port there are 60 runs a second: what needs no more than ten waits for its turn. Never the flying.
             bool tick = sec || _time - _tickT > 0.09;
             Measure();
-            if (sec || _wantOut || _goneT >= 0 || _st == St.Doomed || (Flying ? tick && !_pilot && Seated() : _foe)) Presence();
+            if (sec) Seats();
             if (!string.IsNullOrWhiteSpace(argument)) Command(argument.Trim().ToLower().Replace('\u00f3', 'o').Replace('\u0107', 'c').Replace('\u015b', 's').Replace('\u017c', 'z'));     // typed with Polish letters
             // The radio first: what Step decides, the warhead too, rests on the newest place of the base. The flags are those of the run before.
             bool lane = _st == St.Dock || _st == St.Leave && !Attached;
@@ -636,10 +599,10 @@ namespace ScriptingClass
             tick |= _st != St.Dock && _st != St.Leave;
             if (tick) { _tickT = _time; Lights(); Talk(sec); }     // after Step: by the state it is in now
             else _netT += _dt;                     // the clock of Net.cs, which Talk moves on
-            // In a run that does not look around (Foes) one of three: a frame of the scanner, a screen of the cockpit, a ray. By the clock: beside a port there are 60 runs a second. Nobody there: no picture.
+            // In a run that does not look around (Foes) one of three: a frame of the scanner, a screen of the cockpit, a ray. By the clock: beside a port there are 60 runs a second. Nobody seated: no picture.
             if (!sec)
             {
-                if (_pilot && _time >= _drawT) Frame();
+                if (_sits && _time >= _drawT) Frame();
                 else if (!Screen() && !Attached) RayTick();
             }
             if (sec)
@@ -654,10 +617,10 @@ namespace ScriptingClass
             // Close to the port the place of a moving port must not be old.
             // At rest slowly, but not with a drone at work (it gets a frame every 0.3 s), nor while a way to a damaged block is looked for, nor free in space
             // with a laser link: a broken one has to be seen at once. In the port the connector carries the messages as well.
-            // Nor before the screens of the cockpit say that the pilot is gone: a few seconds.
+            // Nor before the screens of the cockpit say that nobody is seated: a few seconds.
             bool busy = _nhWho != 0 || _hudLeft > 0 || _fxTry >= 0 && _fxList.Count > 0 || LaserOn && _st == St.Idle;
             Runtime.UpdateFrequency = _st == St.Dock || _st == St.Leave ? UpdateFrequency.Update1
-                : (_st == St.Idle || _st == St.Docked && !_wantOut) && !_foe && !_pilot && !busy ? UpdateFrequency.Update100 : UpdateFrequency.Update10;
+                : (_st == St.Idle || _st == St.Docked && !_wantOut) && !_foe && !_sits && !busy ? UpdateFrequency.Update100 : UpdateFrequency.Update10;
         }
 
         // Decided once, at the first fresh place of the base in this fight; an old place is good for flying only.
@@ -709,31 +672,34 @@ namespace ScriptingClass
 
         void Command(string c)
         {
-            Presence();
-            if (c == "atak" && Seated()) _why = Aboard;
+            if (c == "stop")
+            {
+                bool his = _hold;
+                _hold = true; _had = Seated(); _sitT = _time; _why = ""; _wantOut = false;
+                Enter(St.Idle);
+                if (!his) GunsOn();
+            }
+            else if (c == "auto") Auto();
             else if (c == "atak")
             {
-                _hold = false; _manual = true; _why = "";
-                if (Attached) { string no = NotReady(); if (no != null) _why = no; else { Unmanned(); _wantOut = true; _wantT = _time; } }
-                else if (Cant() != null) _why = Cant();
-                else { Unmanned(); Enter(St.Fight); }
+                string no = Attached ? NotReady() : Cant();
+                if (no != null) { _why = no; return; }     // refused: whose the ship is stays as it was
+                Auto();
+                _why = "";
+                // Not beside the port: out of the lane first.
+                if (_st == St.Dock && !Attached) { GiveUp("atak, odlatuje"); _tries = 0; }
+                else if (Attached) { _wantOut = true; _wantT = _time; }
+                else if (_st != St.Leave) Enter(St.Fight);
+                _ordered = true;
             }
             else if (c == "wroc" || c == "dock")
             {
-                _wantOut = false;
+                Auto();
+                _why = ""; _wantOut = _ordered = false;
                 if (Attached) { if (_st != St.Docked) Enter(St.Docked); return; }
-                _homeWhy = Order; _why = ""; _tries = 0; _ride = _pilot; _kept = false;
-                // He came aboard in the lane and it is docking already: it goes on.
-                if (!_pilot || _st != St.Dock) Enter(St.Home);
+                _homeWhy = Order; _tries = 0;
+                if (_st != St.Dock) Enter(St.Home);        // docking already: it goes on
             }
-            else if (c == "stop")
-            {
-                _hold = true; _wantOut = false; _why = "stop: nie wylatuje sam, az dasz atak albo auto";
-                if (Attached) { if (_st != St.Docked) Enter(St.Docked); }
-                else Enter(St.Idle);
-                Save();
-            }
-            else if (c == "auto") { _hold = false; _why = ""; Save(); }
             else if (c == "laser") { _laserOff = !_laserOff; _why = _laserOff ? LaserGone : LaserBack; Save(); }
             else if (c == "skaner") { _why = ScanSwitch(); Frame(); }      // at once: with nobody there no other frame would wipe it
             else if (c == "odswiez") { _why = Fresh; Refresh(); }
@@ -757,14 +723,14 @@ namespace ScriptingClass
         {
             if (!StatusLights || _lights.Count == 0) return;
             int c; float blink;
-            if (_st == St.Doomed || !_pilot && Cant() != null) { c = 3; blink = 0.5f; }
-            // With a pilot the AI Offensive block is off (_foe says nothing) and there is no St.Fight: what the turrets and the sensor see now.
-            else if (_st == St.Fight || _pilot && Nearest(true) != null) { c = 4; blink = 0.5f; }
+            if (_st == St.Doomed || !_hold && Cant() != null) { c = 3; blink = 0.5f; }
+            // In manual the AI Offensive block is off (_foe says nothing) and there is no St.Fight: what the turrets and the sensor see now.
+            else if (_st == St.Fight || _hold && Nearest(true) != null) { c = 4; blink = 0.5f; }
             else if (_nhWho != 0) { c = 1; blink = 0; }        // before the damage: that is what it comes for
             else if (_hurt > 0) { c = 3; blink = 1.5f; }
             else if (_st == St.Docked ? NotReady() != null : _st == St.Home && _homeWhy != Calm || _why.Length > 0 && _why != Fresh && _why != LaserGone && _why != LaserBack && !_why.StartsWith("Skaner")
-                || _pilot && (_engDead || _shots == 0 || Cant() != null)) { c = 2; blink = 1.5f; }
-            else { c = _pilot ? 5 : 0; blink = Flying ? 3 : 0; }
+                || _hold && (_engDead || _shots == 0 || Cant() != null)) { c = 2; blink = 1.5f; }
+            else { c = _hold ? 5 : 0; blink = Flying ? 3 : 0; }
             // Read every run, written only where a light differs: also one that a player changed by hand.
             for (int i = 0; i < _lights.Count; i++)
             {
@@ -870,7 +836,7 @@ namespace ScriptingClass
         string Away()
         {
             return _st == St.Fight ? "walka" : Ticking() ? "wybuch" : _st == St.Leave || _st == St.Home || _st == St.Dock ? "leci" : Keys() ? "pilot leci"
-                : _v.Length() > 1 ? (_pilot ? "pilot leci" : "leci") : _time < StartSec ? JustOn : "";
+                : _v.Length() > 1 ? (_hold ? "pilot leci" : "leci") : _time < StartSec ? JustOn : "";
         }
         const string JustOn = "start";
 
@@ -1023,7 +989,7 @@ namespace ScriptingClass
 
         void Disarm()
         {
-            for (int i = 0; i < _heads.Count; i++) if (Ok(_heads[i]) && (_heads[i].IsCountingDown || _heads[i].IsArmed)) { _heads[i].StopCountdown(); _heads[i].IsArmed = false; }
+            for (int i = 0; i < _heads.Count; i++) if (Ours(_heads[i]) && (_heads[i].IsCountingDown || _heads[i].IsArmed)) { _heads[i].StopCountdown(); _heads[i].IsArmed = false; }
         }
 
         const double BaseTrust = 2;        // s: the base answers every second; an older answer says nothing about where she is, for the warhead
@@ -1127,17 +1093,18 @@ namespace ScriptingClass
             // A few seconds of the same reason: a block that was just switched on does not work yet.
             if (_cantT < 0 || c != _cantWhy) { _cantT = _time; _cantWhy = c; }
             if (_time - _cantT <= 3) return;
-            // Somebody aboard or near: let go, never Doomed. An empty battery is no reason for that: letting go does not help it. Without power the gyros stop too.
-            bool here = _pilot || Anybody();
-            if (here ? c == NoPower : _kept && _charge < DoomCharge) return;
+            // Somebody aboard, or he has been: let go. An empty battery is no reason for that: letting go does not help it.
+            bool here = _manned || Anybody();
+            if (here && c == NoPower) return;
             // Not in the lane of a port: as long as something pushes it out, it backs out first.
             if (here && _st == St.Dock && !Attached && PushOut())
             {
                 GiveUp(c + ", odlatuje");
                 if (_time - _stT < 180) return;
             }
-            _why = c;
-            Enter(Attached ? St.Docked : here ? St.Idle : St.Doomed);
+            _why = here ? c + Fetch : c;
+            // With no thrust to one side Doomed is the wait for rescue, never the warhead: also with somebody aboard, or she would drift for good.
+            Enter(Attached ? St.Docked : here && c != NoSide ? St.Idle : St.Doomed);
         }
 
         // Has it thrust away from the port its connector looks at?
@@ -1151,10 +1118,9 @@ namespace ScriptingClass
 
         void Enter(St s)
         {
-            // The one door to every state: with a pilot there it flies only home, and only by his order.
-            if (_pilot && (s == St.Leave || s == St.Fight || s == St.Doomed || s == St.Home && !_ride)) s = Attached ? St.Docked : St.Idle;
-            if (s == St.Idle || s == St.Docked) _ride = false;
-            if (s != St.Home && s != St.Dock) _kept = false;
+            // The one door to every state: in manual the script flies nowhere, and it is never Doomed.
+            if (_hold || s == St.Idle) s = Attached ? St.Docked : St.Idle;
+            if (s == St.Home) _ordered = false;
             if (!Flying) _flyT = _time;
             _rush = _tail = false;
             if (_st == St.Dock || _st == St.Leave) _hp = Hp();     // what it lost touching the port is not a hit: measured from here on
@@ -1171,7 +1137,7 @@ namespace ScriptingClass
             if (helm != null) helm.DampenersOverride = s == St.Idle || s == St.Docked || s == St.Fight;
             Charging();
             Disarm();
-            if (!_pilot) H2Thrusters(false);
+            if (!_hold) H2Thrusters(false);
             if (s == St.Fight) _calmT = _time;
             if (s == St.Docked)
             {
@@ -1207,8 +1173,6 @@ namespace ScriptingClass
                     var g = _gyros[i];
                     g.Pitch = g.Yaw = g.Roll = 0; g.GyroOverride = false; g.Enabled = on;
                 }
-            // Only the grip of Drive: any other override is the pilot's.
-            for (int i = 0; i < _h2Thr.Count; i++) if (!_h2Thr[i].Closed && _h2Thr[i].ThrustOverridePercentage < 2 * Grip) _h2Thr[i].ThrustOverridePercentage = 0;
         }
 
         // ServiceGuest.cs switched it off for the drone in its flame: from here on it is switched by the state of the ship, and not on again by a mark that is left.
@@ -1225,31 +1189,30 @@ namespace ScriptingClass
                 case St.Idle:
                     if (Attached) { _why = ""; Enter(St.Docked); break; }
                     // Standing in space it attacks what it sees just the same, with what it has: no port to get ready in.
-                    // Never with somebody there: the time is counted anew once he is gone.
-                    if (_pilot) { _foeT = -1; break; }
+                    if (_hold) break;
                     if (_foe) { if (_foeT < 0) _foeT = _time; }
                     else { _foeT = -1; if (_why.StartsWith("wrog")) _why = ""; }
-                    if (AutoLaunch && !_hold && _foe && _time - _foeT >= LaunchSec)
+                    if (AutoLaunch && _foe && _time - _foeT >= LaunchSec)
                     {
                         string no = NotReady(HomeCharge);
-                        if (no != null) { _why = "wrog, ale: " + no; break; }
-                        _why = ""; _manual = false;
+                        if (no != null) { if (!_why.EndsWith(Fetch)) _why = "wrog, ale: " + no; break; }
+                        _why = ""; _ordered = false;
                         Enter(St.Fight);
                     }
                     break;
 
                 case St.Docked:
-                    if (!Attached) { _why = _pilot ? "" : "odpiety recznie"; Enter(St.Idle); break; }
-                    if (_pilot) { _foeT = -1; _wantOut = false; break; }
+                    if (!Attached) { _why = _hold ? "" : "odpiety recznie"; Enter(St.Idle); break; }
+                    if (_hold) break;
                     if (_foe) { if (_foeT < 0) _foeT = _time; }
                     else { _foeT = -1; if (_why.StartsWith("wrog")) _why = ""; }
-                    if (!_wantOut && AutoLaunch && !_hold && _foe && _time - _foeT >= LaunchSec)
+                    if (!_wantOut && AutoLaunch && _foe && _time - _foeT >= LaunchSec)
                     {
                         // Shot at in the port it does not wait for the battery: out with what it has, above HomeCharge.
                         bool hit = _time - _hitT < HitSec;
                         string no = NotReady(hit ? HomeCharge : ReadyCharge);
                         if (no != null) { _why = "wrog, ale: " + no; break; }
-                        _wantOut = true; _manual = false; _wantT = _time; _rush = hit;
+                        _wantOut = true; _ordered = false; _wantT = _time; _rush = hit;
                     }
                     if (!_wantOut) { if (_why.StartsWith("czekam")) _why = ""; break; }
                     // Under attack the base may fly or turn and never give its consent: then out without it.
@@ -1279,13 +1242,13 @@ namespace ScriptingClass
 
                 case St.Fight:
                     if (Attached) { _why = ""; Enter(St.Docked); break; }
-                    if (_foe) { _calmT = _time; _manual = false; }
+                    if (_foe) { _calmT = _time; _ordered = false; }
                     // A fight begun beyond the leash (it stood out there and saw an enemy) is fought there; the leash holds again once it has been inside.
                     Leash();
                     string dry = NoGuns(), home = _charge < HomeCharge ? "malo pradu" : dry != null ? dry
                         : _thrOk < _thrAtStart || _gyroOk < _gyroAtStart ? "uszkodzony naped"
                         : _ballKnown && _leash == 2 && _time - _ballT <= 3 && Vector3D.Distance(_p, BallNow()) > LeashM ? "za daleko od bazy"
-                        : _time - _calmT > (_manual ? AttackSec : CalmSec) ? Calm : null;
+                        : _time - _calmT > (_ordered ? AttackSec : CalmSec) ? Calm : null;
                     if (home != null) { _homeWhy = home; _why = ""; Enter(St.Home); }
                     break;
 
@@ -1357,13 +1320,7 @@ namespace ScriptingClass
                         // In the magnet and it does not lock: out, the lane is not held for good.
                         if (_time - _magT > 3) GiveUp("port nie zapina, poprawiam podejscie nr " + (_tries + 2));
                     }
-                    if (Corridor(_back) && _back)
-                    {
-                        // Somebody came while it was in the lane: out here it is let go.
-                        if (_pilot && !_ride) _why = "pilot na pokladzie, dokowanie przerwane";
-                        Enter(St.Home);
-                        break;
-                    }
+                    if (Corridor(_back) && _back) { if (_ordered) { _why = ""; Enter(St.Fight); } else Enter(St.Home); }
                     break;
 
                 case St.Doomed:
@@ -1396,7 +1353,7 @@ namespace ScriptingClass
                         _stT = _time;
                         break;
                     }
-                    if (Anybody()) { Enter(St.Idle); break; }          // disarms and lets go
+                    if (_manned || Anybody()) { _why = cant + Fetch; Enter(St.Idle); break; }          // disarms and lets go
                     _why = cant;                                       // nobody is asked to come to a warhead that counts
                     for (int i = 0; i < _heads.Count; i++)
                     {
@@ -1413,7 +1370,7 @@ namespace ScriptingClass
         void Magnet()
         {
             // The switch is the pilot's, but what the script has switched off comes back.
-            if (!Ok(_con) || Attached || _pilot && !Flying && !_magOff) return;
+            if (!Ok(_con) || Attached || _hold && !_magOff) return;
             bool on = !(_st == St.Leave || _st == St.Dock && _back);
             if (!on) { MatrixD m = PinNow(); on = Vector3D.Dot(_con.GetPosition() + _n * _face - m.Translation, m.Forward) > 6; }
             if (_con.Enabled != on) _con.Enabled = on;
@@ -1573,17 +1530,14 @@ namespace ScriptingClass
                 _push[k] = need > 0 && _force[k] > 0 ? Math.Min(MaxPush, need / _force[k]) : 0;
             }
             if (_set.Count != _thr.Count) Thrusters();       // looked up anew in this run
-            // With a pilot aboard no thruster is left without an override, not even the hydrogen ones: the game gives those to his keys and to the dampeners,
-            // with full thrust against the script. (ControlThrusters of the cockpit is no way: switched off it stops the overrides as well.)
-            float idle = _pilot ? Grip : 0;
-            for (int i = 0; _pilot && i < _h2Thr.Count; i++) if (Ok(_h2Thr[i]) && Math.Abs(_h2Thr[i].ThrustOverridePercentage - Grip) > 1e-5f) _h2Thr[i].ThrustOverridePercentage = Grip;
+            // No thruster is left without an override: the game gives those to the keys of whoever is seated and to the dampeners,
+            // with full thrust against the script. (ControlThrusters of the cockpit is no way: switched off it stops the overrides as well.) The hydrogen ones are off.
             for (int i = 0; i < _thr.Count; i++)
             {
                 float o = (float)_push[_side6[i]], was = _set[i];
-                if (o < 0.002f) o = idle;
-                float step = Math.Abs(was - o);
-                // Every change goes over the network: skip the tiny ones, but none from or to zero with a pilot aboard.
-                if (step <= 0.004f && (o == idle ? step < 1e-5f : was > 0 || !_pilot) || !Ok(_thr[i])) continue;
+                if (o < 0.002f) o = Grip;
+                // Every change goes over the network: skip the tiny ones, but none from zero.
+                if (Math.Abs(was - o) <= 0.004f && was > 0 || !Ok(_thr[i])) continue;
                 _thr[i].ThrustOverridePercentage = o; _set[i] = o;
             }
         }
@@ -1629,16 +1583,18 @@ namespace ScriptingClass
 
         // ---------- panel ----------
 
+        string Now { get { return _st == St.Doomed && Cant() == NoSide ? "CZEKA NA RATUNEK" : Names[(int)_st]; } }
+
         void Tell()
         {
             _sb.Clear();
-            _sb.Append(_pilot ? "PILOT: " : "DRON OBRONNY: ").Append(_st == St.Doomed && Cant() == NoSide ? "CZEKA NA RATUNEK" : Names[(int)_st]).Append('\n');
+            _sb.Append(_hold ? "PILOT: " : "DRON OBRONNY: ").Append(Now).Append('\n');
             if (_st == St.Home && _homeWhy.Length > 0) _sb.Append("Powod: ").Append(_homeWhy).Append('\n');
             if (_why.Length > 0) _sb.Append(_why).Append('\n');
             _sb.Append("Bateria ").Append((_charge * 100).ToString("0")).Append("%  Amunicja ").Append(_ammo).Append(", w tym dziala ").Append(_shots).Append('\n');
             _sb.Append("Silnik H2: ").Append(EngText()).Append('\n');
             if (_engDead) _sb.Append("BRAK ZASILANIA: silnik H2 niedostepny\n");
-            _sb.Append("Wrog: ").Append(_foe ? "TAK" : "nie").Append(_hold ? "  (auto wylaczone)" : "").Append('\n');
+            _sb.Append("Wrog: ").Append(_foe ? "TAK" : "nie").Append('\n');
             _sb.Append(DockRadioText()).Append('\n').Append(LaserText()).Append("\nRadio: ").Append(_range == QuietRange ? "cisza (laser)" : _range + " m").Append('\n');
             if (_st == St.Dock && _dbg.Length > 0) _sb.Append(_dbg).Append('\n');
             string miss = (_rc == null ? "Remote Control, " : "") + (_con == null ? "connector, " : "") + (_offs.Count == 0 ? "AI Offensive, " : "") + (_moves.Count == 0 ? "AI Flight, " : "")
@@ -1663,23 +1619,21 @@ namespace ScriptingClass
         readonly List<KeyValuePair<int, IMyTextSurface>> _huds = new List<KeyValuePair<int, IMyTextSurface>>();     // those that are there: place in _hudNo, screen
         int _hudAt;                            // screens drawn so far: whose turn it is
         double _hudT = -1e9;                   // when the last one was drawn
-        int _hudLeft;                          // screens that still show a pilot
+        int _hudLeft;                          // screens that still show more than DRON
         // The one being drawn, its visible part, and the height of a title.
         IMyTextSurface _s;
         MySpriteDrawFrame _f;
         float _sx, _sy, _sw, _sh, _top;
 
-        // One screen, the next in turn: every second with a pilot aboard, each of them once in SlowSec when he is beside the ship.
-        // When he has gone, each once more with nothing but DRON; a drone draws no others. false: none is due.
+        // One screen, the next in turn, two a second while somebody is seated: more would leave the rays of the cameras no run.
+        // When he has got up, each once more with nothing but DRON; with nobody seated there is nothing to draw. false: none is due.
         bool Screen()
         {
-            if (!_pilot && _hudLeft == 0) return false;
-            double age = _time - _hudT;
             int n = _huds.Count;
-            if (n == 0 || !Ok(_cab)) { _hudLeft = 0; return false; }
-            // The second question: not in the run in which the command skaner has drawn (Frame).
-            if (age < 0.99 || _drawT > _time + 0.48 || _pilot && age < SlowSec / n && !Seated()) return false;
-            _hudLeft = _pilot ? n : _hudLeft - 1;
+            if (n == 0 || !Ok(_cab)) _hudLeft = 0; else if (_sits) _hudLeft = n;
+            // The last question: not in the run in which the command skaner has drawn (Frame).
+            if (_hudLeft == 0 || _time - _hudT < 0.49 || _drawT > _time + 0.48) return false;
+            if (!_sits) _hudLeft--;
             _hudT = _time;
             Hud(_hudAt++ % n);
             return true;
@@ -1693,7 +1647,7 @@ namespace ScriptingClass
             _sx = at.X; _sy = at.Y; _sw = size.X; _sh = size.Y; _top = _sh * 0.18f;
             _f = _s.DrawFrame();
             if (_hudAt / _huds.Count % 2 == 1) _f.Add(new MySprite());      // see ScanDraw
-            if (!_pilot) Title("DRON", CGray);
+            if (!_sits) Title("DRON", CGray);
             else if (_huds[i].Key == 0) HudFlight(); else if (_huds[i].Key == 1) HudEnergy(); else HudGas();
             _f.Dispose();
         }
@@ -1701,7 +1655,7 @@ namespace ScriptingClass
         void HudFlight()
         {
             var foe = Nearest();
-            Title("PILOT: " + Names[(int)_st], foe != null ? CRed : CGreen);
+            Title((_hold ? "PILOT: " : "AUTO: ") + Now, foe != null ? CRed : CGreen);
             Line(0, "", "predkosc", CWhite, _v.Length().ToString("0.0") + " m/s");
             // The dampeners brake each way by itself, with the thrusters against it (_dir: pairs of opposites).
             double way = 0;
@@ -1718,7 +1672,7 @@ namespace ScriptingClass
 
         void HudEnergy()
         {
-            Title("ENERGIA", CBlue);
+            Title(_sensOk ? "ENERGIA" : "BEZ CZUJNIKA", _sensOk ? CBlue : CYellow);      // nobody but who sits is seen
             Line(0, "IconEnergy", "", Level(_charge, HomeCharge), Pct(_charge), _charge);
             Line(1, Item + "Component/Reactor", "reaktory", _reacOn ? CGreen : CGray, _reacOn ? "wl" : _reacUp ? "czeka" : _reacs.Count > 0 ? "wyl" : "-");
             Line(2, Item + "Ingot/Uranium", "uran", Level(_uran, LowUran), Num(_uran) + " kg");

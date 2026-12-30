@@ -41,7 +41,7 @@ namespace ScriptingClass
         public const int TestCellsMax = CellsMax;
         public const double TestPilotGoneSec = PilotGoneSec;
         public bool TestSeated() { return Seated(); }
-        public bool TestNear() { return Near(); }
+        public bool TestAnybody() { return Anybody(); }
         public static string TestShort(string name) { return Short(name); }
     }
 }
