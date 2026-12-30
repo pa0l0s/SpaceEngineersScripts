@@ -54,8 +54,6 @@ Statek sam znajduje swoje uszkodzone bloki i prosi drona z `src/WelderDrone` o n
 
 ### Statki zadokowane do bazy
 
-W grze jeszcze nie sprawdzone, tylko w symulatorze.
-
 - Baza zgłasza dronowi też uszkodzone bloki dużych statków, które stoją w jej portach. Statek nie potrzebuje do tego skryptu. Najpierw naprawiana jest baza, potem statki. Nazwa na panelu ma w nawiasie statek: `Bateria (Koparka)`.
 - Musisz mieć dostęp do bloków statku (Twoje albo udostępnione frakcji). Zniszczonych bloków baza na statku nie odbuduje. Małej siatki, części na tłokach i rotorach oraz dronów spawających nie rusza.
 - **Baza i dron muszą mieć nowy skrypt.** Bez tego panel pokazuje `czeka na drona z nowym skryptem`.

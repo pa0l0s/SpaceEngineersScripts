@@ -1,6 +1,6 @@
 # WelderDrone
 
-Skrypt drona `IonWelderDrone`, który buduje statek z projekcji: ładuje komponenty w bazie, leci do budowy, spawa kolejne bloki i wraca po następne. **Lot i dokowanie sprawdzone w grze, spawanie na razie tylko w symulatorze.** Potrzebuje dwóch innych skryptów: StartShip na bazie i `src/WelderDroneBase` na stacji z projektorem. Projekt całości: `docs/superpowers/specs/2026-12-27-welder-drone-design.md`.
+Skrypt drona `IonWelderDrone`, który buduje statek z projekcji: ładuje komponenty w bazie, leci do budowy, spawa kolejne bloki i wraca po następne. **Lot, dokowanie, spawanie i naprawa sprawdzone w grze.** Potrzebuje dwóch innych skryptów: StartShip na bazie i `src/WelderDroneBase` na stacji z projektorem. Projekt całości: `docs/superpowers/specs/2026-12-27-welder-drone-design.md`.
 
 ## Wgranie do gry
 
