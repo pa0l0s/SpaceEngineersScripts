@@ -347,6 +347,7 @@ namespace ScriptingClass
             public long Con, Src;              // its connector and its PB
             public string Name = "statek";
             public bool Drone;                 // a welder drone: talks on DroneChannel
+            public bool Sg;                    // a small grid: may get the ports with SmallGridTag
             public bool Sm;                    // has a small connector: gets only the small ports, the others never get one
             public double Half, Len;           // m: half of the width across the connector, length behind it
             public IMyShipConnector P;         // given to it
@@ -394,7 +395,6 @@ namespace ScriptingClass
             _dkWork = false;
             for (int i = 0; i < _docks.Count; i++)
             {
-            public bool Sg;                    // a small grid: may get the ports with SmallGridTag
                 var s = _docks[i];
                 if (_time - s.Heard > 60) continue;
                 _sm = s.Sm; _sg = s.Sg;
@@ -444,6 +444,7 @@ namespace ScriptingClass
             if (half != s.Half || len != s.Len) { s.Half = half; s.Len = len; s.Check = -1e9; }
             s.Src = src; s.Heard = _time;
             s.Sm = _sm = !drone && (f & 32) != 0;
+            s.Sg = _sg = (f & 64) != 0;
             if (s.P == null || mine && (f & 2) != 0)                         // after a recompile, or it is in front of that one
                 for (int i = 0; i < _cons.Count; i++)
                     if (_cons[i].EntityId == known && Ours(_cons[i]) && DroneBad(_cons[i]) != null && ((f & 2) != 0 || DroneFits(_cons[i]) && !DockTaken(_cons[i], s) && !DockKept(_cons[i], s))) DockGive(s, _cons[i]);
@@ -496,7 +497,6 @@ namespace ScriptingClass
         {
             if (c == s.P) return;
             s.P = c; s.Ask = s.Sent = s.Check = -1e9; s.Shut = false;            // it has to ask for the new one
-            s.Sg = _sg = (f & 64) != 0;
         }
 
         // Another ship stands there, or one that asks was first.
