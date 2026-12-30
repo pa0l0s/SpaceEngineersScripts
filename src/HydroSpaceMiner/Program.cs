@@ -34,8 +34,11 @@ namespace ScriptingClass
         const float TurretRange = 800;          // m
         static readonly bool TurretCharacters = true, TurretNeutrals = false, TurretMeteors = true, TurretIdleTurn = false;
         // O2/H2 generators: on when the hydrogen is below GenOnPct and there is ice, off at GenOffPct.
+        // An early start on purpose: hydrogen weighs nothing and ice slows the ship, so little ice is carried about.
+        // The 3 points between the two keep the generators from switching on and off all the time: after a stop
+        // at 98% they wait until the hydrogen is below 95%.
         static readonly bool GenControl = true;
-        const double GenOnPct = 0.5, GenOffPct = 0.98;
+        const double GenOnPct = 0.95, GenOffPct = 0.98;
         // Hydrogen engines: on when the batteries are below EngOnPct, off at EngOffPct or when the hydrogen is down to EngMinH2.
         static readonly bool EngineControl = true;
         const double EngOnPct = 0.2, EngOffPct = 0.5, EngMinH2 = 0.1;
@@ -66,8 +69,10 @@ namespace ScriptingClass
         const double DepositMergeM = 150;       // the same ore nearer than this is the same bookmark
         const int DepositMax = 60;
         static readonly bool CockpitHud = true;
-        // Seat screens: state, hydrogen, battery, keys, cargo, fuel (-1 = off).
-        static readonly int[] ScreenNo = { 0, 1, 2, 3, 4, 5 };
+        // Seat screens: state, hydrogen, battery, keys, cargo, fuel (-1 = off). The number is the screen of the seat:
+        // 0 top centre, 1 top left, 2 top right, 3 keyboard, 4 bottom left, 5 bottom right. Cargo with the deposits
+        // and fuel have many lines and take the two upper side screens, the two bars the lower ones.
+        static readonly int[] ScreenNo = { 0, 4, 5, 3, 1, 2 };
         // ----------------------
 
         IMyShipController _seat;                    // the seat of the pilot: its screens, its speed

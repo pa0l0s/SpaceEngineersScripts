@@ -21,13 +21,13 @@ Nie potrzebuje żadnych dodatkowych bloków: ekrany są na fotelu, kamień wycho
 | `refresh` | Szuka bloków od nowa. Samo dzieje się też co minutę |
 | `gps` | Zapisuje wszystkie zakładki złóż jako linie GPS w Custom Data tego PB |
 | `usun 3` | Usuwa zakładkę numer 3; następne przesuwają się o jeden numer |
-| `dok` | Prosi bazę PaoloStartShip o wolny port, a w porcie o zgodę na odlot. Drugi raz: odwołuje prośbę |
+| `dok` | Prosi bazę (PB ze skryptem `TrafficControl`) o wolny port, a w porcie o zgodę na odlot. Drugi raz: odwołuje prośbę |
 
 ## Dokowanie do bazy przez radio
 
-Dla bazy ze skryptem `StartShip` (PaoloStartShip). Lecisz sam, skrypt tylko rozmawia z bazą i pokazuje drogę. Protokół: `docs/dock-protocol.md`.
+Dla bazy, która ma osobny PB ze skryptem `src/TrafficControl` (np. PaoloStartShip; sam `StartShip` radia portów już nie obsługuje). Lecisz sam, skrypt tylko rozmawia z bazą i pokazuje drogę. Protokół: `docs/dock-protocol.md`.
 
-1. W zasięgu anteny bazy (2 km) uruchom PB z argumentem `dok`. Baza przydziela wolny konektor.
+1. W zasięgu anteny bazy (2 km) uruchom PB z argumentem `dok`. Baza przydziela wolny konektor. Gdy obok stoi kilka baz, wpisz tę samą linię `DockChannel=nazwa` w Custom Data dwóch bloków: PB `TrafficControl` na bazie i PB `HydroSpaceMiner` na koparce (koparka czyta ją przy Recompile). Jeśli baza ma drony `WelderDrone`, wpisz tę linię także w ich PB i zrób Recompile, inaczej zostaną na starym kanale i nie dostaną portu. Bez niej kanałem jest `PaoloDock`.
 2. Ekran ładunku zmienia się w ekran portu: strzałka i odległość do wlotu korytarza, potem do portu, odchyłka konektora od osi portu (`os`), kąt do portu (`kat`) i prędkość względem portu.
 3. Stań u wlotu korytarza i czekaj, aż nagłówek zmieni się z `PORT: CZEKAJ` na `PORT: ZGODA`. Dopiero wtedy wejdź powoli po osi, przy porcie najwyżej 0,3 m/s. Strzałka pokazuje wtedy port.
 4. Po połączeniu konektora prośba sama się kończy.
@@ -46,17 +46,18 @@ Dla bazy ze skryptem `StartShip` (PaoloStartShip). Lecisz sam, skrypt tylko rozm
 Koparka sama sprawdza integralność swoich bloków i prosi o naprawę drona spawającego (`src/WelderDrone`) bazy z frakcji. Nic nie uruchamiasz. Protokół: `docs/net-protocol.md`.
 
 1. Co 10 s skrypt przegląda bloki. Uszkodzone (poniżej 99% integralności) trafiają na listę, panel PB pokazuje `Naprawa: do zespawania N`, a ekran stanu ostrzeżenie.
-2. Koparka woła drona na kanale frakcji. Dron musi mieć dyżur (komenda `start` w dronie) i bazę najdalej 2 km od koparki.
-3. Dron przylatuje tylko do statku, który stoi: poniżej 0,5 m/s, prawie bez obrotu, silniki z tłumieniem i żyroskopy włączone, nikt nie steruje (możesz siedzieć w fotelu).
-4. Dron nie przyleci, gdy koparka wierci (także myszą i wiertłem z `Ignore`: skrypt to wykrywa, choć takich wierteł nie zatrzymuje), wyrzuca kamień (także przez Throw Out włączony ręcznie), stoi w porcie (także przez konektor z `Ignore`) albo sama nie utrzyma miejsca: żaden silnik nie pracuje, żaden żyroskop nie pracuje, żyroskop na override ma ustawiony obrót albo tłumienie jest wyłączone. Panel pokazuje powód po `czeka:`.
+2. Koparka woła drona na kanale frakcji. Dron musi mieć dyżur (komenda `start` w dronie) i bazę najdalej 10 km od koparki. Dalej niż 2 km wezwanie dojdzie tylko wtedy, gdy antena koparki sięga bazy drona.
+3. Na wezwanie koparki (poza portem) dron przylatuje tylko do statku, który stoi: poniżej 0,5 m/s, prawie bez obrotu, silniki z tłumieniem i żyroskopy włączone, nikt nie steruje (możesz siedzieć w fotelu).
+4. Na takie wezwanie dron nie przyleci, gdy koparka wierci (także myszą i wiertłem z `Ignore`: skrypt to wykrywa, choć takich wierteł nie zatrzymuje), wyrzuca kamień (także przez Throw Out włączony ręcznie), jest zadokowana (także przez konektor z `Ignore`; w porcie drona może wysłać sama baza, patrz niżej) albo sama nie utrzyma miejsca: żaden silnik nie pracuje, żaden żyroskop nie pracuje, żyroskop na override ma ustawiony obrót albo tłumienie jest wyłączone. Panel pokazuje powód po `czeka:`.
 5. Części dron bierze ze swojej bazy. Koparka nic nie dostarcza.
 
 - Bloki z listy `Do naprawy recznie` dostają `Show on HUD`, więc widać je przez ściany. Po naprawie skrypt sam to wyłącza (tylko tam, gdzie sam włączył). Wyłącznik: `RepairHud`.
 - Skrypt widzi tylko bloki z terminalem. Uszkodzonego pancerza, który jeszcze stoi, nie zobaczy.
 - Naprawiana jest siatka, na której stoi PB. Musi na niej być sprawny fotel albo Remote Control (główny w pierwszej kolejności); bez niego panel pokazuje `Naprawa: brak sprawnego kokpitu na siatce PB`. Ekrany mogą być na innym fotelu.
 - Blok z `Ignore` w nazwie nie jest zgłaszany.
-- Na czas naprawy antena dostaje zasięg 2000 m, potem wraca poprzedni. W tym czasie koparkę widzi każdy w zasięgu.
-- Od kuli koparki do kuli bazy drona musi być co najmniej 31 m. Koparki zadokowanej do bazy dron jeszcze nie naprawia.
+- Na czas naprawy antena dostaje zasięg co najmniej 2000 m (większego skrypt nie zmniejsza), potem wraca poprzedni. W tym czasie koparkę widzi każdy w zasięgu. Żeby wezwać drona z dalszej odległości, większy zasięg ustaw sam.
+- Poza portem od kuli koparki do kuli bazy drona musi być więcej niż 20 m. Gdy dron odmówi z tego powodu, panel pokaże, ile metrów odlecieć.
+- W porcie koparka sama nie daje dronowi zgody na podlot i warunki z punktów 3-4 nie obowiązują. Drona do zadokowanej koparki wysyła baza: `TrafficControl` z włączonym `RepairDocked`, o ile konektor koparki nie ma `Ignore` w nazwie.
 - Ustawienia są w bloku `CONFIG` modułu: `RepairAsk = false` wyłącza prośby, `RepairBelow` to próg integralności.
 - Stan: moduły naprawy są sprawdzone w symulatorze, w grze jeszcze nie.
 
@@ -65,19 +66,19 @@ Koparka sama sprawdza integralność swoich bloków i prosi o naprawę drona spa
 | Ekran | Co pokazuje |
 |---|---|
 | Góra środek | Stan (STOI / LECI / KOPIE / WYRZUCA KAMIEN / PODLACZONY / ROZLADOWUJE), ostrzeżenie, zapełnienie ładowni, tryb kamienia, prędkość i droga hamowania |
-| Góra lewo | Wodór w procentach |
-| Góra prawo | Bateria w procentach |
+| Góra lewo | Ładunek: zapełnienie i cztery najcięższe rodzaje. Gdy nie kopiesz i masz zakładki: cztery najbliższe złoża. Po `dok`: droga do portu |
+| Góra prawo | Paliwo: wodór, bateria, lód, pracujące generatory, silniki H2 |
 | Klawiatura | Sześć lampek: KAMIEN, ROZLADUJ, GEN, SILNIK H2, WIERTLA, PORT |
-| Dół lewo | Ładunek: zapełnienie i cztery najcięższe rodzaje. Gdy nie kopiesz i masz zakładki: cztery najbliższe złoża. Po `dok`: droga do portu |
-| Dół prawo | Paliwo: wodór, bateria, lód, pracujące generatory, silniki H2 |
+| Dół lewo | Wodór w procentach |
+| Dół prawo | Bateria w procentach |
 
-Ten sam stan tekstem jest na ekranie PB. Kreska na pasku wodoru to próg startu generatorów, na pasku baterii próg startu silników H2.
+Który widok trafia na który ekran, ustawia `ScreenNo` w CONFIG. Ten sam stan tekstem jest na ekranie PB. Kreska na pasku wodoru to próg startu generatorów, na pasku baterii próg startu silników H2.
 
 Droga hamowania liczy się z obecnej prędkości, masy i ciągu silników, które mogą działać przeciw ruchowi. Powyżej 800 m jest żółta, powyżej 2 km czerwona.
 
 ## Co robi samo
 
-- **Generatory O2/H2:** włącza wszystkie, gdy wodór spadnie poniżej 50% i na pokładzie jest lód; wyłącza przy 98%. Dosypuje lód z ładowni. Wyłączony generator dalej przepuszcza konwejer.
+- **Generatory O2/H2:** włącza wszystkie, gdy wodór spadnie poniżej 95% i na pokładzie jest lód; wyłącza przy 98%. Wczesny start ogranicza masę wożonego lodu: wodór nic nie waży, a lód spowalnia statek. Między progami są 3 punkty procentowe histerezy: po wyłączeniu przy 98% generatory ruszają dopiero poniżej 95%. Progi: `GenOnPct`, `GenOffPct`. Dosypuje lód z ładowni. Wyłączony generator dalej przepuszcza konwejer.
 - **Silniki H2:** włącza, gdy baterie spadną poniżej 20%, wyłącza przy 50%. Przy 10% wodoru i w porcie są wyłączone; ruszają dopiero powyżej 12%.
 - **Wiertła:** wyłącza, gdy kontenery i wiertła są zapełnione w 95%. Dotyczy wierteł włączonych przez On/Off. Wiercenia przyciskiem myszy skrypt nie zatrzyma (widzi je tylko po to, żeby nie wpuścić drona naprawczego); wtedy zostaje ostrzeżenie LADOWNIA PELNA na ekranie.
 - **Kamień** (po `kamien`): poza portem przenosi kamień do konektora i włącza Throw Out. Rudę, która trafi do konektora, najpierw odkłada z powrotem. Gdy kamień nie ubywa przez 20 s, robi 60 s przerwy.
