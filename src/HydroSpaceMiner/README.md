@@ -16,12 +16,29 @@ Nie potrzebuje żadnych dodatkowych bloków: ekrany są na fotelu, kamień wycho
 |---|---|
 | `kamien` | Przełącza: zabieram kamień (domyślnie) / wyrzucam. Wybór jest zapamiętany |
 | `rozladuj` | Przełącza automatyczny wyładunek w porcie (domyślnie włączony). Wybór jest zapamiętany |
-| `stop` | Wyłącza wiertła (te włączone przez On/Off) i wyrzut kamienia; wyrzut wraca po 60 s |
+| `stop` | Wyłącza wiertła (te włączone przez On/Off) i wyrzut kamienia; wyrzut wraca po 60 s. Przerywa też lot autopilota |
 | `setup` | Ustawia bloki od nowa (patrz niżej), wyłącza wiertła |
 | `refresh` | Szuka bloków od nowa. Samo dzieje się też co minutę |
 | `gps` | Zapisuje wszystkie zakładki złóż jako linie GPS w Custom Data tego PB |
 | `usun 3` | Usuwa zakładkę numer 3; następne przesuwają się o jeden numer |
+| `lec 3` | Leci autopilotem do zakładki numer 3 i staje 150 m przed nią. `lec baza`: do miejsca, gdzie ostatnio było słychać bazę (staje 500 m przed). Samo `lec` przerywa lot |
 | `dok` | Prosi bazę (PB ze skryptem `TrafficControl`) o wolny port, a w porcie o zgodę na odlot. Drugi raz: odwołuje prośbę |
+
+## Lot do złoża autopilotem
+
+Potrzebny jeden blok Remote Control na siatce z PB. Leci autopilot gry, skrypt podaje mu cel i pilnuje końca.
+
+1. Numer złoża odczytaj z ekranu ładunku albo z `gps`.
+2. Uruchom PB z argumentem `lec 3`. Stan zmienia się na `AUTOPILOT`, panel PB pokazuje, ile metrów zostało.
+3. Statek staje 150 m przed zakładką (`FlyStopM`), bo zakładka leży w środku asteroidy. Ostatni odcinek lecisz sam.
+4. Przerwanie: `lec` bez numeru, `stop` albo wyłączenie autopilota w bloku Remote Control.
+
+- Przed startem skrypt wyłącza wiertła, zdejmuje override z żyroskopów, włącza tłumienie i unikanie kolizji. Prędkość: `FlySpeed` (95 m/s).
+- Dziób statku to dziób fotela, niezależnie od tego, jak obrócony jest Remote Control.
+- Skrypt kasuje punkty zapisane wcześniej w bloku Remote Control.
+- Nie wystartuje z portu, z korytarza portu (najpierw wyleć po osi) ani gdy dron naprawia statek. Podłączenie do portu albo wejście w korytarz przerywa lot. W trakcie lotu dron naprawczy nie przylatuje.
+- Punkt postoju leży na prostej między statkiem a złożem. Przy dużej asteroidzie albo podejściu od drugiej strony może wypaść w skale; wtedy liczysz na unikanie kolizji autopilota gry, więc patrz na ekran i miej `stop` pod ręką.
+- Lot jest zapamiętany: po Recompile albo wczytaniu świata skrypt dalej go pilnuje (i `stop` działa), o ile Remote Control nadal leci do tego samego punktu.
 
 ## Dokowanie do bazy przez radio
 
@@ -51,15 +68,15 @@ Koparka sama sprawdza integralność swoich bloków i prosi o naprawę drona spa
 4. Na takie wezwanie dron nie przyleci, gdy koparka wierci (także myszą i wiertłem z `Ignore`: skrypt to wykrywa, choć takich wierteł nie zatrzymuje), wyrzuca kamień (także przez Throw Out włączony ręcznie), jest zadokowana (także przez konektor z `Ignore`; w porcie drona może wysłać sama baza, patrz niżej) albo sama nie utrzyma miejsca: żaden silnik nie pracuje, żaden żyroskop nie pracuje, żyroskop na override ma ustawiony obrót albo tłumienie jest wyłączone. Panel pokazuje powód po `czeka:`.
 5. Części dron bierze ze swojej bazy. Koparka nic nie dostarcza.
 
-- Bloki z listy `Do naprawy recznie` dostają `Show on HUD`, więc widać je przez ściany. Po naprawie skrypt sam to wyłącza (tylko tam, gdzie sam włączył). Wyłącznik: `RepairHud`.
+- Każdy uszkodzony blok z terminalem dostaje `Show on HUD`, więc widać go przez ściany: zarówno te, które zespawa dron, jak i te z listy `Do naprawy recznie`. Po naprawie skrypt sam to wyłącza (tylko tam, gdzie sam włączył). Znaczniki działają tylko przy włączonych obu ustawieniach: `RepairHud` i `RepairAsk`.
 - Skrypt widzi tylko bloki z terminalem. Uszkodzonego pancerza, który jeszcze stoi, nie zobaczy.
 - Naprawiana jest siatka, na której stoi PB. Musi na niej być sprawny fotel albo Remote Control (główny w pierwszej kolejności); bez niego panel pokazuje `Naprawa: brak sprawnego kokpitu na siatce PB`. Ekrany mogą być na innym fotelu.
 - Blok z `Ignore` w nazwie nie jest zgłaszany.
 - Na czas naprawy antena dostaje zasięg co najmniej 2000 m (większego skrypt nie zmniejsza), potem wraca poprzedni. W tym czasie koparkę widzi każdy w zasięgu. Żeby wezwać drona z dalszej odległości, większy zasięg ustaw sam.
 - Poza portem od kuli koparki do kuli bazy drona musi być więcej niż 20 m. Gdy dron odmówi z tego powodu, panel pokaże, ile metrów odlecieć.
 - W porcie koparka sama nie daje dronowi zgody na podlot i warunki z punktów 3-4 nie obowiązują. Drona do zadokowanej koparki wysyła baza: `TrafficControl` z włączonym `RepairDocked`, o ile konektor koparki nie ma `Ignore` w nazwie.
-- Ustawienia są w bloku `CONFIG` modułu: `RepairAsk = false` wyłącza prośby, `RepairBelow` to próg integralności.
-- Stan: moduły naprawy są sprawdzone w symulatorze, w grze jeszcze nie.
+- Ustawienia są w bloku `CONFIG` modułu: `RepairAsk = false` wyłącza prośby do drona, przegląd uszkodzeń i znaczniki HUD, `RepairBelow` to próg integralności.
+- Stan: wezwanie drona i spawanie sprawdzone w grze 28.12.2026; odbudowa zniszczonych bloków i naprawa w porcie tylko w symulatorze.
 
 ## Ekrany fotela
 
@@ -124,7 +141,7 @@ Raport z setupu (z wartościami odczytanymi z bloków) jest w panelu informacji 
 
 ## Konfiguracja
 
-Blok `CONFIG` na górze skryptu: zasięgi, progi generatorów (`GenOnPct`, `GenOffPct`) i silników (`EngOnPct`, `EngOffPct`, `EngMinH2`), próg ładowni (`MaxFill`), kamień (`DumpStone`, `DumpMinKg`), port (`AutoUnload`, `UnloadStone`, `IceKeepKg`, `DockCharge`, `DockRearm`, `DockQuiet`, `DockAsk`), zakładki złóż (`DepositMarks`, `DepositMinKg`, `DepositMergeM`, `DepositMax`), ostrzeżenia (`LowH2`, `LowBat`), numery ekranów (`ScreenNo`, `-1` wyłącza ekran).
+Blok `CONFIG` na górze skryptu: zasięgi, progi generatorów (`GenOnPct`, `GenOffPct`) i silników (`EngOnPct`, `EngOffPct`, `EngMinH2`), próg ładowni (`MaxFill`), kamień (`DumpStone`, `DumpMinKg`), port (`AutoUnload`, `UnloadStone`, `IceKeepKg`, `DockCharge`, `DockRearm`, `DockQuiet`, `DockAsk`), zakładki złóż (`DepositMarks`, `DepositMinKg`, `DepositMergeM`, `DepositMax`), autopilot (`FlyTo`, `FlyStopM`, `FlyBaseStopM`, `FlySpeed`), ostrzeżenia (`LowH2`, `LowBat`), numery ekranów (`ScreenNo`, `-1` wyłącza ekran).
 
 `GenControl = false` i `EngineControl = false` oddają generatory i silniki H2 w Twoje ręce.
 

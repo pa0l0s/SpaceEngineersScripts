@@ -59,7 +59,7 @@ namespace ScriptingClass
         static readonly bool DockQuiet = true;
         // Radio of the port of PaoloStartShip (src/Modules/DockRadio.cs): argument "dok" asks the base for a free
         // connector, or for leave to undock. The pilot flies; the cargo screen shows the way. It keeps the antenna on.
-        static readonly bool RepairHud = true;      // blocks the drone has no way to (repair by hand) get Show on HUD; off again when repaired
+        static readonly bool RepairHud = true;      // damaged blocks get Show on HUD, also those the drone will weld; off again when repaired
         static readonly bool DockAsk = true;
         const double LowH2 = 0.2, LowBat = 0.2; // warnings on the screens
         // Deposit bookmarks: the place where an ore came into the cargo is kept (stone is not). Shown on the cargo
@@ -68,6 +68,12 @@ namespace ScriptingClass
         const double DepositMinKg = 100;        // less ore than this makes no bookmark
         const double DepositMergeM = 150;       // the same ore nearer than this is the same bookmark
         const int DepositMax = 60;
+        // "lec 3" flies to bookmark 3 with the autopilot of a Remote Control block, "lec baza" to the place where the
+        // base was heard last. "lec" or "stop" ends the flight. The pilot flies the last stretch.
+        static readonly bool FlyTo = true;
+        const double FlyStopM = 150;            // m before the bookmark where it stops: the bookmark lies inside the asteroid
+        const double FlyBaseStopM = 500;        // m before the base
+        const float FlySpeed = 95;              // m/s
         static readonly bool CockpitHud = true;
         // Seat screens: state, hydrogen, battery, keys, cargo, fuel (-1 = off). The number is the screen of the seat:
         // 0 top centre, 1 top left, 2 top right, 3 keyboard, 4 bottom left, 5 bottom right. Cargo with the deposits
@@ -105,8 +111,14 @@ namespace ScriptingClass
         readonly List<long> _hudOff = new List<long>();
         readonly HashSet<long> _hudWant = new HashSet<long>();
         readonly Dictionary<long, int> _hudMiss = new Dictionary<long, int>();   // block out of reach -> seconds tried
-        List<IMyTerminalBlock> _hudList;            // the list of the module as it was: a new one means it has looked the ship over
+        List<Hurt> _hudList;            // the list of the module as it was: a new one means it has looked the ship over
         bool _hudReady;
+        IMyRemoteControl _rc, _flyRc;               // the autopilot of the game flies to a bookmark; _flyRc: the block of the flight that is on
+        bool _fly;
+        bool _dkInside;                             // the connector is in the lane of the known port now, with leave or without
+        string _flyKey;                             // "lec" waits for this run to know the port
+        Vector3D _flyAt;
+        string _flyName = "";
         bool _refDue, _port;                        // _port: something is docked to a connector, also to one with Ignore
         double _time;
         string _status = "", _missing = "", _setupRep = "", _fixText = "";
@@ -162,10 +174,12 @@ namespace ScriptingClass
             if (a.Length >= 2 && a[1].Length >= 3) { _dump = a[1][0] == '1'; _auto = a[1][1] == '1'; _wasDocked = a[1][2] == '1'; }
             if (a.Length >= 2 && a[1].Length >= 5) { _genOn = a[1][3] == '1'; _engOn = a[1][4] == '1'; }
             if (a.Length >= 2 && a[1].Length >= 6) _quiet = a[1][5] == '1';
+            long flyId = 0;
             for (int i = 2; i < a.Length; i++)
             {
                 string[] z = a[i].Split('|'); double x, y, w, kg;
                 if (z.Length == 4 && z[0] == "B" && double.TryParse(z[1], out x) && double.TryParse(z[2], out y) && double.TryParse(z[3], out w)) { _dkLast = _dkMark = new Vector3D(x, y, w); _dkLastOk = true; }
+                if (z.Length == 6 && z[0] == "F" && long.TryParse(z[1], out flyId) && double.TryParse(z[2], out x) && double.TryParse(z[3], out y) && double.TryParse(z[4], out w)) { _flyAt = new Vector3D(x, y, w); _flyName = z[5]; } else if (z[0] == "F") flyId = 0;
                 if (z[0] == "H") for (int j = 1; j < z.Length; j++) { long id; if (long.TryParse(z[j], out id)) _hud.Add(id); }
                 if (z.Length >= 2 && z[0] == "D")
                 {
@@ -190,7 +204,10 @@ namespace ScriptingClass
             if (!known) { Setup(); Save(); }
             Measure(); CountCargo(); OreBase();
             // The repair module starts to listen here: a drone at work may speak before the first run reads the mail.
-            _hudList = _fxHandB;   // before the module looks the ship over for the first time
+            // Also with FlyTo switched off since: a flight of this script must be found to be stopped.
+            if (flyId != 0) { FlyResume(flyId); if (!FlyTo) FlyEnd(); }
+            _nhQuiet = _fly;
+            _hudList = _fxList;   // before the module looks the ship over for the first time
             GuestTick("start");
         }
 
@@ -198,13 +215,18 @@ namespace ScriptingClass
         // stands free and holds itself still, with nothing flying out of it. All of it as it is in this very run.
         void RepairTick()
         {
-            string no = _docked || _port ? "w porcie" : "";
+            bool dark = _fxDark;
+            if (!RepairAsk) FixFlame();   // repairs switched off in CONFIG: thrusters the module left off still come back
+            _nhQuiet = _fly;   // no drone is called or kept during the flight: it would switch thrusters off at a nozzle
+            string no = _docked || _port ? "w porcie" : _fly ? "autopilot" : "";
             // What throws out or drills, whoever switched it on: the mouse does not show in Enabled, Ignore does not stop a drill.
             for (int i = 0; i < _cons.Count && no.Length == 0; i++) if (!_cons[i].Closed && _cons[i].ThrowOut) no = "wyrzuca kamien";
             for (int i = 0; i < _drillsAll.Count && no.Length == 0; i++) if (!_drillsAll[i].Closed && (_drillsAll[i].Enabled || _drillsAll[i].IsActivated)) no = "wierci";
             if (no.Length == 0) no = DriveNo();
             double ant = _gsAntT;
             GuestTick(no);
+            // The module has just switched thrusters on again after a repair at a nozzle: in a port with nobody aboard they stay off.
+            if (dark && !_fxDark && _docked && DockQuiet && _quiet) Drive(false);
             // The module has just put the antennas back as they were before a repair: the radio of the port wants them on.
             if (DockAsk && DockRadioRange > 0 && _gsAntT != ant && !_nhWant && _nhWho == 0)
                 for (int i = 0; i < _ants.Count; i++)
@@ -228,19 +250,25 @@ namespace ScriptingClass
             return !thr ? "silniki wylaczone" : turns ? "zyroskop na override obraca statek" : !gyro ? "zyroskopy wylaczone" : !_pit.DampenersOverride ? "tlumienie wylaczone" : "";
         }
 
-        // What the drone cannot reach the pilot has to weld: those blocks show on the HUD. Only the ones this script
+        // Damaged blocks show on the HUD, so the pilot finds them: those for the drone and those it cannot reach. Only the ones this script
         // switched on go off again, so a mark the pilot set stays.
         void HudTick()
         {
-            if (_hudList != _fxHandB || _time > 60) { _hudList = _fxHandB; _hudReady = true; }
+            if (_hudList != _fxList || _time > 60) { _hudList = _fxList; _hudReady = true; }
             bool on = RepairHud && RepairAsk, ch = false;
             // What should show now. The integrity is read here: the module stops looking when the cockpit is lost,
             // and a block the pilot has welded must lose its mark all the same.
             _hudWant.Clear();
-            for (int i = 0; on && _fxList.Count > 0 && i < _fxHandB.Count; i++)
+            for (int i = 0; on && i < _fxList.Count; i++)
             {
-                var b = _fxHandB[i];
-                if (b.Closed || !b.IsSameConstructAs(Me)) continue;
+                var h = _fxList[i]; var b = h.B;
+                // From the list of the rebuilding: gone, or put back and not finished yet. The second one stands and can be marked.
+                if (b == null && h.I >= 0 && _pit != null && !_pit.Closed && FixState(h) == 2)
+                {
+                    var made = FixSlim(h);
+                    if (made != null) b = made.FatBlock as IMyTerminalBlock;
+                }
+                if (b == null || b.Closed || !b.IsSameConstructAs(Me) || Ignored(b)) continue;
                 var sl = b.CubeGrid.GetCubeBlock(b.Position);
                 if (sl == null || (sl.BuildIntegrity - sl.CurrentDamage) / sl.MaxIntegrity >= RepairBelow) continue;
                 _hudWant.Add(b.EntityId); _hudMiss.Remove(b.EntityId);
@@ -291,6 +319,7 @@ namespace ScriptingClass
                     .Append(Whole(_deps[i].Pos.Z)).Append('|').Append(Whole(_deps[i].Kg));
             if (DockAsk) b.Append("\nD|").Append(DockRadioSave()).Append('|').Append(DkBits).Append('|').Append(_dkPort).Append('|').Append(_dkCon);
             if (_dkLastOk) { _dkMark = _dkLast; b.Append("\nB|").Append(Whole(_dkLast.X)).Append('|').Append(Whole(_dkLast.Y)).Append('|').Append(Whole(_dkLast.Z)); }
+            if (_fly && _flyRc != null) b.Append("\nF|").Append(_flyRc.EntityId).Append('|').Append(Whole(_flyAt.X)).Append('|').Append(Whole(_flyAt.Y)).Append('|').Append(Whole(_flyAt.Z)).Append('|').Append(_flyName.Replace('|', ' '));
             if (_hud.Count > 0) { b.Append("\nH"); foreach (long id in _hud) b.Append('|').Append(id); }
             Storage = b.ToString(); _depDirty = false;
         }
@@ -307,6 +336,8 @@ namespace ScriptingClass
             Dock();
             Mail();
             if (DockAsk) DockAskTick();
+            if (_flyKey != null) { string key = _flyKey; _flyKey = null; Fly(key); }
+            FlyTick();
             if (sec) { Measure(); CountCargo(); DepositTick(); GenTick(); EngineTick(); DrillStop(); }
             if (_docked) DockTick(sec);
             StoneTick(sec);
@@ -321,7 +352,8 @@ namespace ScriptingClass
             if (arg == "setup") { Refresh(); Setup(); Drills(false); ThrowOut(false); Save(); _status = "setup zrobiony"; }
             else if (arg == "kamien") { _dump = !_dump; _dumpHold = -1; if (!_dump) ThrowOut(false); Save(); _status = _dump ? "kamien: wyrzucam" : "kamien: zabieram"; }
             else if (arg == "rozladuj") { _auto = !_auto; _empty = false; _refused.Clear(); _again = false; Save(); _status = _auto ? "rozladunek w porcie: tak" : "rozladunek w porcie: nie"; }
-            else if (arg == "stop") { Drills(false); ThrowOut(false); _dumpHold = _time + 60; _status = "stop: wiertla i wyrzut wylaczone"; }
+            else if (arg == "stop") { bool flew = _fly; FlyEnd(); Drills(false); ThrowOut(false); _dumpHold = _time + 60; _status = "stop: wiertla i wyrzut wylaczone" + (flew ? ", autopilot tez" : ""); }
+            else if (arg == "lec" || arg.StartsWith("lec ")) _flyKey = arg.Substring(3).Trim();   // decided after Dock(), with the port as it is now
             else if (arg == "refresh") { Refresh(); _status = "bloki odswiezone"; }
             else if (arg == "gps") GpsOut();
             else if (arg == "dok") { if (DockAsk) _dkKey = true; else _status = "dok: wylaczone (DockAsk)"; }   // docked or not is read first
@@ -336,6 +368,95 @@ namespace ScriptingClass
                 else _status = _deps.Count == 0 ? "usun: nie ma zakladek" : "usun: podaj numer 1-" + _deps.Count;
             }
             else _status = "nieznany argument: " + arg;
+        }
+
+        // The autopilot of the game does the flying; the script gives it the place and watches for the end.
+        // Called after Dock() and DockAskTick(): docked or in the lane of a port is as it is in this run.
+        void Fly(string a)
+        {
+            if (!FlyTo) { _status = "lec: wylaczone (FlyTo)"; return; }
+            if (a.Length == 0)
+            {
+                if (_fly) { FlyEnd(); _status = "lec: przerwane"; }
+                else _status = "lec: podaj numer zloza" + (_deps.Count > 0 ? " 1-" + _deps.Count : "") + " albo baza";
+                return;
+            }
+            Vector3D to; double keep; string name; int n;
+            if (a == "baza")
+            {
+                if (!_dkLastOk) { _status = "lec: nie znam pozycji bazy"; return; }
+                to = _dkLast; keep = FlyBaseStopM; name = "baza";
+            }
+            else if (int.TryParse(a, out n) && n >= 1 && n <= _deps.Count) { to = _deps[n - 1].Pos; keep = FlyStopM; name = _deps[n - 1].Ore + " #" + n; }
+            else { _status = _deps.Count == 0 ? "lec: nie ma zakladek" : "lec: podaj numer 1-" + _deps.Count + " albo baza"; return; }
+            // A new place is asked for: the old flight is over, whatever comes of the new one.
+            FlyEnd();
+            if (_rc == null || _rc.Closed || !_rc.IsFunctional) { _status = "lec: brak sprawnego Remote Control"; return; }
+            if (_docked || _port) { _status = "lec: najpierw odepnij"; return; }
+            if (_dkIn || _dkInside) { _status = "lec: najpierw wylec z korytarza portu po osi"; return; }
+            if (_nhWho != 0) { _status = "lec: dron naprawia statek, poczekaj"; return; }
+            // The repair module keeps the thrusters at a welded nozzle off for a while after the work: no braking yet.
+            // All thrusters of the ship, also with Ignore: the module marks them all the same.
+            for (int i = 0; i < _tmp.Count; i++) if (_tmp[i] is IMyThrust && Ours(_tmp[i]) && _tmp[i].CustomData.Contains(FlameMark)) { _status = "lec: silniki po naprawie jeszcze wylaczone, poczekaj 20 s"; return; }
+            Vector3D from = _rc.GetPosition();
+            double d = Vector3D.Distance(from, to);
+            if (d <= keep + 20) { _status = "lec: " + name + " jest " + Whole(d) + " m stad, dalej lec sam"; return; }
+            Drills(false);
+            if (_quiet) Drive(true);
+            // A gyroscope on override would not let the autopilot turn the ship.
+            for (int i = 0; i < _gyros.Count; i++) if (!_gyros[i].Closed && _gyros[i].GyroOverride) _gyros[i].GyroOverride = false;
+            // Whole meters: the same numbers go to Storage, and after a reload the route is known by them.
+            _flyAt = Vector3D.Round(to + (from - to) / d * keep); _flyName = name; _flyRc = _rc;
+            _rc.ClearWaypoints();
+            _rc.AddWaypoint(_flyAt, "HSM " + name);
+            _rc.FlightMode = FlightMode.OneWay;
+            _rc.SpeedLimit = FlySpeed;
+            _rc.SetCollisionAvoidance(true);
+            _rc.SetDockingMode(false);
+            // The nose of the ship is that of the seat, however the Remote Control was put on.
+            _rc.Direction = _seat != null && !_seat.Closed && _seat != _rc
+                ? Base6Directions.GetClosestDirection((Vector3)Vector3D.TransformNormal(_seat.WorldMatrix.Forward, MatrixD.Transpose(_rc.WorldMatrix)))
+                : Base6Directions.Direction.Forward;
+            _rc.DampenersOverride = true;
+            _rc.SetAutoPilotEnabled(true);
+            if (!_rc.IsAutoPilotEnabled) { _flyRc = null; _status = "lec: autopilot sie nie wlaczyl"; return; }
+            _fly = true; Save();
+            _status = "lec: " + name + ", " + Whole(d - keep) + " m, stop " + Whole(keep) + " m przed celem";
+        }
+
+        // Always on the block the flight was started with, whatever Refresh has chosen since.
+        void FlyEnd()
+        {
+            if (!_fly) return;
+            _fly = false;
+            if (_flyRc != null && !_flyRc.Closed && _flyRc.IsAutoPilotEnabled) _flyRc.SetAutoPilotEnabled(false);
+            _flyRc = null; Save();
+        }
+
+        // After a reload: the flight goes on by itself. It is taken back under watch when the block still flies to the same place.
+        void FlyResume(long id)
+        {
+            var rc = GridTerminalSystem.GetBlockWithId(id) as IMyRemoteControl;
+            if (rc == null || !rc.IsSameConstructAs(Me) || !rc.IsAutoPilotEnabled) return;
+            var w = rc.CurrentWaypoint;
+            if (w.IsEmpty() || Vector3D.Distance(w.Coords, _flyAt) > 2) return;
+            _flyRc = rc; _fly = true;
+        }
+
+        // Every run: a port, its lane or a drone at the hull end the flight at once.
+        void FlyTick()
+        {
+            if (!_fly) return;
+            if (_flyRc == null || _flyRc.Closed || !_flyRc.IsFunctional) { _fly = false; _flyRc = null; Save(); _status = "lec: Remote Control przestal dzialac"; return; }
+            if (_docked || _port) { FlyEnd(); _status = "lec: przerwane, statek podlaczony"; }
+            else if (_dkIn || _dkInside) { FlyEnd(); _status = "lec: przerwane, korytarz portu"; }
+            else if (!_flyRc.IsAutoPilotEnabled)
+            {
+                double d = Vector3D.Distance(_flyRc.GetPosition(), _flyAt);
+                bool there = d < 10 && _flyRc.GetShipSpeed() < 2;   // less than the shortest flight, so switching it off at the start is not an arrival
+                _fly = false; _flyRc = null; Save();
+                _status = there ? "lec: u celu (" + _flyName + ")" : "lec: autopilot wylaczony " + Whole(d) + " m od punktu postoju";
+            }
         }
 
         static bool Ignored(IMyTerminalBlock b) { return b.CustomName.Contains("Ignore"); }
@@ -355,7 +476,7 @@ namespace ScriptingClass
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
             if (_fxAt >= 0 || _fxAtMade >= 0) { _fxAt = 0; _fxAtMade = -1; _fxNew.Clear(); }   // the repair module was going through the old blocks: from the start
             _thr.Clear(); _gyros.Clear(); _seats.Clear(); _drills.Clear(); _boxes.Clear(); _myCons.Clear(); _cons.Clear(); _bats.Clear(); _tanks.Clear(); _gens.Clear(); _engs.Clear(); _guns.Clear(); _inv.Clear();
-            _seat = _pit = null; int pitRank = 0; _drillsAll.Clear(); _ants.Clear(); _gyrosAll.Clear();
+            _seat = _pit = null; _rc = null; int pitRank = 0; _drillsAll.Clear(); _ants.Clear(); _gyrosAll.Clear();
             for (int i = 0; i < _tmp.Count; i++)
             {
                 var b = _tmp[i];
@@ -371,7 +492,10 @@ namespace ScriptingClass
                 {
                     _seats.Add(pit);
                     // One that works, on the grid of this block, the main one first.
-                    int rank = (pit.IsFunctional ? 4 : 0) + (pit.CubeGrid == Me.CubeGrid ? 2 : 0) + (pit.IsMainCockpit ? 1 : 0);
+                    // A Remote Control has no screens: a real seat goes before it.
+                    int rank = (pit is IMyRemoteControl ? 0 : 8) + (pit.IsFunctional ? 4 : 0) + (pit.CubeGrid == Me.CubeGrid ? 2 : 0) + (pit.IsMainCockpit ? 1 : 0);
+                    var rc = pit as IMyRemoteControl;
+                    if (rc != null && rc.IsFunctional && rc.CubeGrid == Me.CubeGrid && _rc == null) _rc = rc;
                     if (_seat == null || rank > pitRank) { _seat = pit; pitRank = rank; }
                 }
                 if (b is IMyThrust) _thr.Add((IMyThrust)b);
@@ -913,6 +1037,8 @@ namespace ScriptingClass
                 _dkAlong = Vector3D.Dot(d, _dkP.Forward); _dkSide = (d - _dkP.Forward * _dkAlong).Length();
                 inside = _dkAlong > -3 && _dkAlong < _dkLen && _dkSide < 10;
             }
+            // A new entry counts only with fresh news of the port: a base that flew away leaves no lane behind.
+            _dkInside = inside && (_dkLive || _dkInside);
             // Enters with leave: as things stood before a command of this run.
             if (!_docked && _dkWant && !_dkLeave && _dkGo && inside) _dkIn = true;
             if (_dkKey && hold && !_dkWant && !_dkIn) { _dkKey = false; _status = "dok: zmiana konektora, popros za " + (_dkHold - _time).ToString("0") + " s"; }
@@ -1188,7 +1314,7 @@ namespace ScriptingClass
             get
             {
                 if (_docked) return _auto && !_empty ? "ROZLADOWUJE" : "PODLACZONY";
-                return _throw ? "WYRZUCA KAMIEN" : _drillsOn > 0 ? "KOPIE" : _speed > 1 ? "LECI" : "STOI";
+                return _throw ? "WYRZUCA KAMIEN" : _drillsOn > 0 ? "KOPIE" : _fly ? "AUTOPILOT" : _speed > 1 ? "LECI" : "STOI";
             }
         }
 
@@ -1225,6 +1351,7 @@ namespace ScriptingClass
             _sb.Append("HydroSpaceMiner: ").Append(Title).Append('\n');
             if (warn.Length > 0) _sb.Append(warn).Append('\n');
             if (_status.Length > 0) _sb.Append(_status).Append('\n');
+            if (_fly && _flyRc != null && !_flyRc.Closed) _sb.Append("Autopilot: ").Append(_flyName).Append(", jeszcze ").Append(Whole(Vector3D.Distance(_flyRc.GetPosition(), _flyAt))).Append(" m (stop albo lec przerywa)\n");
             if (_fixText.Length > 0) _sb.Append(_fixText).Append('\n');   // near the top: the screen of the block cuts the end off
             if (_docked) _sb.Append(DockLine).Append('\n');
             if (DockBusy) _sb.Append(DockAskText).Append('\n');
