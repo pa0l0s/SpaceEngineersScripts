@@ -37,6 +37,8 @@ namespace ScriptingClass
                                                // blocks, there are more of them now (false). The same text as there
         const string IgnoreTag = "Ignore";     // blocks with this in the name are left alone
         const string LostChannel = "PaoloDrone.lost"; // a defence drone says here why it blows itself up (ReportChannel of src/AssaultDrone), "" = do not listen
+        const string SmallGridTag = "[SMALL]"; // a connector with this in the name is given to small grid ships only (a port in a niche where no large
+                                               // grid fits); a ship says what it is itself, with the current DockRadio.cs. "" = no such ports
         const int LostKeep = 4;                // that many of the last lost drones are shown
         const double LostShowSec = 3600;       // s a lost drone stays on the screen
         const double LostSameSec = 10;         // s: the drone says it twice; the same sender within this time counts once
@@ -233,11 +235,12 @@ namespace ScriptingClass
         bool DroneFits(IMyShipConnector c) { return DroneBad(c) == ""; }
 
         // What is wrong with the connector, "" = nothing, null = it is not for the drone at all.
-        bool _sm;                              // the ship that is looked at now has a small connector (Dock.Sm)
+        bool _sm, _sg;                         // the ship that is looked at now has a small connector (Dock.Sm), is a small grid (Dock.Sg)
+        bool SmallOnly(IMyShipConnector c) { return SmallGridTag.Length > 0 && c.CustomName.IndexOf(SmallGridTag, StringComparison.OrdinalIgnoreCase) >= 0; }
         string DroneBad(IMyShipConnector c)
         {
             if (c.Closed || !Ours(c) || c.CustomName.Contains(IgnoreTag)) return null;
-            if (c.CubeGrid.GridSizeEnum != MyCubeSize.Large || c.BlockDefinition.SubtypeId.EndsWith("Small") != _sm) return null;
+            if (c.CubeGrid.GridSizeEnum != MyCubeSize.Large || c.BlockDefinition.SubtypeId.EndsWith("Small") != _sm || !_sg && SmallOnly(c)) return null;
             if (c.CubeGrid != (_pit != null && !_pit.Closed ? _pit.CubeGrid : Me.CubeGrid)) return " jest na innym gridzie niz kokpit";
             return !c.IsFunctional ? " uszkodzony" : !c.IsWorking ? " wylaczony albo bez pradu" : c.ThrowOut ? " wyrzuca przedmioty" : "";
         }
@@ -369,9 +372,10 @@ namespace ScriptingClass
             _dkWork = false;
             for (int i = 0; i < _docks.Count; i++)
             {
+            public bool Sg;                    // a small grid: may get the ports with SmallGridTag
                 var s = _docks[i];
                 if (_time - s.Heard > 60) continue;
-                _sm = s.Sm;
+                _sm = s.Sm; _sg = s.Sg;
                 DockPick(s);
                 if (_time - s.Sent < (DockAsks(s) || DockWay(s) ? 0.1 : 1)) continue;
                 s.Sent = _time;
@@ -395,10 +399,10 @@ namespace ScriptingClass
                 bool sent = IGC.SendUnicastMessage(s.Src, (s.Drone ? DroneChannel : DockChannel) + ".port", PortMsg(s.P, DroneHull(s.P.CubeGrid, DockGrid(s.Con)), ok, works, s.Shut, s.B0, s.B1));
                 AtcTransmit(s.Con, sent, s.P, ok, works, s.No);
             }
-            _sm = false;
+            _sm = _sg = false;
         }
 
-        // f: 1 = wants to dock or leave, 2 = is in front of the port, 4 = has stood there, 16 = repairs this ship, 32 = its connector is a small one; 8 alone = known is one of the ports where it has stood.
+        // f: 1 = wants to dock or leave, 2 = is in front of the port, 4 = has stood there, 16 = repairs this ship, 32 = its connector is a small one, 64 = it is a small grid; 8 alone = known is one of the ports where it has stood.
         void DockHear(bool drone, long src, long con, long home, long known, int f, double half, double len)
         {
             bool mine = home == Me.EntityId;
@@ -429,7 +433,7 @@ namespace ScriptingClass
             if (mine && (f & 1) != 0 && s.P != null && s.P.EntityId == known) { if (_time - s.Ask > 5) s.Since = _time; s.Ask = _time; }
             else s.Ask = -1e9;
             AtcReceive(con, f, mine);
-            _sm = false;
+            _sm = _sg = false;
         }
 
         // Where it stands; otherwise the one it had, as long as no other ship took it; otherwise another free one.
@@ -452,7 +456,12 @@ namespace ScriptingClass
             }
             var c = _cons[s.Scan++];
             string no = DroneBad(c);
-            if (no == null) return;
+            if (no == null)
+            {
+                // Good for a small grid only: the screen says why this ship does not get it.
+                if (!_sg && SmallOnly(c)) { _sg = true; if (DroneBad(c) != null) s.WhyNew += ", " + c.CustomName + " tylko dla small grid"; _sg = false; }
+                return;
+            }
             double b0 = 0, b1;
             if (no.Length == 0 && DockTaken(c, s)) no = " zajety";
             if (no.Length == 0) { _dkWork = true; if (!DroneClear(c, out b0, out b1, s)) no = " ma zasloniety wylot " + Math.Max(0, b0).ToString("0") + " m od portu"; }
@@ -465,6 +474,7 @@ namespace ScriptingClass
         {
             if (c == s.P) return;
             s.P = c; s.Ask = s.Sent = s.Check = -1e9; s.Shut = false;            // it has to ask for the new one
+            s.Sg = _sg = (f & 64) != 0;
         }
 
         // Another ship stands there, or one that asks was first.

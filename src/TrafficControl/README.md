@@ -89,3 +89,4 @@ Baza podaje wolny port każdemu statkowi Twojemu albo z Twojej frakcji, którego
 - Port, który ma dron, nie jest dawany innym, dopóki baza słyszy drona. Dwa drony i koparka to trzy connectory.
 - Dokuje albo odlatuje jeden statek naraz, pozostałe czekają. Kto przez 2 min nie wejdzie w korytarz, traci kolej.
 - Linia `Port dla <statek>:` na panelu PB mówi, który port dostał i dlaczego czeka. `DockPort = false` wyłącza całość.
+- **Port tylko dla small grid:** dopisz `[SMALL]` do nazwy connectora (np. duży connector we wnęce, do której large grid się nie zmieści). Baza daje go tylko statkom small grid, large grid i drony spawające go pomijają i dostają pozostałe porty. Ekran pokazuje wtedy przy braku portu "tylko dla small grid". Statek mówi bazie, czym jest, dopiero z aktualnym `DockRadio.cs`: małe statki trzeba raz przekleić, ze starym skryptem takiego portu nie dostaną. Statek, który pilot sam zadokował w takim porcie, jest obsługiwany jak w każdym innym.

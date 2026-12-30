@@ -45,7 +45,7 @@ Zmieniaj tylko skrypt swojego statku. Baza (`src/TrafficControl/Program.cs`, met
 | Item1 | `EntityId` connectora statku, nigdy `0`. Bez sprawnego connectora nie pytaj: na `0` baza nie odpowiada |
 | Item2 | id bazy z ostatniej odpowiedzi, `0` = jeszcze nie znam |
 | Item3 | id portu z ostatniej odpowiedzi, `0` = nie znam. Gdy stoisz zadokowany: id connectora bazy (`OtherConnector.EntityId`) |
-| Item4 | flagi, suma: `1` chcę zadokować albo odlecieć, `2` jestem w korytarzu przed portem, `4` stałem już w porcie z Item3 i ustawię się z tym samym obrotem, `32` mam mały connector (patrz niżej) |
+| Item4 | flagi, suma: `1` chcę zadokować albo odlecieć, `2` jestem w korytarzu przed portem, `4` stałem już w porcie z Item3 i ustawię się z tym samym obrotem, `32` mam mały connector (patrz niżej), `64` jestem small grid |
 | Item5 | połowa szerokości statku w m, mierzona od osi connectora do najdalszego bloku na boki, przy dowolnym obrocie |
 | Item6 | długość statku w m, od czoła connectora do tyłu |
 
@@ -95,7 +95,7 @@ W korytarzu trzymaj się portu, do którego wchodzisz, nawet gdy przyjdzie id in
 
 ## Wymagania i pułapki
 
-- Pełnowymiarowy connector dostaje pełnowymiarowy port. Statek z małym connectorem (`ConnectorSmall` albo `SmallBlockInsetConnector`) wysyła flagę `32` i dostaje tylko małe porty bazy (`LargeBlockInsetConnectorSmall`); moduł `DockRadio.cs` robi to sam. Portów z `Ignore` w nazwie baza nie daje.
+- Pełnowymiarowy connector dostaje pełnowymiarowy port. Statek z małym connectorem (`ConnectorSmall` albo `SmallBlockInsetConnector`) wysyła flagę `32` i dostaje tylko małe porty bazy (`LargeBlockInsetConnectorSmall`); moduł `DockRadio.cs` robi to sam. Port z `[SMALL]` w nazwie (`SmallGridTag` w skrypcie bazy) dostaje tylko statek z flagą `64`, czyli small grid; `DockRadio.cs` wysyła ją sam, statek ze starszą wersją modułu takiego portu nie dostanie. Portów z `Ignore` w nazwie baza nie daje.
 - Mały port podaje się tak samo jak pełny: baza wysyła czoło bloku, a magnesy obu connectorów sięgają się ok. 13 cm przed zetknięciem czół (z modeli gry).
 - Antena włączona, `EnableBroadcasting = true`, zasięg 2000 m, ustawiane na starcie i przy Recompile.
 - Oba PB muszą mieć tego samego właściciela albo frakcję, inaczej gra nie dostarczy wiadomości.

@@ -140,3 +140,74 @@ public class GridsAndGuests
         Assert.Equal(World.IdOf(w.PortA), d.Last.Port);
     }
 }
+
+/// <summary>A connector with [SMALL] in its name: for small grid ships only (flag 64 of the question).</summary>
+public class SmallGridPorts
+{
+    static World Niche(out P niche)
+    {
+        var w = new World(ports: 1);
+        niche = w.Base.Connector("Port wneka [small]", new Vector3I(-5, 0, 0), Base6Directions.Direction.Left);
+        return w;
+    }
+
+    [Fact]
+    public void A_large_grid_never_gets_the_marked_port_and_the_screen_says_why()
+    {
+        P niche;
+        var w = Niche(out niche);
+        Ship guest = w.Ship("Gosc"), big = w.Ship("Koparka"), drone = w.Drone("Spawacz");
+        w.Dock(guest, w.PortA);         // the only other port is taken
+        big.Flags = 1; drone.Flags = 1;
+        w.Sec(30);
+        Assert.NotEmpty(big.Got);
+        Assert.All(big.Got, a => Assert.Equal(0, a.Port));
+        Assert.All(drone.Got, a => Assert.Equal(0, a.Port));
+        Assert.Contains("Port wneka [small] tylko dla small grid", w.Panel);
+        // Even when it names that port itself, in front of it.
+        big.Port = World.IdOf(niche); big.Home = w.Id; big.Flags = 3;
+        w.Sec(10);
+        Assert.All(big.Got, a => Assert.NotEqual(World.IdOf(niche), a.Port));
+    }
+
+    [Fact]
+    public void A_small_grid_gets_the_marked_port_and_the_other_ports_too()
+    {
+        P niche;
+        var w = Niche(out niche);
+        Ship a = w.Ship("Mysliwiec 1"), b = w.Ship("Mysliwiec 2");
+        a.Flags = 64 + 1;
+        Assert.True(w.Until(() => a.MayGo, 15), w.Panel);
+        b.Flags = 64 + 1; b.AskT = w.Time - 0.5;
+        w.Sec(10);
+        var ports = new[] { a.Last.Port, b.Last.Port }.OrderBy(x => x).ToArray();
+        Assert.Equal(new[] { World.IdOf(w.PortA), World.IdOf(niche) }.OrderBy(x => x).ToArray(), ports);
+    }
+
+    [Fact]
+    public void A_large_grid_takes_the_free_port_and_leaves_the_marked_one_to_the_small_grid()
+    {
+        P niche;
+        var w = Niche(out niche);
+        Ship big = w.Ship("Koparka"), small = w.Ship("Mysliwiec");
+        big.Flags = 0;
+        Assert.True(w.Until(() => big.Last != null && big.Last.Port != 0, 15));
+        Assert.Equal(World.IdOf(w.PortA), big.Last.Port);
+        w.Dock(big, w.PortA);
+        small.Flags = 64 + 1;
+        Assert.True(w.Until(() => small.MayGo, 15), w.Panel);
+        Assert.Equal(World.IdOf(niche), small.Last.Port);
+    }
+
+    [Fact]
+    public void A_large_grid_that_a_pilot_docked_in_the_marked_port_is_served_there()
+    {
+        P niche;
+        var w = Niche(out niche);
+        var big = w.Ship("Koparka");
+        w.Dock(big, niche);
+        big.Flags = 1;
+        Assert.True(w.Until(() => big.MayGo, 10), w.Panel);
+        Assert.Equal(World.IdOf(niche), big.Last.Port);
+    }
+}

@@ -25,6 +25,7 @@ namespace ScriptingClass
         double _dpT, _dpSentT = -1e9, _dpAskT = -1e9, _dpHeardT = -1e9;
         long _dpHome, _dpPort;                         // base and its connector, 0 = not known
         int _dpFlags = -1;
+        bool _dpSmallGrid;                             // a small grid: the base may give it a port that no large grid fits into
         bool _dpSmall;                                 // a small connector: the base gives it only its small ports
         double _dpHalf, _dpLen;
         MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>> _dpMsg;
@@ -47,6 +48,7 @@ namespace ScriptingClass
                 if (a.Radius < DockRadioRange) a.Radius = DockRadioRange;
             }
             if (con == null) return;
+            _dpSmallGrid = con.CubeGrid.GridSizeEnum == VRage.Game.MyCubeSize.Small;
             _dpSmall = con.BlockDefinition.SubtypeId.EndsWith("Small") || con.BlockDefinition.SubtypeId == "SmallBlockInsetConnector";     // the inset one of the small grid has the small magnet too
             // The box of the ship seen from the connector: width across its axis, length behind its face.
             Vector3D at = con.GetPosition(), f = con.WorldMatrix.Forward;
@@ -77,7 +79,7 @@ namespace ScriptingClass
             bool docked = _dpCon.Status == MyShipConnectorStatus.Connected && _dpCon.OtherConnector != null;
             // The base got a new programmable block, or it is another one: whoever hears it may answer.
             if (want && !lane && _dpT - Math.Max(_dpHeardT, _dpAskT) > 10) _dpHome = 0;
-            int flags = (want ? 1 : 0) + (lane ? 2 : 0) + (sameTurn ? 4 : 0) + (_dpSmall ? 32 : 0);
+            int flags = (want ? 1 : 0) + (lane ? 2 : 0) + (sameTurn ? 4 : 0) + (_dpSmall ? 32 : 0) + (_dpSmallGrid ? 64 : 0);
             if (flags == _dpFlags && _dpT - _dpSentT < (want || lane ? 1 : 4)) return;
             _dpFlags = flags; _dpSentT = _dpT;
             IGC.SendBroadcastMessage(DockRadioChannel + ".ask", new MyTuple<long, long, long, int, double, double>(
