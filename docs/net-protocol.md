@@ -25,7 +25,7 @@ Tag `SWFNet`, dane `MyTuple<long, long, string, string>`:
 | Kto | Rodzaj | Treść | Kiedy |
 |---|---|---|---|
 | statek do wszystkich | `NAPRAWA` | `poz`, `promien` (m), `bloki` (ile) | co 10 s, dopóki nie ma drona; potem co 30 s z `ma=1`, żeby znać pozostałe drony |
-| dron do statku | `MOGE` | `daleko` (m), `wlasciciel` (`OwnerId` PB drona), `gotowy` (1 = może lecieć teraz, 0 = ładuje się albo zajęty) | każdy dron na dyżurze |
+| dron do statku | `MOGE` | `daleko` (m), `wlasciciel` (`OwnerId` PB drona), `gotowy` (1 = może lecieć teraz, 0 = ładuje się albo zajęty), `port` (1 = umie naprawić statek zadokowany do swojej bazy) | każdy dron na dyżurze |
 | dron do statku | `NIE` | `powod` (tekst na panel, np. "za blisko bazy drona, odlec 47 m") | dron na dyżurze, który nie może przylecieć w to miejsce; statek nie liczy go jako chętnego |
 | statek do drona | `BIERZ` | - | po 3 s, do najbliższego gotowego, który pasuje (`_nhFits`); powtarza co 2 s do `LECE` i odpowiada nim na każde `LECE` |
 | dron do statku | `LECE` | - | od razu po `BIERZ`, potem co 5 s aż do końca |
@@ -34,7 +34,9 @@ Tag `SWFNet`, dane `MyTuple<long, long, string, string>`:
 - Dron pracuje dla jednego statku. Pozostałe drony czekają na inne prośby.
 - `ma=1` nie liczy się jako czekająca prośba.
 - Dron, który buduje, dolicza sobie 1000 m: pierwszeństwo ma ten bez pracy.
-- Kolejność drona: własna baza, potem najbliższy statek, najdalej 2 km od bazy.
+- Kolejność drona: własna baza, potem najbliższy statek, najdalej 10 km od bazy.
+- **Przelot:** dopóki dron leci do statku poza zasięgiem swojej anteny, cisza się nie liczy. 60 s biegnie, odkąd wleci w zasięg.
+- **Nowy PB na tym samym statku:** gdy dotychczasowy milczy 10 s, a z tego samego miejsca woła inny, dron odpowiada mu `MOGE` i po `BIERZ` pracuje dalej dla niego.
 - Wybrany dron nie odpowie w 10 s: statek pyta od nowa i pomija go przez 60 s.
 - 60 s ciszy zrywa umowę po obu stronach.
 - Po Recompile statku dron, który dalej mówi `LECE`, zostaje. Przez pierwsze 30 s także wtedy, gdy statek nie zna jeszcze swoich uszkodzeń.
@@ -88,7 +90,7 @@ Sprawdzone w symulatorze, w grze jeszcze nie. Wyłącznik w dronie: `HelpOthers`
 - **Kanały:** prośba i umowa na `SWFNet` jak wyżej. Po umowie ramki idą tylko do wybranego drona, tag `SWFNet.praca`: położenie siatki, środek i promień statku razem z tym, co do niego zadokowane, prędkość, obrót, zgoda i ten sam tekst `W1|...`, który dostaje dron od bazy. Dron odpowiada rodzajem `SPAW` (`blok`, `co`, `nr`). Statek nie musi znać `DroneChannel`; tego kanału używają dalej baza i jej drony.
 - **Statek ma stać:** poniżej 0,5 m/s i prawie bez obrotu (dron wlatuje poniżej 0,005 rad/s, odlatuje powyżej 0,02 rad/s). Pilot może siedzieć, byle nie sterował. Wolno stojący statek musi mieć włączone silniki z tłumieniem i gyro. Wiertła mają być wyłączone.
 - **Ruchome części** (rotor, tłok, zawias) są przeszkodą całym swoim pudełkiem i dron ich nie naprawia. Tylko duża siatka.
-- **Gdzie:** najdalej 2 km od bazy drona. Od kuli statku do kuli bazy musi być co najmniej 20 m, od stacji budowy trochę więcej; bliżej dron odpowiada `NIE` i ile metrów odlecieć. Statku zadokowanego do bazy drona jeszcze nie naprawia.
+- **Gdzie:** najdalej 10 km od bazy drona (`WorkRange` w skrypcie drona). Dalej niż 2 km wezwanie dojdzie tylko wtedy, gdy antena statku sięga bazy. Od kuli statku do kuli bazy musi być co najmniej 20 m, od stacji budowy trochę więcej; bliżej dron odpowiada `NIE` i ile metrów odlecieć. Statek zadokowany do bazy drona naprawia sama baza (`src/TrafficControl`), na jego wezwanie dron odpowiada `NIE`.
 - **Własna baza ma pierwszeństwo:** gdy ona wzywa, dron kończy zaczęty blok i wysyła `KONIEC`. Do obcego statku wraca potem sam.
 - **Antena:** dopóki statek potrzebuje drona, moduł ustawia jej zasięg 2000 m (`HelpRange`), potem przywraca poprzedni. W tym czasie statek jest widoczny dla wszystkich w tym zasięgu. `Ignore` w nazwie anteny wyłącza to.
 - **Silnik od strony dyszy:** tylko gdy nie ma innego dojścia i statek nie jest w grawitacji. Moduł sam wyłącza ten silnik i sąsiednie dmuchające w tę samą stronę (znacznik `[SWFNet off]` w Custom Data), a włącza je 20 s po pracy. Skrypt statku nie może ich w tym czasie włączać. Baza (StartShip) tego nie ma.
@@ -104,7 +106,7 @@ Od statku do wybranego drona, `IGC.SendUnicastMessage(dron, "SWFNet.praca", dane
 | Pole | Znaczenie |
 |---|---|
 | Item1 | `WorldMatrix` naprawianej siatki |
-| Item2 | tekst `W1\|...`, taki sam jak z bazy; pole 9 = id PB drona, pole 10 = id PB statku |
+| Item2 | tekst `W1\|...`, taki sam jak z bazy; pole 9 = id PB drona, pole 10 = id PB statku, pole 11 = właściciel bloku, pole 12 = id siatki, której dotyczą kratki. Gdy id się zmieni, a dron jest jeszcze przy bloku, wychodzi według osi poprzedniej siatki |
 | Item3.Item1, Item2 | środek i promień (m) kuli wokół statku i wszystkiego, co do niego zadokowane |
 | Item3.Item3 | prędkość tego środka, m/s |
 | Item3.Item4 | prędkość kątowa, rad/s |

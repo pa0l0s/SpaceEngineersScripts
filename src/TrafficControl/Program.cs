@@ -26,6 +26,7 @@ namespace ScriptingClass
         // ------- CONFIG -------
         static readonly bool DronePort = true; // welder drone: gets a free connector; Ignore in the name keeps a connector out
         const string DroneChannel = "PaoloWelder";   // the same text as Channel in the script of the drone
+        static readonly bool RepairDocked = true; // the drone repairs damaged blocks of large ships docked here too; Ignore in the name of the ship's connector keeps the ship out
         static readonly bool DockPort = true;  // other ships: each one that asks on DockChannel gets a free connector too (docs/dock-protocol.md)
         const string DockChannel = "PaoloDock"; // a line DockChannel=name in Custom Data of this block goes before it: each base its own channel,
                                                // and a new version of the script does not change it. The ships get the same line
@@ -84,6 +85,8 @@ namespace ScriptingClass
         }
 
         string _dkCh = DockChannel;            // the channel of the ports now
+        // The ports of the welder drones: the same line counts, on a channel of their own. Repairs (.fix, .fixed) stay on DroneChannel for all.
+        string DronePortCh { get { return _dkCh == DockChannel ? DroneChannel : DroneChannel + "." + _dkCh; } }
 
         void Refresh()
         {
@@ -93,6 +96,7 @@ namespace ScriptingClass
             {
                 _dkCh = ch;
                 if (_dkIn != null) { IGC.DisableBroadcastListener(_dkIn); _dkIn = null; }
+                if (_drIn != null) { IGC.DisableBroadcastListener(_drIn); _drIn = null; }
             }
             _ctrl.Clear(); _cons.Clear(); _moves.Clear(); _defs.Clear(); _mech.Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
@@ -298,17 +302,63 @@ namespace ScriptingClass
             for (int i = 0; i < _docks.Count; i++) if (_docks[i].Drone && (_fxWho == 0 || _docks[i].Src == _fxWho) && IsPart(o, DockGrid(_docks[i].Con))) return true;
             return false;
         }
+        // A welder drone may leave its port at any time.
+        bool FixAlien(IMyCubeGrid o)
+        {
+            for (int i = 0; i < _docks.Count; i++) if (_docks[i].Drone && IsPart(o, DockGrid(_docks[i].Con))) return true;
+            return false;
+        }
+        // Is there a drone that can work on a docked ship?
+        bool FixAble() { foreach (var c in _nhOffer.Values) if (c.Docked && _netT - c.T < 60) return true; return false; }
+
+        string FixAltWait { get { return _fxAlt.G != null && !FixAble() ? "czeka na drona z nowym skryptem" : "czeka na drona wlasciciela"; } }
+
+        // The ships docked here now. Not a station, not a drone, not one with Ignore in the name of its connector, and not one that looks after itself.
+        bool _fxHears; double _fxShipsT = -1e9;
+        void FixDocked()
+        {
+            if (!_fxHears) { _fxHears = true; if (RepairDocked) _netOn += FixCalls; }
+            if (!RepairDocked || _time - _fxShipsT < 0.5) return;
+            _fxShipsT = _time; _fxShips.Clear();
+            for (int i = 0; i < _cons.Count; i++)
+            {
+                var o = _cons[i].Closed || _cons[i].Status != Locked ? null : _cons[i].OtherConnector;
+                if (o == null || o.IsSameConstructAs(Me) || o.CubeGrid.IsStatic || o.CubeGrid.GridSizeEnum != VRage.Game.MyCubeSize.Large || o.CustomName.Contains(IgnoreTag) || FixAlien(o.CubeGrid)) continue;
+                bool self = false;
+                foreach (var c in _fxCalls)
+                {
+                    if (_time - c.Value.Last > 45 || c.Value.Has < _time - 90 && _time - c.Value.First > 45) continue;
+                    var b = GridTerminalSystem.GetBlockWithId(c.Key);
+                    if (b != null && b.CubeGrid != null && b.CubeGrid.IsSameConstructAs(o.CubeGrid)) self = true;
+                }
+                if (!self) _fxShips.Add(o.CubeGrid);
+            }
+        }
+
+        // A docked ship may have a drone of its own (its calls say so, half a minute after the first one): two drones at one block would collide.
+        class FxCall { public double First, Last, Has = -1e9; }
+        readonly Dictionary<long, FxCall> _fxCalls = new Dictionary<long, FxCall>();
+        void FixCalls(NetMsg m)
+        {
+            if (!m.All || m.Kind != "NAPRAWA") return;
+            FxCall c;
+            if (!_fxCalls.TryGetValue(m.From, out c)) { if (_fxCalls.Count > 20) _fxCalls.Clear(); _fxCalls[m.From] = c = new FxCall { First = _time, Last = _time }; }
+            if (_time - c.Last > 45) c.First = _time;
+            c.Last = _time;
+            if (m.Get("ma") == "1") c.Has = _time;
+        }
+
         const string FixWait = "czeka na drona (komenda start w dronie)";
         bool FixNozzle { get { return false; } }   // switching thrusters off for the drone is in ServiceGuest.cs only
         string FixBusy() { return PilotInput() ? "sterujesz statkiem" : Fleeing() ? "leci blok AI" : FixGuest() ? "przepuszczam statek do portu" : ""; }
 
-        // The drone holds the turn of the port while it repairs. After 3 min another ship may dock or leave first.
+        // The drone holds the turn of the port while it repairs. After 3 min another ship may dock or leave first; the one it works on may leave at once.
         bool FixGuest()
         {
             for (int i = 0; i < _docks.Count; i++)
             {
                 var s = _docks[i];
-                if (!s.Drone && DockAsks(s) && (s.No == OtherDocks && _time - s.Since > RepairWaitSec || _turn == s.Con)) return true;
+                if (!s.Drone && DockAsks(s) && (s.No == OtherDocks && (_time - s.Since > RepairWaitSec || _fxJob != null && _fxJob.G != null && IsPart(_fxJob.G, DockGrid(s.Con))) || _turn == s.Con)) return true;
             }
             return false;
         }
@@ -374,7 +424,7 @@ namespace ScriptingClass
         void DockTick()
         {
             if (DockPort && _dkIn == null) _dkIn = IGC.RegisterBroadcastListener(_dkCh + ".ask");
-            if (DronePort && _drIn == null) _drIn = IGC.RegisterBroadcastListener(DroneChannel + ".dron");
+            if (DronePort && _drIn == null) _drIn = IGC.RegisterBroadcastListener(DronePortCh + ".dron");
             while (_dkIn != null && _dkIn.HasPendingMessage)
             {
                 // Its connector, its base (0 = unknown), the port it knows, flags, half width, length.
@@ -401,7 +451,7 @@ namespace ScriptingClass
                 DockPick(s);
                 if (_time - s.Sent < (DockAsks(s) || DockWay(s) ? 0.1 : 1)) continue;
                 s.Sent = _time;
-                if (s.P == null || s.P.Closed) { AtcTransmit(s.Con, IGC.SendUnicastMessage(s.Src, (s.Drone ? DroneChannel : _dkCh) + ".port", NoPort()), null, false, false, "brak portu" + s.Why); continue; }
+                if (s.P == null || s.P.Closed) { AtcTransmit(s.Con, IGC.SendUnicastMessage(s.Src, (s.Drone ? DronePortCh : _dkCh) + ".port", NoPort()), null, false, false, "brak portu" + s.Why); continue; }
                 bool docked = DroneHost(s.Con) != null, works = s.P.IsWorking && (docked || DroneFits(s.P) && !DockTaken(s.P, s)), ok = false;
                 s.No = !DockAsks(s) ? "" : BaseNo(s.P);
                 if (DockFix(s))
@@ -418,7 +468,7 @@ namespace ScriptingClass
                     else if (!DockTurn(s.Con, DockWay(s))) s.No = OtherDocks;
                     else ok = true;
                 }
-                bool sent = IGC.SendUnicastMessage(s.Src, (s.Drone ? DroneChannel : _dkCh) + ".port", PortMsg(s.P, DroneHull(s.P.CubeGrid, DockGrid(s.Con)), ok, works, s.Shut, s.B0, s.B1));
+                bool sent = IGC.SendUnicastMessage(s.Src, (s.Drone ? DronePortCh : _dkCh) + ".port", PortMsg(s.P, DroneHull(s.P.CubeGrid, DockGrid(s.Con)), ok, works, s.Shut, s.B0, s.B1));
                 AtcTransmit(s.Con, sent, s.P, ok, works, s.No);
             }
             _sm = _sg = false;
@@ -554,7 +604,7 @@ namespace ScriptingClass
                 else if (s.P == null || s.P.Closed) t += "brak wolnego" + s.Why;
                 else t += s.P.CustomName + (DroneHost(s.Con) != null ? ", w porcie" : s.Shut ? ", WYLOT ZASLONIETY" + s.Why : "") + (DockFix(s) ? s.No.Length > 0 ? ", naprawa czeka: " + s.No : ", naprawia statek" : !DockAsks(s) ? "" : s.No.Length > 0 ? ", czeka: " + s.No : ", ma zgode");
             }
-            if (DronePort && !drone) t += (t.Length > 0 ? "\n" : "") + "Port drona: nie slysze drona na " + DroneChannel + ": sprawdz, czy ma nowy skrypt, dziala, ma antene i tego samego wlasciciela";
+            if (DronePort && !drone) t += (t.Length > 0 ? "\n" : "") + "Port drona: nie slysze drona na " + DronePortCh + ": sprawdz, czy ma te sama linie DockChannel w Custom Data, nowy skrypt, dziala, ma antene i tego samego wlasciciela";
             return t;
         }
 

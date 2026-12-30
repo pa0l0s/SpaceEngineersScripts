@@ -315,16 +315,84 @@ public class Repairs
         Assert.Equal(Prog.TestRepairAsk, w.Until(() => Said(w, "NAPRAWA").Count > 0, Prog.TestRepairScanSec + 25));
     }
 
+    // A docked large ship with a damaged battery at its far side.
+    static Ship Hurt(World w, out P bat)
+    {
+        var s = w.Ship("Koparka");
+        bat = s.Hull.Add<IMyBatteryBlock>("Bateria koparki", "Position", new Vector3I(0, 0, 3));
+        w.Hurt(bat, 0.5);
+        w.Dock(s, w.PortA);
+        return s;
+    }
+
+    static string[] Frame(World w) { return ((MyTuple<MatrixD, string>)w.Out(Prog.TestDroneChannel + ".fix").Last().Data).Item2.Split('|'); }
+
+    static void Offer(World w, Ship d, bool docked) { w.Tell(d, Net, new MyTuple<long, long, string, string>(d.Pb, w.Id, "MOGE", "daleko=50;wlasciciel=1;gotowy=1" + (docked ? ";port=1" : ""))); }
+
     [Fact]
-    public void A_damaged_block_of_a_docked_ship_is_not_the_business_of_the_base()
+    public void A_damaged_block_of_a_docked_ship_goes_to_a_drone_that_can_do_it()
+    {
+        if (!Prog.TestRepairAsk) return;
+        var w = new World();
+        P bat;
+        var s = Hurt(w, out bat);
+        var d = w.Drone("Spawacz");
+        Assert.True(w.Until(() => Calls(w).Count > 0, 40), "no call\n" + w.Panel);
+        // An older script does not know that the grid of the frames may change: it does not get the job.
+        for (int i = 0; i < 6; i++) { Offer(w, d, false); w.Sec(5); }
+        Assert.Equal(0, Takes(d));
+        Assert.Contains("nowym skryptem", w.Panel);
+        Assert.True(w.Until(() => { Offer(w, d, true); return Takes(d) > 0; }, 60), "not taken\n" + w.Panel);
+        w.Sec(3);
+        var f = Frame(w);
+        Assert.Equal(World.IdOf(s.Hull.Grid).ToString(), f[12]);
+        Assert.Contains("Koparka", f[7]);
+        // It leaves: its block is no job any more, and the frame speaks of the base again.
+        w.Undock(s);
+        w.Sec(5);
+        Assert.Equal(World.IdOf(w.Base.Grid).ToString(), Frame(w)[12]);
+        Assert.DoesNotContain("Koparka", Frame(w)[7]);
+    }
+
+    [Fact]
+    public void Ignore_in_the_name_of_its_connector_keeps_a_docked_ship_out()
     {
         var w = new World();
-        var s = w.Ship("Koparka");
-        var bat = s.Hull.Add<IMyBatteryBlock>("Bateria koparki");
-        s.World.Hurt(bat, 0.5);
-        w.Dock(s, w.PortA);
+        P bat;
+        var s = Hurt(w, out bat);
+        s.Con.V["CustomName"] = "Connector " + Prog.TestIgnore;
         w.Sec(90);
         Assert.Empty(Said(w, "NAPRAWA"));
+    }
+
+    [Fact]
+    public void A_docked_ship_with_a_drone_of_its_own_is_left_alone()
+    {
+        if (!Prog.TestRepairAsk) return;
+        var w = new World();
+        P bat;
+        var s = Hurt(w, out bat);
+        w.Undock(s);
+        var pb = s.Hull.Add<IMyProgrammableBlock>("PB koparki");
+        long id = World.IdOf(pb);
+        // Its calls say that it has one (ma=1): the base asks for nobody.
+        for (int i = 0; i < 12; i++) { if (i == 1) w.Dock(s, w.PortA); w.Say(id, Net, new MyTuple<long, long, string, string>(id, 0, "NAPRAWA", "poz=0,0,0;promien=20;bloki=1;dla=0" + (i > 0 ? ";ma=1" : ""))); w.Sec(10); }
+        Assert.Empty(Said(w, "NAPRAWA"));
+        // It calls no more and is still damaged: now it is the business of the base.
+        Assert.True(w.Until(() => Calls(w).Count > 0, 120), "no call\n" + w.Panel);
+    }
+
+    [Fact]
+    public void A_block_of_the_base_comes_before_one_of_a_docked_ship()
+    {
+        if (!Prog.TestRepairAsk) return;
+        var w = new World();
+        P bat;
+        Hurt(w, out bat);
+        w.Hurt(w.Base.Add<IMyCargoContainer>("Skrzynia bazy", "Position", new Vector3I(0, -4, 0)), 0.9);
+        w.Sec(5);
+        Assert.True(w.Until(() => Frame(w)[7].Contains("Skrzynia bazy"), 60), w.Panel);
+        Assert.Equal(World.IdOf(w.Base.Grid).ToString(), Frame(w)[12]);
     }
 }
 
@@ -426,5 +494,54 @@ public class LaserBaseEnd
         w.Sec(30);
         Assert.Equal(Prog.TestRepairAsk, w.Out(Prog.TestDroneChannel + ".fix").Count > 0);
         Assert.DoesNotContain(w.Out(Net), m => m.Data is MyTuple<long, long, string, string> && ((MyTuple<long, long, string, string>)m.Data).Item3 == "NAPRAWA");
+    }
+}
+
+/// <summary>DockChannel=name in Custom Data of the base counts for the ports of the welder drones too, not for the repairs.</summary>
+public class DroneChannelFromCustomData
+{
+    static void Ask(World w, Ship d, string channel, double sec) { for (int i = 0; i < sec; i++) { w.Say(d, channel + ".dron", new MyTuple<long, long, long, int>(d.ConId, 0, 0, 1)); w.Sec(1); } }
+
+    [Fact]
+    public void Only_a_drone_with_the_same_line_gets_a_port()
+    {
+        var w = new World();
+        w.Pb.V["CustomData"] = "DockChannel=Zbig";
+        w.Sec(Prog.TestRefreshSec + 2);
+        Ship mine = w.Drone("Spawacz Zbiga"), other = w.Drone("Spawacz obcy");
+        Ask(w, other, Prog.TestDroneChannel, 5);
+        Assert.DoesNotContain(other.Inbox, m => m.Tag.EndsWith(".port"));
+        Assert.Contains("nie slysze drona na " + Prog.TestDroneChannel + ".Zbig", w.Panel);
+        Ask(w, mine, Prog.TestDroneChannel + ".Zbig", 5);
+        Assert.Contains(mine.Inbox, m => m.Tag == Prog.TestDroneChannel + ".Zbig.port");
+        Assert.DoesNotContain(mine.Inbox, m => m.Tag == Prog.TestDroneChannel + ".port");
+    }
+
+    [Fact]
+    public void The_default_name_written_out_is_the_same_as_no_line_and_a_change_is_seen_while_it_runs()
+    {
+        var w = new World();
+        w.Pb.V["CustomData"] = "DockChannel=" + Prog.TestDockChannel;
+        w.Sec(Prog.TestRefreshSec + 2);
+        var d = w.Drone("Spawacz");
+        Ask(w, d, Prog.TestDroneChannel, 3);
+        Assert.Contains(d.Inbox, m => m.Tag == Prog.TestDroneChannel + ".port");
+        w.Pb.V["CustomData"] = "DockChannel=Zbig";
+        w.Sec(Prog.TestRefreshSec + 2);
+        var e = w.Drone("Spawacz 2");
+        Ask(w, e, Prog.TestDroneChannel, 3);
+        Assert.DoesNotContain(e.Inbox, m => m.Tag.EndsWith(".port"));
+        Ask(w, e, Prog.TestDroneChannel + ".Zbig", 3);
+        Assert.Contains(e.Inbox, m => m.Tag == Prog.TestDroneChannel + ".Zbig.port");
+    }
+
+    [Fact]
+    public void The_repairs_stay_on_the_common_channel()
+    {
+        var w = new World();
+        w.Pb.V["CustomData"] = "DockChannel=Zbig";
+        w.Sec(Prog.TestRefreshSec + 10);
+        Assert.NotEmpty(w.Out(Prog.TestDroneChannel + ".fix"));
+        Assert.Empty(w.Out(Prog.TestDroneChannel + ".Zbig.fix"));
     }
 }

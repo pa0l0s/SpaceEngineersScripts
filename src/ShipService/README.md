@@ -13,7 +13,7 @@ Nic nie trzeba ustawiać. Po przebudowie statku kliknij Recompile.
 
 - duża siatka, kokpit albo Remote Control i antena,
 - stoi w miejscu: silniki i tłumienie włączone, nikt nie steruje,
-- wolny, niezadokowany, do 2 km od bazy drona i nie tuż przy niej,
+- wolny, niezadokowany, do 10 km od bazy drona i nie tuż przy niej (dalej niż 2 km ustaw antenie statku zasięg do samej bazy),
 - dron na dyżurze (komenda `start` w jego PB). Części bierze ze swojej bazy.
 
 ## Co warto wiedzieć

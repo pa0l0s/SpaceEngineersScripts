@@ -405,6 +405,7 @@ public class World
         var igc = Igc();
         var terminal = new P(typeof(IMyGridTerminalSystem));
         terminal.F["GetBlocksOfType"] = a => { Collect(Seen(), (IList)a[0], (Delegate)a[1]); return null; };
+        terminal.F["GetBlockWithId"] = a => { var l = new List<IMyTerminalBlock>(); Collect(Seen(), l, null); return l.FirstOrDefault(b => b.EntityId == (long)a[0]); };
         terminal.F["GetBlocks"] = a => { Collect(Seen(), (IList)a[0], null); return null; };
         // The game fills these before the constructor of the script runs: so do we.
         var parts = new Dictionary<Type, object>

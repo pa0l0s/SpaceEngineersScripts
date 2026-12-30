@@ -19,6 +19,8 @@ namespace ScriptingClass
         /// Copy code from here
         // ------- CONFIG -------
         const string Channel = "PaoloWelder";  // the same text in all scripts of the drone; change it on a public server
+        const string DockChannel = "PaoloDock"; // the same text as in the script of the base. A line DockChannel=name in Custom Data of this block goes
+                                               // before it: the drone then docks only at the base with that line. Repairs and building do not look at it
 
         // Everybody within these ranges sees the drone. All of it is set on every start and recompile.
         const float AntennaRange = 2000;       // m, at most: it sends only as far as it has to, in the port not at all
@@ -46,6 +48,8 @@ namespace ScriptingClass
         static readonly bool UseSensor = true; // flies round everything its sensor sees; the script sets the sensor. "Ignore" in its name = left alone
         const double SensorGap = 2;            // m kept free around it, on top of the size of the drone
         static readonly bool HelpOthers = true; // repairs other ships of the faction too, within WorkRange of its base; the base comes first
+        const double WorkRange = 10000;        // m from its base: ships farther away are not helped. A call from there comes only when the antenna of that ship reaches the base
+        const double FarCharge = 0.90;         // battery level needed to go to a ship beyond the reach of its own antenna
         static readonly bool OrderParts = true; // orders missing components from the assemblers of the mother ship
         const double WorkCharge = 0.60;        // battery level needed to go to work
         const double WeldGap = 0.5;            // m between the tip of the welder and the block
@@ -124,6 +128,14 @@ namespace ScriptingClass
             string other = hash >= 0 ? old.Substring(hash + 1) : "";
             var a = (hash >= 0 ? old.Substring(0, hash) : old).Split('|');
             int.TryParse(a[0], out s);
+            string dock = "";
+            foreach (var l in (Me.CustomData ?? "").Split('\n'))
+            {
+                string t = l.Trim(); int e = t.IndexOf('=');
+                if (e > 0 && string.Equals(t.Substring(0, e).Trim(), "DockChannel", StringComparison.OrdinalIgnoreCase)) dock = t.Substring(e + 1).Trim();
+                if (dock.Length > 0) break;
+            }
+            if (dock.Length > 0 && dock != DockChannel) _portCh = Channel + "." + dock;
             _inJob = IGC.RegisterBroadcastListener(Channel + ".job");
             _inFix = IGC.RegisterBroadcastListener(Channel + ".fix");
             _serial = (int)(DateTime.Now.Ticks % 1000000007);      // not the number of a report from before the reload
@@ -156,7 +168,7 @@ namespace ScriptingClass
             else Enter(St.Idle);
             _was = Attached;
             OpenLog();
-            Log("--- start skryptu, zapisany stan " + a[0] + (alien ? "pominiety, jest z innego drona (blueprint)" : ""));
+            Log("--- start skryptu, zapisany stan " + a[0] + (alien ? "pominiety, jest z innego drona (blueprint)" : "") + ", port na " + _portCh);
             if (alien) Save();
             Runtime.UpdateFrequency = UpdateFrequency.Update10;
         }
@@ -194,6 +206,10 @@ namespace ScriptingClass
                 else if (b is IMyBatteryBlock || b is IMyReactor) ((IMyFunctionalBlock)b).Enabled = true;
             }
             for (int i = 0; i < _ants.Count; i++) { _ants[i].Enabled = true; _ants[i].EnableBroadcasting = !Attached; _ants[i].Radius = AntennaRange; }
+            // The block may allow less than the setting.
+            _reach = 0;
+            for (int i = 0; i < _ants.Count; i++) _reach = Math.Max(_reach, _ants[i].Radius);
+            if (_reach < 100) _reach = AntennaRange;
             if (Ok(_rc)) _rc.SetAutoPilotEnabled(false);
             for (int i = 0; i < _beacons.Count; i++)
             {
@@ -256,11 +272,11 @@ namespace ScriptingClass
             {
                 _askT = _t; _toldSt = _st;
                 long here = Mate(), port = here != 0 ? here : _portId != 0 ? _portId : _been;      // after a reload it knows only the old one
-                IGC.SendBroadcastMessage(Channel + ".dron", new MyTuple<long, long, long, int>(_con.EntityId,
+                IGC.SendBroadcastMessage(_portCh + ".dron", new MyTuple<long, long, long, int>(_con.EntityId,
                     here != 0 && here != _portId ? -1 : Lone ? 0 : _pair, port, (ask ? 1 : 0) + (way ? 2 : 0) + (fixing ? 16 : 0) + (here == 0 && port != 0 && _seats.ContainsKey(port) ? 4 : 0)));
                 // One by one the ports where it has stood: the base may give it any of them.
                 if (_seats.Count > 0 && !way && (here == 0 || here == _portId))
-                    IGC.SendBroadcastMessage(Channel + ".dron", new MyTuple<long, long, long, int>(_con.EntityId, _pair, SeatNo(_tellSeat++ % _seats.Count), 8));
+                    IGC.SendBroadcastMessage(_portCh + ".dron", new MyTuple<long, long, long, int>(_con.EntityId, _pair, SeatNo(_tellSeat++ % _seats.Count), 8));
             }
             if (sec) { Tell(); Light(Feel()); }
             Echo(_panel);                // every run: the game clears the panel before each one
@@ -310,7 +326,8 @@ namespace ScriptingClass
             if (!Flying) _flyT = _t;
             _look = s == St.Home;
             _lane = _look && (_lane || _st == St.Undock || _st == St.Dock);      // until a message tells where it really is
-            _oddT = -1;
+            _oddT = -1; _tripT = 0;
+            if (s == St.Undock) _did = false;
             _st = s; _stT = _t; _back = false; _missT = 0; _magT = -1; _stallT = _offT = 0; _bestD = 99; _lined = false; _dbg = "";
             if (s != St.Docked) _wantOut = false;
             if (Ok(_con) && _con.ThrowOut) _con.ThrowOut = false;
@@ -389,6 +406,8 @@ namespace ScriptingClass
         // Only PBs of the same owner or faction can answer: the game delivers no radio of strangers.
         bool Lone { get { return !Attached && (_pair == 0 && !_lane && _st != St.Dock && _st != St.Undock || _st == St.Home && !_lane && !_went && _t - _portT > 10 && _t - _homeT > 10); } }
 
+        string _portCh = Channel;              // the channel of the port: with a line DockChannel its name is added
+
         void Listen()
         {
             // In the port only the ship it is docked to counts, and the drone remembers that base.
@@ -397,7 +416,7 @@ namespace ScriptingClass
             while (_inPort.HasPendingMessage)
             {
                 var m = _inPort.AcceptMessage();
-                if (NetHear(m) || TakeOther(m) || m.Tag != Channel + ".port") continue;
+                if (NetHear(m) || TakeOther(m) || m.Tag != _portCh + ".port") continue;
                 if (!(m.Data is MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>)) { _hint = "odebrane dane sa w innym formacie, skrypt nadawcy jest z innej wersji"; _hintT = _t; continue; }
                 var d = (MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>)m.Data;
                 long id = d.Item6.Item3;
@@ -543,6 +562,7 @@ namespace ScriptingClass
             for (int i = 0; i < _bats.Count; i++)
                 if (Ok(_bats[i]) && _bats[i].Enabled) { now += _bats[i].CurrentStoredPower; max += _bats[i].MaxStoredPower; _power += _bats[i].MaxOutput; double io = _bats[i].CurrentInput - _bats[i].CurrentOutput; _net += io > 0 ? io * 0.8 : io; }    // a battery stores 80% of what it takes
             _charge = max > 0 ? now / max : 0;
+            if (!Flying || _outC <= 0) { _outT = _t; _outC = _charge; }
             if (Ok(_rc) && _massT <= 0) _mass = Math.Max(1, _rc.CalculateShipMass().PhysicalMass);
             if (Mate() == 0 && _massT <= 0) { if (Ok(_rc)) _solo = _mass; else _mass = _solo; }
             if (_st == St.Docked) Charge();
@@ -623,8 +643,15 @@ namespace ScriptingClass
             }
             if ((_st == St.Home || _halt) && _charge < SosCharge) { _why = "malo pradu, zabierz mnie"; Enter(St.Dead); return; }
             if (_st != St.Wait && _st != St.Build) return;
-            string home = _charge < HomeCharge ? "malo pradu" : _thrOk < _thrAtStart ? "uszkodzony silnik" : null;
-            if (home == null && _st == St.Build) home = !Welder() ? "uszkodzona spawarka" : _t - Math.Max(_jobT, 0) > 20 ? _fix ? "nie slysze statku do naprawy" : "nie slysze stacji budowy" : null;
+            bool weak = _charge < HomeCharge || _charge - BackCharge < SosCharge + 0.1;
+            // Not one block done there: the way is too long for these batteries, it does not try that again.
+            if (weak && _fix && _away && !_did && _home.Length == 0 && Vector3D.Distance(_other.Hull, _hull) > _reach)
+            {
+                _noFar = Math.Min(_noFar, 0.95 * Vector3D.Distance(_other.Hull, _hull));
+                Log("ZA DALEKO na baterie: " + Km(_noFar)); WorkEnd("za daleko na baterie drona");
+            }
+            string home = weak ? "malo pradu" : _thrOk < _thrAtStart ? "uszkodzony silnik" : null;
+            if (home == null && _st == St.Build) home = !Welder() ? "uszkodzona spawarka" : _t - Math.Max(_jobT, 0) > 20 && !Cruising ? _fix ? "nie slysze statku do naprawy" : "nie slysze stacji budowy" : null;
             if (home != null) { if (_st == St.Build) { if (_home.Length == 0) _home = home; } else { _why = home; Enter(St.Home); } }
         }
 
@@ -679,7 +706,7 @@ namespace ScriptingClass
                     if (_auto && _t - _stT > 0.1)
                     {
                         string bad2 = Blocked();
-                        if (bad2 == null && _fix && !ShipSteady) bad2 = "czekam, az statek stanie";
+                        if (bad2 == null && _fix && !ShipSteady && !Cruising) bad2 = "czekam, az statek stanie";
                         if (bad2 == null) { _why = _home = ""; Enter(St.Build); break; }
                         _why = bad2;
                         if (_t - _stT > 30) { Enter(St.Home); break; }
@@ -1183,7 +1210,9 @@ namespace ScriptingClass
         bool _blind, _full;                             // reloaded at work: straight back; no more fits in
         string _home = "", _siteWhy = "", _jobName = "";
         double _jobT = -99, _idleT, _siteR;
-        MatrixD _grid;                                  // of the station
+        MatrixD _grid, _rel;                            // of what it works on: the station, the ship or a ship docked to it; from the one of the last frame to it
+        long _gridId, _relId = -1;                      // 0 = not told (the station, an older script)
+        bool _swap;                                     // the frames speak of another grid now, but the drone is still in the lane of the old one
         Vector3D _site;                                 // what it works on: sphere around the station and the whole ship to be built, or around the ship to be repaired
         Vector3I _lo, _hi, _cell, _side;                // cells taken now; the block to weld and the side it is reached from
         int _left, _count, _block = -1, _state, _level;   // _state as in WelderDroneBase: 0 missing, 1 armour that stands, 2 unfinished, 3 done
@@ -1207,7 +1236,7 @@ namespace ScriptingClass
         double _phT, _workT, _moveT, _standT, _creep, _toldT = -99, _outD;
         int _stock, _oldLevel, _oldNeed;
 
-        bool HasJob { get { return _hasJob && _turn && _block >= 0 && !Left && _t - _jobT < 5; } }
+        bool HasJob { get { return _hasJob && !_swap && _turn && _block >= 0 && !Left && _t - _jobT < 5; } }
 
         // The station still speaks of the block the drone has just left.
         bool Left { get { return _block == _lastDone && _side == _lastSide; } }
@@ -1215,6 +1244,7 @@ namespace ScriptingClass
         void ListenJob()
         {
             Take(_inJob, _build, false); Take(_inFix, _repair, true);
+            Trip();
             Choose();
             if (_t > _other.T && _t - _other.T < LostAfter) _other.Hull += _other.V * _dt;
             var j = Job();
@@ -1234,7 +1264,51 @@ namespace ScriptingClass
         Vector3D ShipV(Vector3D p) { return !_away ? PointV(p) : ShipFresh ? _other.V + _other.W.Cross(p - _other.Hull) : _t - _other.T < LostAfter ? _other.V : Vector3D.Zero; }
 
         // Still known well enough to keep away from her.
-        bool Near { get { return _other.R > 0 && _t - _other.T < 120; } }
+        bool Near { get { return _other.R > 0 && (_t - _other.T < 120 || Guest); } }
+
+        // ---------- a ship beyond the reach of the antenna ----------
+
+        double _reach, _farT = -99, _tripT, _outT, _outC, _noFar = 1e9;  // m the antenna reaches; last run in which the ship was too far to be heard; end of such a flight; time and charge at the port; from here on too far
+        double _farAsk = -99;                           // last call of a far ship for which the batteries were too low
+        bool _did;                                      // has welded something since it left the port
+
+        // Another ship, agreed, and it has told where it is.
+        bool Guest { get { return _nwFor != 0 && _nwFor != _pair && (_other.From == _nwFor || _nwOld != 0 && _other.From == _nwOld) && _other.R > 0; } }
+
+        // On the way to a ship that cannot be heard yet. From the edge of the reach on its silence counts, as long as anywhere else.
+        bool Cruising { get { return Flying && Guest && _t - _other.T > 3 && _farT > _other.T && _t - _farT < WorkSilent; } }
+
+        // No flight without an end: half as long again as the way should take, and a minute.
+        void Trip()
+        {
+            // Its calls may still come when the answers do not reach it.
+            NetCall c;
+            if (Guest && _t - _other.T > 3 && _nwCalls.TryGetValue(_nwFor, out c) && _netT - c.Heard < 1) { _other.Hull = c.At; _other.V = Vector3D.Zero; }
+            double d = Guest ? Vector3D.Distance(_p, _other.Hull) : 0;
+            if (!Flying || d <= _reach) return;
+            if (_t - _other.T <= 3) _tripT = 0;
+            else if (_tripT == 0) { _tripT = _t + 60 + 1.5 * Math.Max(d, Vector3D.Distance(_p, _hull)) / Math.Max(1, TopSpeed); Log("PRZELOT poza zasiegiem, do statku " + Km(d)); }
+            if (_tripT == 0 || _t < _tripT) { _farT = _t; return; }
+            Log("PRZELOT za dlugi, wracam"); WorkEnd("nie dolecialem na czas");
+        }
+
+        static string Km(double m) { return (m / 1000).ToString("0.0") + " km"; }
+
+        // What the way back will take from the batteries, by what this flight has taken so far.
+        double BackCharge
+        {
+            get { return _outC <= 0 || _t - _outT < 60 ? 0 : Math.Max(0, _outC - _charge) / (_t - _outT) * 1.2 * Vector3D.Distance(_p, _hull) / Math.Max(1, TopSpeed); }
+        }
+
+        string Refuse(Vector3D p, double r)
+        {
+            double d = Vector3D.Distance(p, _hull);
+            if (d < _hullR) return "zadokowany, naprawi go baza";
+            if (d >= _noFar) return "za daleko na baterie drona, podlec " + (int)(d - _noFar + 100) + " m";
+            // In the port it takes the job and charges for it first; building waits meanwhile.
+            if (d > _reach && _charge < FarCharge) { _farAsk = _t; if (_st != St.Docked || _wantOut) return "daleko, dron najpierw doladuje baterie"; }
+            return Short(p, r);
+        }
 
         // Remembered from before a reload.
         void Recall(string s)
@@ -1335,7 +1409,7 @@ namespace ScriptingClass
                 if (_nwBaseAsks) WorkEnd("moja baza wzywa");
                 else if (_other.From == _nwFor && _t - _other.T < 5 && !Apart(_other.Hull, _other.R)) WorkEnd("za blisko mojej bazy");
             }
-            bool guest = _nwFor != 0 && _nwFor != _pair && _other.From == _nwFor, now = guest && _t - _other.T < 5 && _other.Job;
+            bool guest = Guest, now = guest && (_t - _other.T < 5 || Cruising) && _other.Job;
             if (guest ? now : want) _fixT = _t;
             bool away = _auto && guest && (now || _away && _t - _fixT < 10);
             bool fix = away || _auto && !guest && (want || _fix && !_away && _t - _fixT < 10 && (!heard || _repair.Mine || _repair.Free));
@@ -1353,10 +1427,20 @@ namespace ScriptingClass
         void Apply(Feed j)
         {
             var f = j.F;
-            j.New = false; _grid = j.Grid; _jobT = j.T; _hasJob = true;
+            j.New = false; _jobT = j.T; _hasJob = true;
             _shift = j.Shift; _turn = j.Mine;
             _left = int.Parse(f[1]); _count = int.Parse(f[2]); _ready = f[3] == "1"; _siteWhy = f[4];
-            var b = f[5].Split(','); _lo = Cell(b, 0); _hi = Cell(b, 3);
+            var b = f[5].Split(',');
+            long id = 0;
+            if (f.Length > 12) long.TryParse(f[12], out id);
+            _swap = _st == St.Build && _ph != Ph.Go && !_blind && _gridId != 0 && id != 0 && id != _gridId;
+            if (_swap)
+            {
+                // Out along the old axes, which move with the ship.
+                if (_relId != id) { _relId = id; _rel = _grid * MatrixD.Invert(j.Grid); }
+                _grid = _rel * j.Grid;
+            }
+            else { _grid = j.Grid; _gridId = id; _relId = -1; _lo = Cell(b, 0); _hi = Cell(b, 3); }
             if (!_fix) { _site = _stn; _siteR = _stnR; }
             b = f[7].Split(';');
             int was = _block;
@@ -1397,7 +1481,7 @@ namespace ScriptingClass
         // Asks the station for its turn. Not while it charges: then another drone may build. With the ship it agrees on the common channel (NetWork.cs).
         void AskTurn()
         {
-            _nwGuests = HelpOthers; if (_nwNo == null) _nwNo = Short;
+            _nwGuests = HelpOthers; if (_nwNo == null) _nwNo = Refuse;
             NetTick(_dt);
             string no = NotReady();
             bool free = no == null && _st != St.Home && _st != St.Dock && (_st != St.Docked || _charge >= WorkCharge);
@@ -1405,10 +1489,10 @@ namespace ScriptingClass
             bool duty = _auto && _pair != 0 && _st != St.Idle && _st != St.Dead && Welder() && (no == null || no == Charging || _nwFor != 0 && _st != St.Docked);
             // The drone was reloaded, the ship was not: she still counts on it.
             if (_nwFor == 0 && duty && _t < 15 && _t - _repair.T < 2 && _repair.Mine) { _nwFor = _pair; _nwHeard = _netT; }
-            // A long charge: another drone may come.
-            if (_t - _freeT > 60) WorkEnd("laduje baterie");
+            // A long charge or a long way home: another drone may come.
+            if (_st != St.Build && _t - _freeT > 60) WorkEnd("laduje baterie");
             _nwBusy = _st == St.Build ? 1000 : 0;
-            WorkTick(duty, free, _pair, _p, _hull);
+            WorkTick(duty, free, _pair, _p, _hull, _farT == _t);
             if (!_shift || !_auto || _ready || _fix || !free || _t - _shiftT < 5) return;
             _shiftT = _t;
             Say(false, -1, 10);
@@ -1418,7 +1502,7 @@ namespace ScriptingClass
         string Blocked()
         {
             if (_fix)
-                return !_hasJob || _t - _jobT > 10 ? "nie slysze statku do naprawy" : _siteWhy.Length > 0 ? "naprawa czeka: " + _siteWhy : !_turn ? OtherFixes : !HasJob ? "statek nie daje bloku" : null;
+                return Cruising ? null : !_hasJob || _t - _jobT > 10 ? "nie slysze statku do naprawy" : _siteWhy.Length > 0 ? "naprawa czeka: " + _siteWhy : !_turn ? OtherFixes : !HasJob ? "statek nie daje bloku" : null;
             // On duty: the base may ask for a repair at any time.
             bool duty = _t - _repair.T < 30;
             string none = _netT - _nwWhyT < 25 ? "statek wzywa, ale stoi " + _nwWhy : "nie ma nic do naprawy";
@@ -1462,6 +1546,8 @@ namespace ScriptingClass
             return t - f * Vector3D.Dot(c, _n) - up * Vector3D.Dot(c, _g) - f.Cross(up) * Vector3D.Dot(c, _n.Cross(_g));
         }
 
+        const string CruiseWhy = "lece do statku poza zasiegiem, ";
+
         void Build()
         {
             Vector3D sv = _fix ? ShipV(_p) : Vector3D.Zero;       // the ship may drift, the station stands
@@ -1479,6 +1565,17 @@ namespace ScriptingClass
 
             if (_own.Count == 0 || _t - _invT > 20) { _invT = _t; Inventories(); }
             if (_home.Length == 0 && !_turn && !(_fix && Job().Free) && _t - _jobT < 5) _home = _fix ? OtherFixes : OtherBuilds;
+            if (_fix && _ph == Ph.Go && _home.Length == 0 && Cruising)
+            {
+                // To where the ship was when it was heard last, and there it waits a little.
+                Vector3D from = _p - _other.Hull;
+                double way = from.Length(), stop = _other.R + Clearance + 30;
+                _why = CruiseWhy + Km(way); _heldT = _idleT = _t;
+                Aim(_n, Vector3D.Zero);
+                if (way > stop + 5) GoTo(_other.Hull + from * (stop / way), Vector3D.Zero); else { _halt = true; Drive(-_v); }
+                return;
+            }
+            if (_why.StartsWith(CruiseWhy)) { _why = ""; if (_t - _other.T < 5) Log("SLYSZE STATEK"); }
             if (_fix)
             {
                 // The ship moves, is silent or the pilot takes over: straight back and home. Still away from her it waits.
@@ -1570,7 +1667,7 @@ namespace ScriptingClass
                     break;
 
                 case Ph.In:
-                    if (_home.Length > 0 || HasJob && (_block != _at || _side != _atSide || _cell != _atCell || _aside != _atAside)) { Phase(Ph.Out); break; }
+                    if (_home.Length > 0 || _swap || HasJob && (_block != _at || _side != _atSide || _cell != _atCell || _aside != _atAside)) { Phase(Ph.Out); break; }
                     if (_t - _phT > 150) { _why = "nie moge podejsc do bloku"; Leave(3); break; }
                     Aim(f, _up);
                     bool lined = straight && off < (open ? 0.3 : 0.05 + 0.05 * Math.Max(0, d - 2));
@@ -1593,7 +1690,7 @@ namespace ScriptingClass
                     Drive(f * (_atDeep > 0 || _creep > WeldGap || _press > 0 ? MathHelper.Clamp(-d, -0.4, 0.4) : MathHelper.Clamp(-d * 0.6, -0.15, 0.15)) + side + sv - _v);
                     Weld(true);
                     Report(_at, 1, true);
-                    if (_home.Length > 0) { Phase(Ph.Out); break; }
+                    if (_home.Length > 0 || _swap) { Phase(Ph.Out); break; }
                     Work();
                     break;
 
@@ -1635,7 +1732,7 @@ namespace ScriptingClass
         {
             int have = Stock(), need = Sum(_need);
             bool same = HasJob && _block == _at;
-            if (have != _stock || same && (_level != _oldLevel || need != _oldNeed)) { _stock = have; if (same) { _oldLevel = _level; _oldNeed = need; } _moveT = _t; }
+            if (have != _stock || same && (_level != _oldLevel || need != _oldNeed)) { _stock = have; if (same) { _oldLevel = _level; _oldNeed = need; } _moveT = _t; _did = true; }
             // It welds from here: stay until that stops too.
             if (_press == 2 && _moveT >= _t) _creep -= _missD;
             if (!same)
@@ -1715,7 +1812,7 @@ namespace ScriptingClass
         // A ship stands where it has to work: this side does not go, on to the next one.
         void Obstacle() { Log("PRZESZKODA przy bloku: " + _inWay); _barT = 0; Leave(3); }
 
-        void Leave(int what) { Report(_at, what); _lastDone = _at; _lastSide = _atSide; _lastWhat = what; Phase(Ph.Out); }
+        void Leave(int what) { if (what == 2) _did = true; Report(_at, what); _lastDone = _at; _lastSide = _atSide; _lastWhat = what; Phase(Ph.Out); }
 
         // ---------- components ----------
 
@@ -1975,7 +2072,7 @@ namespace ScriptingClass
             // The rest may come in a moment from the assemblers, but nobody waits long for it.
             if (!late && _t - _loadT < 2) { _why = "laduje komponenty"; return; }
             string bad = NotReady();
-            if (bad == null && _charge < WorkCharge) bad = "bateria sie laduje";
+            if (bad == null && _charge < (_t - _farAsk < 40 || _fix && _away && Vector3D.Distance(_other.Hull, _hull) > _reach ? FarCharge : WorkCharge)) bad = "bateria sie laduje";
             if (bad != null) { _why = bad; return; }
             _why = ""; _wantOut = true;
         }
@@ -2055,19 +2152,31 @@ namespace ScriptingClass
         Vector3D _miss, _missF, _wish;                  // from the goal in the axes of the station; out of the block; the wanted velocity
         double _missD, _missOff, _kickT, _goesT, _tau = Tau;
 
-        void OpenLog()
+        void OpenLog() { ReadOwn(true); }
+
+        // Custom Data is also the place for the settings of the player: it is read again before every write, so what was typed while the script
+        // runs stays. Under the head only lines with a time are the log; any other line there is the player's and moves above the head.
+        void ReadOwn(bool open)
         {
             string t = Me.CustomData ?? "";
             int i = t.IndexOf(LogHead);
             _above = (i < 0 ? t : t.Substring(0, i)).TrimEnd();
             if (i < 0) return;
             var f = t.Substring(i + LogHead.Length).Split('\n');
-            for (int k = 0; k < f.Length; k++) if (f[k].Trim().Length > 0) _log.Add(f[k].TrimEnd());
+            for (int k = 0; k < f.Length; k++)
+            {
+                string l = f[k].TrimEnd(), c = l.Trim();
+                if (c.Length == 0 || c == LogHead) continue;
+                // "at ...": the rest of an error in a log of an older version, which had it in many lines.
+                bool time = l.Length > 8 && char.IsDigit(l[0]) && char.IsDigit(l[1]) && char.IsDigit(l[3]) && char.IsDigit(l[4]) && char.IsDigit(l[6]) && char.IsDigit(l[7]) && l[8] == ' ';
+                if (!time && !(l[0] == ' ' && c.StartsWith("at "))) _above += (_above.Length > 0 ? "\n" : "") + l;
+                else if (open) _log.Add(l);
+            }
         }
 
         void Log(string s)
         {
-            _log.Add(DateTime.Now.ToString("HH:mm:ss ") + s);
+            _log.Add(DateTime.Now.ToString("HH:mm:ss ") + s.Replace("\r", "").Replace('\n', ' '));
             if (_log.Count > LogLines) _log.RemoveRange(0, _log.Count - LogLines);
             _logNew = true;
         }
@@ -2075,6 +2184,7 @@ namespace ScriptingClass
         void WriteLog()
         {
             _logT = _t; _logNew = false;
+            ReadOwn(false);
             Me.CustomData = (_above.Length > 0 ? _above + "\n\n" : "") + LogHead + "\n" + string.Join("\n", _log);
         }
 
@@ -2133,7 +2243,7 @@ namespace ScriptingClass
             else if (Flying && _t - _rockT < 3) sb.Append("\nSkala w poblizu, lece wolniej");
             else if (UseSensor && _sens.Count == 0) sb.Append("\nBez sensora: nie widzi przeszkod");
             if (_hasPort) sb.Append("\nDo portu ").Append(Vector3D.Distance(_p, _port.Translation).ToString("0")).Append(" m");
-            sb.Append(!Fresh ? "\nBRAK SYGNALU PORTU: " + (_t - _hintT < 15 ? _hint : (_st == St.Idle && _pair != 0 && !Attached ? "moja baza milczy. Jesli to inna baza niz ostatnio albo ma nowy PB, daj mi dock. " : "") + "Nic nie odbieram na " + Channel + ". Sprawdz linie Port drona na panelu PB bazy, " + (Attached ? "" : "antene bazy, ") + "wlasciciela obu PB") : !Open ? "\nPORT ZAJETY ALBO BEZ PRADU" : Barred ? "\nWYLOT Z PORTU ZASLONIETY" : "");
+            sb.Append(!Fresh ? "\nBRAK SYGNALU PORTU: " + (_t - _hintT < 15 ? _hint : (_st == St.Idle && _pair != 0 && !Attached ? "moja baza milczy. Jesli to inna baza niz ostatnio albo ma nowy PB, daj mi dock. " : "") + "Nic nie odbieram na " + _portCh + ". Sprawdz linie DockChannel w Custom Data obu PB, linie Port drona na panelu PB bazy, " + (Attached ? "" : "antene bazy, ") + "wlasciciela obu PB") : !Open ? "\nPORT ZAJETY ALBO BEZ PRADU" : Barred ? "\nWYLOT Z PORTU ZASLONIETY" : "");
             if (_st == St.Build && _halt) sb.Append("\nczeka na blok od stacji");
             if (_missing.Length > 0) sb.Append("\nBRAKUJE: ").Append(_missing);
             if (_st == St.Dock && _dbg.Length > 0) sb.Append("\n").Append(_dbg);

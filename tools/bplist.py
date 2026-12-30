@@ -13,7 +13,9 @@ The second blueprint is the station, with the projector already set to the
 place where the ship will grow. Then the list also has the order of building:
 every block has something to hang on and a free way for the drone. Without the
 station the programmable block finds an order by itself, and may wall some
-blocks in.
+blocks in. A station blueprint with another ship in the projector gives a
+warning and is used all the same, with the offset it has; when the ship does
+not fit there, the list comes without the order.
 
 The list, one record a line, numbers in cells of the grid of the blueprint,
 counted from the position of the first block (the projector does the same):
@@ -233,17 +235,17 @@ def station_cells(path, blocks):
     ship = e.find("ProjectedGrids/MyObjectBuilder_CubeGrid")
     if ship is None:
         ship = next(iter(e.find("ProjectedGrids") if e.find("ProjectedGrids") is not None else []), e.find("ProjectedGrid"))
-    again = ": wczytaj go do projektora, ustaw i zapisz blueprint stacji jeszcze raz"
-    if ship is None:
-        fail("projektor w blueprincie stacji jest pusty" + again)
     # The same blocks in the same places, counted from the first one: an older version of the ship may have as many blocks.
-    shown = [mark(e) for e in ship.find("CubeBlocks")]
+    shown = [mark(e) for e in ship.find("CubeBlocks")] if ship is not None else []
     wanted = [(b.key, b.lo, b.fwd, b.up) for b in blocks]
     shown, wanted = ([(k, sub(lo, v[0][1]), f, u) for k, lo, f, u in v] for v in (shown, wanted))
+    old = ""
     if shown[:1] != wanted[:1] or collections.Counter(shown) != collections.Counter(wanted):
         extra = sum((collections.Counter(wanted) - collections.Counter(shown)).values())
-        fail("projektor stacji ma inna wersje statku (rozni sie %d blokow)" % max(extra, 1) + again)
+        old = "inna wersje statku (rozni sie %d blokow)" % max(extra, 1) if shown else "pusty projektor"
     offset, rot = (vec(e.find(k), default=(0, 0, 0)) for k in ("ProjectionOffset", "ProjectionRotation"))
+    if old:         # the station itself is still good, only the place of the ship is a guess
+        print("UWAGA: blueprint stacji ma %s; plan liczony dla przesuniecia z tego blueprintu: %s, obrot %s" % (old, offset, rot))
     rows = turned(rot)
     zero, at, axes = blocks[0].pos, projector.pos, projector.axes      # kept: the projector itself is turned below
 
@@ -383,11 +385,16 @@ def main(arg, station, clip):
         print("UWAGA: w trakcie budowy maja inne mocowania: " + ", ".join(odd))
     order = []
     if station:
-        cells, starts = station_cells(find(station), blocks)
-        if not starts:
-            fail("statek nie dotyka stacji mocowaniem, zmien offset projektora")
-        print("trzyma sie stacji: " + ", ".join("%d %s" % (i, "/".join(blocks[i].key)) for i in starts))
-        order, walled = plan(blocks, near, cells, starts) if len(parts) == 1 else ([], [])
+        path = find(station)
+        try:
+            cells, starts = station_cells(path, blocks)
+            if not starts:
+                fail("statek nie dotyka stacji mocowaniem, zmien offset projektora")
+            print("trzyma sie stacji: " + ", ".join("%d %s" % (i, "/".join(blocks[i].key)) for i in starts))
+        except SystemExit as e:         # the list is good without the station, only the order is missing
+            print("UWAGA: lista bez planu budowy, kolejnosc ulozy skrypt stacji. " + str(e).replace("BLAD: ", "Powod: "))
+            starts = []
+        order, walled = plan(blocks, near, cells, starts) if starts and len(parts) == 1 else ([], [])
         if walled:
             print("UWAGA: bez planu, nie ma dojscia do %d blokow: " % len(walled) + ", ".join("/".join(blocks[i].key) for i in walled[:8]))
             order = []

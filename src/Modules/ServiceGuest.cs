@@ -119,6 +119,8 @@ namespace ScriptingClass
         void FixMail() { }
         void FixInbox() { }
         bool FixIsDrone(IMyCubeGrid o) { return false; }
+        void FixDocked() { }                   // only the base looks after the ships docked to it
+        const string FixAltWait = "czeka na drona wlasciciela";
         int LaneShips() { return 0; }
         bool LaneLeft(IMyShipConnector c) { return false; }
         void LaneNew() { }

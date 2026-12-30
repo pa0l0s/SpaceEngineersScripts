@@ -20,7 +20,8 @@ namespace ScriptingClass
         // Needs Net.cs, NetHelp.cs, Lane.cs. Host: _time, _tmp (the terminal blocks of the ship), _pit, _cons, _mech, Refresh, Ours, IgnoreTag, Locked, and
         // FixOn, FixMail (unicast messages to NetHear), FixInbox (reports of the drone to FixHear), FixPost (sends the frame),
         // FixIsDrone (is this docked grid the drone that repairs?), FixBusy (why it must not come now, "" = it may),
-        // FixNozzle (may it weld a thruster from the side of the flame?), FixWait (text while no drone comes).
+        // FixNozzle (may it weld a thruster from the side of the flame?), FixWait (text while no drone comes),
+        // FixAltWait (the same for a block that not every drone may do), FixDocked (puts the docked ships to look after into _fxShips).
         // A ship that has nothing of it: ServiceGuest.cs.
         // The game shows a script only blocks with a terminal: damaged armour that still stands it cannot see.
         // Blocks that are gone come back with a projector on this ship: its blueprint loaded there, and the list of it
@@ -40,6 +41,7 @@ namespace ScriptingClass
         class Hurt
         {
             public IMyTerminalBlock B; public int I = -1, Rank; public double Left;
+            public IMyCubeGrid G;              // the docked ship it belongs to, null = this ship
             public Vector3I Min, Max, Pos, Front, Up;
             public string Type, Sub, Name;
             public long Id { get { return B != null ? B.EntityId : I; } }
@@ -56,6 +58,8 @@ namespace ScriptingClass
         readonly Dictionary<long, double> _fxLater = new Dictionary<long, double>();   // block without parts -> when to try it again
         readonly Dictionary<string, int> _fxNeed = new Dictionary<string, int>();
         readonly HashSet<IMyCubeGrid> _fxOther = new HashSet<IMyCubeGrid>();   // everything beside the main grid that the drone could hit
+        readonly HashSet<IMyCubeGrid> _fxShips = new HashSet<IMyCubeGrid>();   // docked ships that are looked after: the grid with the connector, large ones only
+        readonly List<IMyTerminalBlock> _fxTheirs = new List<IMyTerminalBlock>();      // their blocks, as far as this programmable block has access
         int _fxAt = -1, _fxTry = -1, _fxSide;  // next block to check, -1 = none; next one to find a way to, and from which side
         double _fxScanT = -1e9, _fxBanT, _fxWayT, _fxDoneT = -1;
         Hurt _fxJob;                           // given to the drone
@@ -93,11 +97,12 @@ namespace ScriptingClass
             FixListen();
             // The cockpit is gone (Refresh may find that out at any time): nothing to measure the ship by. It begins anew with the next one.
             if (_pit == null || _pit.Closed) { _fxJob = _fxAlt = null; _fxAt = _fxAtMade = _fxTry = -1; return; }
+            FixDocked();
             FixJob();
             if (_fxAt >= 0) FixScan();
             else if (_fxAtMade >= 0) FixMade();
             else if (_fxTry >= 0) FixPick();
-            else if (_time - _fxScanT > RepairScanSec) { _fxAt = 0; _fxNew.Clear(); _fxScanT = _time; }
+            else if (_time - _fxScanT > RepairScanSec) { _fxAt = 0; _fxNew.Clear(); _fxScanT = _time; _fxTheirs.Clear(); if (_fxShips.Count > 0) GridTerminalSystem.GetBlocksOfType(_fxTheirs, b => _fxShips.Contains(b.CubeGrid)); }
             FixSend();
         }
 
@@ -144,10 +149,13 @@ namespace ScriptingClass
         bool FixMay(Hurt h, long drone)
         {
             long o = FixOwner(h);
-            if (o == 0) return true;
-            foreach (var c in _nhOffer) if (c.Value.Owner == o && (drone == 0 ? c.Value.Ready && _netT - c.Value.T < 60 && _netT >= c.Value.Skip : c.Key == drone)) return true;
+            if (o == 0 && h.G == null) return true;
+            // On a docked ship only one that says it can: an older script would mix up the two grids on its way out.
+            foreach (var c in _nhOffer) if ((o == 0 || c.Value.Owner == o) && (h.G == null || c.Value.Docked) && (drone == 0 ? c.Value.Ready && _netT - c.Value.T < 60 && _netT >= c.Value.Skip : c.Key == drone)) return true;
             return false;
         }
+
+        IMyCubeGrid FixGrid(Hurt h) { return h.G ?? _pit.CubeGrid; }
 
         static int FixId(Hurt h) { return (int)(h.Id & 0x7fffffff); }
 
@@ -166,7 +174,7 @@ namespace ScriptingClass
         IMySlimBlock FixSlim(Hurt h)
         {
             if (h.B == null) return _pit == null || _pit.Closed ? null : _pit.CubeGrid.GetCubeBlock(h.Pos);
-            if (!Ours(h.B) || h.B.CubeGrid == null) return null;
+            if (h.B.Closed || h.B.CubeGrid == null || (h.G != null ? h.B.CubeGrid != h.G || !_fxShips.Contains(h.G) : !Ours(h.B))) return null;
             return h.B.CubeGrid.GetCubeBlock(h.B.Position);
         }
 
@@ -204,18 +212,21 @@ namespace ScriptingClass
 
         void FixScan()
         {
-            for (int n = 0; n < RepairPerRun && _fxAt < _tmp.Count; n++, _fxAt++)
+            int own = _tmp.Count, all = own + _fxTheirs.Count;
+            for (int n = 0; n < RepairPerRun && _fxAt < all; n++, _fxAt++)
             {
-                var b = _tmp[_fxAt];
-                if (!Ours(b) || b.CubeGrid == null || b.CustomName.Contains(IgnoreTag)) continue;
+                bool guest = _fxAt >= own;
+                var b = guest ? _fxTheirs[_fxAt - own] : _tmp[_fxAt];
+                if (b.Closed || b.CubeGrid == null || (guest ? !_fxShips.Contains(b.CubeGrid) : !Ours(b)) || b.CustomName.Contains(IgnoreTag)) continue;
                 var s = b.CubeGrid.GetCubeBlock(b.Position);
                 if (s == null || s.MaxIntegrity <= 0) continue;
                 double left = (s.BuildIntegrity - s.CurrentDamage) / s.MaxIntegrity;
                 if (left >= RepairBelow) continue;
                 var o = b.Orientation; string type = b.BlockDefinition.TypeIdString;
-                _fxNew.Add(new Hurt { B = b, Left = left, Rank = FixRank(type) * 2, Min = b.Min, Max = b.Max, Pos = b.Position, Front = Base6Directions.GetIntVector(o.Forward), Up = Base6Directions.GetIntVector(o.Up), Type = type, Sub = b.BlockDefinition.SubtypeId ?? "", Name = b.CustomName });
+                // This ship first, then the docked ones.
+                _fxNew.Add(new Hurt { B = b, G = guest ? b.CubeGrid : null, Left = left, Rank = FixRank(type) * 2 + (guest ? 20 : 0), Min = b.Min, Max = b.Max, Pos = b.Position, Front = Base6Directions.GetIntVector(o.Forward), Up = Base6Directions.GetIntVector(o.Up), Type = type, Sub = b.BlockDefinition.SubtypeId ?? "", Name = guest ? b.CustomName + " (" + b.CubeGrid.CustomName + ")" : b.CustomName });
             }
-            if (_fxAt < _tmp.Count) return;
+            if (_fxAt < all) return;
             _fxAt = -1;
             FixPlan();
             if (_fxFits) { _fxAtMade = _fxGoneNew = _fxWrong = 0; } else FixSorted();
@@ -473,8 +484,8 @@ namespace ScriptingClass
         {
             cell = Vector3I.Zero;
             if (_pit == null || _pit.Closed) return false;
-            var g = _pit.CubeGrid;
-            if (b.B != null && (!Ours(b.B) || b.B.CubeGrid != g) || g.GridSizeEnum != VRage.Game.MyCubeSize.Large) return false;
+            var g = FixGrid(b);
+            if (b.B != null && (b.B.Closed || b.B.CubeGrid != g || (b.G != null ? !_fxShips.Contains(g) : !Ours(b.B))) || g.GridSizeEnum != VRage.Game.MyCubeSize.Large) return false;
             int ban;
             if (_fxBan.TryGetValue(b.Id, out ban) && (ban >> d & 1) != 0) { _fxHit |= 1; return false; }
             Vector3I dir = FixDirs[d];
@@ -535,8 +546,12 @@ namespace ScriptingClass
             Vector3D fw = Vector3D.TransformNormal((Vector3D)f, g.WorldMatrix), uw = Vector3D.TransformNormal((Vector3D)u, g.WorldMatrix);
             MatrixD m = MatrixD.CreateWorld(g.GridIntegerToWorld(c) + fw * 1.25 + Vector3D.TransformNormal((Vector3D)_fxStep, g.WorldMatrix) * AsideM, fw, uw);
             double b0 = 1e9, b1 = -1e9;
-            // Of a docked ship only its blocks count. A part of this ship may turn: its whole box.
-            foreach (var o in _fxOther) DroneLane(o, m, 1000, _drGrids.Contains(o), false, ref b0, ref b1);
+            // Of a docked ship only its blocks count, of one with small blocks its box: they are smaller than the steps of DroneLane. A part of this ship may turn: its whole box.
+            foreach (var o in _fxOther)
+            {
+                DroneLane(o, m, 1000, o != _pit.CubeGrid && (_drGrids.Contains(o) || o.GridSizeEnum != g.GridSizeEnum), false, ref b0, ref b1, false, 1.25, 5.5, g != _pit.CubeGrid);
+                if (b1 >= 0) break;
+            }
             if (b1 >= 0) _fxHit |= 2;
             return b1 < 0;
         }
@@ -547,9 +562,10 @@ namespace ScriptingClass
             DroneParts(); DroneGuests();
             _fxOther.Clear();
             foreach (var o in _drGrids) if (o != g && !o.Closed) _fxOther.Add(o);
+            if (g != _pit.CubeGrid) _fxOther.Add(_pit.CubeGrid);
             foreach (var o in _drGuests)
             {
-                if (!o.Closed && !FixIsDrone(o)) _fxOther.Add(o);
+                if (o != g && !o.Closed && !FixIsDrone(o)) _fxOther.Add(o);
             }
         }
 
@@ -562,13 +578,14 @@ namespace ScriptingClass
             return no.Length == 0 && _pit.GetShipSpeed() > 0.5 ? "statek sie rusza" : no;
         }
 
-        // The text is that of WelderDroneBase.Send, with this programmable block at the end. The block has one more field after the depth:
+        // The text is that of WelderDroneBase.Send, with this programmable block, the owner of the block and the grid at the end: the cells may be those
+        // of a docked ship, and the drone has to notice when they change. The block has one more field after the depth:
         // towards which neighbour of the cell the drone keeps AsideM away from a wall. An older drone does not know it and would scrape.
         void FixSend()
         {
             if (_pit == null || _pit.Closed || _time - _fxSentT < (_fxJob != null ? 0.3 : 2)) return;
             _fxSentT = _time;
-            var g = _pit.CubeGrid;
+            var g = _fxJob != null ? FixGrid(_fxJob) : _pit.CubeGrid;
             string no = FixNo();
             var sb = new StringBuilder("W1|");
             sb.Append(Math.Max(_fxList.Count, _fxGone)).Append('|').Append(_tmp.Count).Append("|0|").Append(no).Append('|');
@@ -604,7 +621,7 @@ namespace ScriptingClass
                 var t = FixSlim(_fxList[i]);
                 if (t != null || _fxList[i].I >= 0) { if (n++ > 0) sb.Append(';'); FixParts(sb, t, _fxList[i]); }
             }
-            sb.Append('|').Append(_fxWho).Append('|').Append(Me.EntityId).Append('|').Append(_fxJob != null ? FixOwner(_fxJob, true) : 0);
+            sb.Append('|').Append(_fxWho).Append('|').Append(Me.EntityId).Append('|').Append(_fxJob != null ? FixOwner(_fxJob, true) : 0).Append('|').Append(g.EntityId);
             FixPost(g, sb.ToString());
         }
 
@@ -626,7 +643,7 @@ namespace ScriptingClass
             if (!FixOn) return "";
             string t = _fxList.Count == 0 ? "" : "Naprawa: do zespawania " + _fxList.Count, no = FixNo();
             if (_fxJob != null) t += "\n  " + _fxJob.Name + (_time - _fxWorkT < 10 ? ", dron spawa" : no.Length > 0 ? ", czeka: " + no : FixTurns() ? ", statek sie obraca" : _fxWho != 0 ? ", dron w drodze albo laduje czesci" : ", " + FixWait);
-            else if (_fxAlt != null && _fxList.Count > 0) t += "\n  " + _fxAlt.Name + ", czeka na drona wlasciciela";
+            else if (_fxAlt != null && _fxList.Count > 0) t += "\n  " + _fxAlt.Name + ", " + FixAltWait;
             if (Rebuild && _fxErr.Length > 0) t += "\nOdbudowa: " + _fxErr;
             else if (_fxGone > 0 || _fxNoBuild.Length > 0 && _fxNoBuild == _fxOdd && _fxOdd != Checks) t += "\nZniszczone: " + _fxGone + (_fxNoBuild.Length > 0 ? ", " + _fxNoBuild : _fxJob == null && _fxSeen && _fxHands == 0 && _fxList.Count == 0 ? ", nie maja sie na czym trzymac" : "");
             if (_fxHands > 0) t += "\nDo naprawy recznie: " + _fxHand + (_fxHands > 4 ? " i " + (_fxHands - 4) + " wiecej" : "");

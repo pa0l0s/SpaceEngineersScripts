@@ -17,7 +17,7 @@ namespace ScriptingClass
         const double HelpChoose = 3;               // s for the answers
         const double HelpSilent = 60, HelpSkip = 60;   // s without a word: another drone; s in which a drone that did not come is not asked again
         const double HelpWake = 30;                // s after a recompile: the ship does not know its damage yet, a drone that is on its way stays
-        class NetOffer { public double Far, T, Skip; public long Owner; public bool Ready; }
+        class NetOffer { public double Far, T, Skip; public long Owner; public bool Ready, Docked; }       // Docked: it can also repair a ship that is docked to its base
         readonly Dictionary<long, NetOffer> _nhOffer = new Dictionary<long, NetOffer>();       // the drones on duty
         Func<long, bool> _nhFits;                  // may this drone come? null = any
         bool _nhWant, _nhComes, _nhQuiet;          // needs a drone; the one that has the job has said that it comes; set by the host: no calls now, a drone is sent away
@@ -64,7 +64,7 @@ namespace ScriptingClass
             {
                 NetOffer o;
                 if (!_nhOffer.TryGetValue(m.From, out o)) { if (_nhOffer.Count > 20) _nhOffer.Clear(); _nhOffer[m.From] = o = new NetOffer(); }
-                o.Far = m.Num("daleko", 1e9); o.Owner = m.Id("wlasciciel"); o.Ready = m.Get("gotowy") != "0"; o.T = _netT;
+                o.Far = m.Num("daleko", 1e9); o.Owner = m.Id("wlasciciel"); o.Ready = m.Get("gotowy") != "0"; o.Docked = m.Get("port") == "1"; o.T = _netT;
             }
             else if (m.Kind == "LECE")
             {

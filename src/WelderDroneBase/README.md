@@ -34,6 +34,7 @@ Buduje jeden dron naraz, ten, który pierwszy poprosi. Następny przejmuje budow
 `bplist.py` rozbiera na PC gotowy statek blok po bloku, zawsze taki, do którego jest wolna droga szerokości 3 bloków (dron ma 1, `Clear` = 1 z każdej strony) i na którym nic już nie wisi. Odwrócona kolejność to plan budowy.
 
 - Plan zależy od stacji. Po przesunięciu projekcji albo przebudowie stacji zapisz jej blueprint jeszcze raz, zrób nową listę i kliknij Recompile.
+- Gdy blueprint stacji ma w projektorze inny statek, lista i tak powstaje, z ostrzeżeniem. Plan jest wtedy liczony dla starego przesunięcia. Jeśli statek się tam nie mieści, lista jest bez planu.
 - Spawarka stawia też sąsiednie bloki, których dotyka, więc kolejność w praktyce odbiega od planu. Skrypt wybiera wtedy stronę, z której dotknie ich najmniej, i pilnuje, żeby dokończyć też ten postawiony przy okazji pancerz.
 - Kamerę dron spawa od strony, w którą ona patrzy, i wjeżdża spawarką 1,6 m w głąb jej bloku. Zostaw przed kamerą wolne miejsce.
 - Wieżyczkę Gatling i rakietową (duża siatka, 3x3x3) dron spawa tylko z góry, środkiem. Gdy już stoi, zjeżdża spawarką w głąb: 2,6 m przy zwykłym Gatlingu, 1,8 m przy Gatlingu Reskin i zwykłej rakietowej. Sam dron przesuwa się o 0,5 m więcej, bo zaczyna pół metra nad blokiem. Budowany model wieżyczki kończy się daleko pod górną ścianą obszaru 3x3x3. Zostaw nad nią wolne miejsce.

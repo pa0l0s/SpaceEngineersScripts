@@ -45,6 +45,16 @@ Skrypt sam włącza obrazki na głównym ekranie PB. Dokładny powód (np. dlacz
 
 Dron pamięta swoją bazę i porty. Postawiony z blueprintu sam zapomina to, co należało do poprzedniego drona, i zgłasza się do pierwszej bazy, która odpowie. Gdy zmieni się baza albo jej blok programowalny (np. inny świat), uruchom go raz z argumentem `dock`: po ok. 10 s przyjmie nową.
 
+## Kilka baz obok siebie
+
+Wpisz tę samą linię, np. `DockChannel=Zbig`, w Custom Data PB drona i PB kontroli lotów (TrafficControl) jego bazy. Potem kliknij Recompile w dronie, baza zauważy zmianę sama do 30 s.
+
+- Dron dokuje wtedy tylko w bazie z tą samą nazwą. Baza z tą linią nie daje portu dronom bez niej.
+- Bez linii dron i baza działają jak dotąd.
+- Po zmianie bazy daj dronowi `dock`. Po 10 s ciszy starej bazy zgłosi się do nowej.
+- Naprawy i budowa zostają na wspólnym kanale.
+- Dron zapisuje używany kanał w dzienniku przy starcie skryptu: `port na PaoloWelder.Zbig`.
+
 ## Światła
 
 Dron pokazuje stan wszystkimi swoimi Interior Light. Skrypt sam je znajduje i ustawia kolor. Reflektorów nie rusza. Lampkę z `Ignore` w nazwie pomija.
@@ -86,6 +96,18 @@ Wystarczy dowolny sensor na dronie. Skrypt sam go znajduje i ustawia (pełny zas
 - **Asteroidy** sensor tylko zgłasza, bez kierunku i odległości. Dron ich nie omija, w pobliżu zwalnia do 8 m/s (`Skala w poblizu`).
 - Panel pokazuje `PRZESZKODA: nazwa`, dziennik `OMIJAM nazwa`. Ustawienia: `UseSensor`, `SensorGap`. `Ignore` w nazwie sensora = skrypt go nie rusza.
 
+## Przelot do dalekiego statku
+
+Dron pomaga statkom do 10 km od swojej bazy (`WorkRange`). Jego antena sięga 2 km, więc dalej leci bez łączności.
+
+- **Wezwanie musi dojść do bazy:** z daleka tylko wtedy, gdy antena statku sięga bazy.
+- **Poza zasięgiem** dron nie anuluje zadania. Leci tam, gdzie statek ostatnio był (panel: `lece do statku poza zasiegiem, 5.3 km`).
+- **W zasięgu swojej anteny** czeka na głos statku 60 s. Cisza = wraca do portu.
+- **Limit czasu:** 1,5 raza tyle, ile powinien trwać lot, i minuta.
+- **Bateria:** na lot dalej niż zasięg anteny rusza dopiero od 90% (`FarCharge`), budowa wtedy czeka. W drodze liczy zużycie i zawraca, gdy zostaje tylko na powrót z zapasem. Jeśli nic tam nie zdążył zrobić, odmawia tak dalekim statkom do Recompile (`za daleko na baterie drona`).
+- Gdy statek straci główny PB, a z tego samego miejsca zawoła drugi, dron po 10 s ciszy przyjmuje jego wezwanie i leci dalej.
+- Statek po 60 s bez drona woła od nowa. Przyjmie go z powrotem, gdy go usłyszy, chyba że w tym czasie wziął innego.
+
 ## Budowa
 
 - **Dokowanie:** ok. 2 m przed portem dron się centruje. Jeśli po 4 s nadal jest kilka cm z boku (do 30 cm), dosuwa się mimo to, powoli (0,1 m/s). Od czoła portu sunie najwyżej 1,5 m w głąb (`PastFace`), aż złapie go magnes. Gdy to nie wyjdzie, odlatuje i próbuje od nowa, do 5 razy. Panel pokazuje wtedy odległość, odchyłkę w bok i kąt (`Podejscie: ...`).
@@ -110,12 +132,13 @@ Baza (`src/StartShip`) sama zgłasza dronowi uszkodzone bloki. Dajesz tylko `sta
 - Naprawa idzie przed budową. Zaczęty blok budowy dron najpierw kończy.
 - Przy kilku dronach naprawia jeden, pierwszy ten, który nie buduje.
 - Gdy baza ruszy, zacznie się obracać albo zamilknie na 5 s, dron wycofuje się prosto od bloku i wraca do portu.
+- Duże statki zadokowane do bazy naprawia tak samo jak bazę, po jej blokach: patrz README `src/TrafficControl`.
 - Złom z naprawy zostawia w bazie.
 - `dock` i `stop` kończą dyżur.
 
 ## Dziennik w Custom Data
 
-Dron zapisuje w Custom Data swojego bloku programowalnego ostatnie 80 zdarzeń: komendy, zmiany stanu, powody powrotu i błędy skryptu. Zapis przetrwa Recompile. Własny tekst trzymaj nad linią `=== DZIENNIK DRONA ===`, skrypt go nie rusza.
+Dron zapisuje w Custom Data swojego bloku programowalnego ostatnie 80 zdarzeń: komendy, zmiany stanu, powody powrotu i błędy skryptu. Zapis przetrwa Recompile. Twoje ustawienia i notatki w tym polu zostają, także dopisane w trakcie pracy: skrypt czyta pole przed każdym zapisem i zmienia tylko dziennik. Tekst wpisany pod linią `=== DZIENNIK DRONA ===` przenosi nad nią. Gdy edytujesz pole, kliknij OK dopiero po skończeniu: gra zapisuje wtedy całe okno.
 
 Gdy dron w locie stoi dłużej niż 10 s, dochodzi linia `STOI od ...`. Jak ją czytać:
 

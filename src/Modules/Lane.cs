@@ -109,8 +109,9 @@ namespace ScriptingClass
 
         // Where the grid stands in the lane of the ship (the drone: 2.5 m wide), with a margin. box: the whole box of the grid counts, not its single blocks.
         // been: the drone fits there, turned as it was, so the blocks beside the lane do not count over the length of the drone.
+        // turned: a grid that stands askew is looked at more closely instead of taking its box, as long as the run has instructions left.
         // own: the grid of the connector. A block diagonally beside the connector is no obstacle: the drone is as wide as one block and comes in square to the grid.
-        void DroneLane(IMyCubeGrid g, MatrixD m, double end, bool box, bool been, ref double b0, ref double b1, bool own = false, double half = 1.25, double len = 5.5)
+        void DroneLane(IMyCubeGrid g, MatrixD m, double end, bool box, bool been, ref double b0, ref double b1, bool own = false, double half = 1.25, double len = 5.5, bool turned = false)
         {
             // The lane in the axes of the grid: between t0 and t1 it runs through the box of the grid.
             MatrixD inv = MatrixD.Transpose(g.WorldMatrix.GetOrientation());
@@ -127,11 +128,14 @@ namespace ScriptingClass
             }
             if (t0 > t1) return;
             // A part turned on a rotor or hinge: its cells lie askew to the lane, so its box counts.
-            if (box || d.AbsMax() < 0.9999 || r.AbsMax() < 0.9999) { b0 = Math.Min(b0, t0); b1 = Math.Max(b1, t1); return; }
+            bool skew = d.AbsMax() < 0.9999 || r.AbsMax() < 0.9999;
+            if (box || skew && !turned) { b0 = Math.Min(b0, t0); b1 = Math.Max(b1, t1); return; }
             int n = (int)Math.Ceiling((half + 0.45) / 1.7 - 1e-6);     // half: half of the width of the ship
+            if (skew) n *= 2;
             r *= (half + 0.45) / n; w *= (half + 0.45) / n;
-            for (double t = t0; ; t = Math.Min(t + 1.2, t1))          // the cells are 2.5 m: none slips through
+            for (double t = t0; ; t = Math.Min(t + (skew ? 0.8 : 1.2), t1))          // the cells are 2.5 m: none slips through
             {
+                if (skew && Runtime.CurrentInstructionCount > 25000) { b0 = Math.Min(b0, t); b1 = Math.Max(b1, t1); return; }
                 for (int i = -n; i <= n; i++)
                     for (int j = -n; j <= n; j++)
                         if (!(been && t < len && (i != 0 || j != 0)) && !(own && t < 2.4 && i != 0 && j != 0) && g.CubeExists(Vector3I.Round((a + d * t + r * i + w * j) / s)))

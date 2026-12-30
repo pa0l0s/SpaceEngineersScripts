@@ -95,7 +95,7 @@ W korytarzu trzymaj się portu, do którego wchodzisz, nawet gdy przyjdzie id in
 
 ## Kilka baz obok siebie
 
-Każda baza może mieć własny kanał. W Custom Data bloku programowalnego bazy (TrafficControl) i każdego jej statku wpisz tę samą linię, np. `DockChannel=Zbig`. Statek pyta wtedy tylko na `Zbig.ask` i słucha tylko `Zbig.port`, baza tak samo. Bez tej linii obowiązuje kanał ze skryptu (`PaoloDock`). Linia zostaje przy wklejaniu nowej wersji skryptu. Baza czyta ją co 30 s, statek przy Recompile. Inny tekst w Custom Data nie przeszkadza. Naprawy przez drona spawającego (`PaoloWelder`, `SWFNet`) są wspólne, linia ich nie zmienia.
+Każda baza może mieć własny kanał. W Custom Data bloku programowalnego bazy (TrafficControl) i każdego jej statku wpisz tę samą linię, np. `DockChannel=Zbig`. Statek pyta wtedy tylko na `Zbig.ask` i słucha tylko `Zbig.port`, baza tak samo. Bez tej linii obowiązuje kanał ze skryptu (`PaoloDock`). Linia zostaje przy wklejaniu nowej wersji skryptu. Baza czyta ją co 30 s, statek przy Recompile. Inny tekst w Custom Data nie przeszkadza. Dron spawający (WelderDrone) też czyta tę linię: pyta wtedy na `PaoloWelder.Zbig.dron` i słucha `PaoloWelder.Zbig.port`. Naprawy (`PaoloWelder.fix`, `PaoloWelder.fixed`, `SWFNet`) i budowa są wspólne, linia ich nie zmienia.
 
 ## Wymagania i pułapki
 
