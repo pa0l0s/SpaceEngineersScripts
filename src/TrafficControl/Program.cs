@@ -33,8 +33,13 @@ namespace ScriptingClass
         static readonly bool LaserBase = true; // laser antennas on this grid: it is the base end of the laser link to one scout (docs/laser-protocol.md)
         static readonly bool PbScreen = true;  // the state on the screen of this programmable block; no other screen of a programmable block is touched
         const double RefreshSec = 30;          // s between two looks for new blocks
-        const string HoldChannel = "PaoloShip.hold"; // to the ship script of this grid: do not turn, somebody docks. The same text as there
+        const string HoldChannel = "PaoloShip.hold"; // to the ship script of this grid: do not turn, somebody docks (true), or look for new
+                                               // blocks, there are more of them now (false). The same text as there
         const string IgnoreTag = "Ignore";     // blocks with this in the name are left alone
+        const string LostChannel = "PaoloDrone.lost"; // a defence drone says here why it blows itself up (ReportChannel of src/AssaultDrone), "" = do not listen
+        const int LostKeep = 4;                // that many of the last lost drones are shown
+        const double LostShowSec = 3600;       // s a lost drone stays on the screen
+        const double LostSameSec = 10;         // s: the drone says it twice; the same sender within this time counts once
         // ----------------------
 
         IMyShipController _pit;
@@ -47,6 +52,8 @@ namespace ScriptingClass
         double _time, _lookT = -1e9;
         int _run, _phase;
         double _holdT = -1e9;
+        readonly HashSet<long> _ids = new HashSet<long>();
+        bool _idsSet;
         bool _near;                            // somebody asks for a port or stands in front of one
         string _shown = "";
         const MyShipConnectorStatus Locked = MyShipConnectorStatus.Connected;
@@ -57,7 +64,7 @@ namespace ScriptingClass
             _nhQuiet = false;   // set here only so that the game's compiler does not warn that nothing sets it
             if (LaserBase) { _netOn += LaserHear; _llBase = true; }
             Refresh();
-            if (DronePort) DroneRadio();
+            if (DronePort || DockPort) DroneRadio();
         }
 
         void Refresh()
@@ -81,24 +88,80 @@ namespace ScriptingClass
                 if (n > best) { best = n; _pit = c; }
             }
             if (LaserBase) LaserSetup(_tmp);
+            // A block that was not there before (the drone built it, or the player did): the ship script looks for it too.
+            // By the id, not the number: a block built anew in the place of a lost one is a new one.
+            bool grown = false;
+            for (int i = 0; i < _tmp.Count && !grown; i++) grown = !_ids.Contains(_tmp[i].EntityId);
+            if (grown && _idsSet) IGC.SendBroadcastMessage(HoldChannel, false, TransmissionDistance.CurrentConstruct);
+            if (grown || _ids.Count != _tmp.Count) { _ids.Clear(); for (int i = 0; i < _tmp.Count; i++) _ids.Add(_tmp[i].EntityId); }
+            _idsSet = true;
+        }
+
+        // ---------- defence drones that begin to blow themselves up: a warning, the drone may still call it off; nothing is answered ----------
+        class Lost { public long From; public string Name, Why; public Vector3D At; public double T; }
+        readonly List<Lost> _lost = new List<Lost>();
+        IMyBroadcastListener _lostIn;
+        readonly Dictionary<long, double> _lostSeen = new Dictionary<long, double>();   // sender: when its first word came; kept for LostSameSec, whatever is shown
+        readonly List<long> _lostOld = new List<long>();
+
+        void LostTick()
+        {
+            if (_lostIn == null) _lostIn = IGC.RegisterBroadcastListener(LostChannel);
+            while (_lostIn.HasPendingMessage)
+            {
+                var m = _lostIn.AcceptMessage();
+                if (!(m.Data is MyTuple<string, Vector3D, string>)) continue;
+                var d = (MyTuple<string, Vector3D, string>)m.Data;
+                // The second word of the same drone changes nothing: the list stays in the order of the first words.
+                double seen;
+                if (_lostSeen.TryGetValue(m.Source, out seen) && _time - seen < LostSameSec) continue;
+                _lostSeen[m.Source] = _time;
+                _lost.Add(new Lost { From = m.Source, Name = Short(d.Item1, 24), Why = Short(d.Item3, 60), At = d.Item2, T = _time });
+            }
+            if (_lostSeen.Count > 0)
+            {
+                _lostOld.Clear();
+                foreach (var p in _lostSeen) if (_time - p.Value >= LostSameSec) _lostOld.Add(p.Key);
+                for (int i = 0; i < _lostOld.Count; i++) _lostSeen.Remove(_lostOld[i]);
+            }
+            while (_lost.Count > 0 && (_lost.Count > LostKeep || _time - _lost[0].T > LostShowSec)) _lost.RemoveAt(0);
+        }
+
+        static string Short(string s, int n) { s = (s ?? "").Replace('\n', ' ').Replace('\r', ' '); return s.Length > n ? s.Substring(0, n) : s; }
+
+        // The newest one first. The distance is from this programmable block to where the drone was.
+        string LostText()
+        {
+            string t = "";
+            for (int i = _lost.Count - 1; i >= 0; i--)
+            {
+                var l = _lost[i];
+                double ago = _time - l.T;
+                t += (t.Length > 0 ? "\n" : "") + "Dron " + l.Name + ": " + l.Why + ", " + Vector3D.Distance(l.At, Me.GetPosition()).ToString("0") + " m, "
+                    + (ago < 60 ? ago.ToString("0") + " s" : (ago / 60).ToString("0") + " min") + " temu";
+            }
+            return t;
         }
 
         public void Main(string arg, UpdateType u)
         {
             _run++;
             _time += Runtime.TimeSinceLastRun.TotalSeconds;
-            if ((arg ?? "").Trim().ToLowerInvariant() == "refresh" || _time - _lookT > RefreshSec && _fxAt < 0) { Refresh(); if (DronePort) DroneRadio(); }
+            if ((arg ?? "").Trim().ToLowerInvariant() == "refresh" || _time - _lookT > RefreshSec && _fxAt < 0) { Refresh(); if (DronePort || DockPort) DroneRadio(); }
             if (_run % 50 == 0) _phase++;
             _near = DroneStays();
             // The ship script on this grid (StartShip) must not turn the ship now.
             if (_near && _time - _holdT >= 1) { _holdT = _time; IGC.SendBroadcastMessage(HoldChannel, true, TransmissionDistance.CurrentConstruct); }
             if (DronePort || DockPort) DockTick();
             ServiceTick();                          // src/Modules/Service.cs
+            // Without repairs nobody else reads the messages and runs the clock of Net.cs: the laser needs both.
+            if (!FixOn && LaserBase) { FixMail(); NetTick(Runtime.TimeSinceLastRun.TotalSeconds); }
             if (LaserBase) LaserTick(_pit != null && !_pit.Closed ? (Vector3D)_pit.GetShipVelocities().LinearVelocity : Vector3D.Zero);
             string t = "KONTROLA LOTOW";
             if (DronePort || DockPort) { string d = DockText(); if (d.Length > 0) t += "\n" + d; AtcTick(); }
             string fix = FixText(); if (fix.Length > 0) t += "\n" + fix;
             if (LaserBase && _llAnt.Count > 0) t += "\n" + LaserText();
+            if (LostChannel.Length > 0) { LostTick(); string lo = LostText(); if (lo.Length > 0) t += "\n" + lo; }
             if (PbScreen && t != _shown && Me.SurfaceCount > 0)
             {
                 _shown = t;

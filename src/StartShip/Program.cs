@@ -147,6 +147,7 @@ namespace ScriptingClass
             _time += Runtime.TimeSinceLastRun.TotalSeconds;
             arg = (arg ?? "").Trim().ToLowerInvariant();
             if (arg.Length > 0) Command(arg);
+            HoldHear();
             // A lost cockpit / panel / gyro: look for a new one every 30 s, not every run.
             if (_missing.Length == 0 && (_run % 12 == 0) && KeyBlockGone()) { FreeGyros(); Refresh(); }
             else if (_missing.Length > 0 && _time - _lookT > 30) Refresh();
@@ -1263,7 +1264,7 @@ namespace ScriptingClass
                     else if (e.Type == MyDetectedEntityType.SmallGrid) Guests(e);
                 }
             }
-            _near = Flying() && NearControl || DroneStays();
+            _near = Flying() && NearControl;
             _nSens = _ids.Count;
             // No sensor to trust = nobody knows: never switch off. A sensor without power leaves things as they are:
             // waking everything then would only drain the battery again. A sensor shot off must not stop the escape.
@@ -1343,11 +1344,21 @@ namespace ScriptingClass
 
         IMyBroadcastListener _holdIn;
         double _holdT = -1e9;
-        bool DroneStays()
+        bool DroneStays() { return _time - _holdT < 3; }
+
+        // In every run, so an old message never counts as a new one. true: somebody docks; false: the grid has new blocks.
+        void HoldHear()
         {
             if (_holdIn == null) _holdIn = IGC.RegisterBroadcastListener(HoldChannel);
-            while (_holdIn.HasPendingMessage) { _holdIn.AcceptMessage(); _holdT = _time; }
-            return _time - _holdT < 3;
+            bool look = false;
+            while (_holdIn.HasPendingMessage)
+            {
+                var m = _holdIn.AcceptMessage();
+                // Only from a programmable block of this ship, and only what it sends.
+                if (!(m.Data is bool) || !IGC.IsEndpointReachable(m.Source, TransmissionDistance.CurrentConstruct)) continue;
+                if ((bool)m.Data) _holdT = _time; else look = true;
+            }
+            if (look) { FreeGyros(); Refresh(); AutoRefill(); SensorSetup(); }
         }
 
         bool Ours(IMyTerminalBlock b) { return !b.Closed && b.IsSameConstructAs(Me); }   // not on a part undocked since Refresh

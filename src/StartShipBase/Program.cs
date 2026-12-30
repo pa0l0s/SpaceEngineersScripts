@@ -17,8 +17,8 @@ namespace ScriptingClass
         /// Copy code from here
 
         // StartShipBase - by Paolo
-        // PaoloStartShip rebuilt into a station. Gives ports to drones and ships (full size and small ones), asks the
-        // welder drone for repairs, runs the O2/H2 generator, the reactor, the assemblers and the cabin oxygen,
+        // PaoloStartShip rebuilt into a station. Ports, repairs by the welder drone and all radio are in the Traffic Control
+        // script (src/TrafficControl) in a programmable block of its own. This one runs the O2/H2 generator, the reactor, the assemblers and the cabin oxygen,
         // watches the safe zone chips, saves power when nobody is aboard. Never turns or moves the grid.
         // Manual: src/StartShipBase/README.md. Paste-ready copy: tools/pbmin.py. Argument: refresh.
 
@@ -54,6 +54,7 @@ namespace ScriptingClass
         static readonly bool KitScreen = true;     // survival kit: supplies of the base
         const int SlowSec = 30;
         const string IgnoreTag = "Ignore";     // blocks with this in the name are left alone, also the bottles of such containers
+        const string HoldChannel = "PaoloShip.hold"; // the Traffic Control script of this grid says here that there are new blocks to look for
         // ----------------------
 
         IMyShipController _pit;
@@ -64,7 +65,6 @@ namespace ScriptingClass
         readonly List<IMyReactor> _reacs = new List<IMyReactor>();
         readonly List<IMyGasTank> _tanks = new List<IMyGasTank>();
         readonly List<IMyGasGenerator> _gens = new List<IMyGasGenerator>();
-        readonly List<IMyShipConnector> _cons = new List<IMyShipConnector>();
         readonly List<IMyDoor> _doors = new List<IMyDoor>();
         readonly List<IMyAirVent> _vents = new List<IMyAirVent>();
         readonly List<IMyOxygenFarm> _farms = new List<IMyOxygenFarm>();
@@ -120,6 +120,11 @@ namespace ScriptingClass
             _time += Runtime.TimeSinceLastRun.TotalSeconds;
             arg = (arg ?? "").Trim().ToLowerInvariant();
             if (arg.Length > 0) Command(arg);
+            // The Traffic Control script of this grid says false here when the grid has new blocks (true is for ships: somebody docks).
+            if (_holdIn == null) _holdIn = IGC.RegisterBroadcastListener(HoldChannel);
+            bool look = false;
+            while (_holdIn.HasPendingMessage) { var m = _holdIn.AcceptMessage(); if (m.Data is bool && !(bool)m.Data && IGC.IsEndpointReachable(m.Source, TransmissionDistance.CurrentConstruct)) look = true; }
+            if (look) { Refresh(); AutoRefill(); SensorSetup(); }
             // A lost cockpit / panel: look for a new one every 30 s, not every run.
             if (_missing.Length == 0 && (_run % 12 == 0) && KeyBlockGone()) Refresh();
             else if (_missing.Length > 0 && _time - _lookT > 30) Refresh();
@@ -134,7 +139,7 @@ namespace ScriptingClass
             Echo("Runtime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
         }
 
-        const MyShipConnectorStatus Locked = MyShipConnectorStatus.Connected;
+        IMyBroadcastListener _holdIn;
         string _cmd = "";   // last command, shown in the PB panel: tells whether it arrived
 
         void Command(string arg)
@@ -156,7 +161,7 @@ namespace ScriptingClass
         {
             _lookT = _time; _missing = ""; _pit = null; _iceT = -1e9;
             _ctrl.Clear(); _panels.Clear(); _bats.Clear(); _prod.Clear(); _reacs.Clear(); _tanks.Clear(); _gens.Clear();
-            _cons.Clear(); _doors.Clear(); _vents.Clear(); _farms.Clear(); _algae.Clear(); _algaeB.Clear(); _algLeft.Clear(); _algFrom.Clear(); _sens.Clear(); _idle.Clear(); _kits.Clear(); _kitchens.Clear(); _redraw = true; _zones.Clear(); _asms.Clear(); _refs.Clear(); _grids.Clear(); _grids.Add(Me.CubeGrid); _inv.Clear(); _tmp.Clear();
+            _doors.Clear(); _vents.Clear(); _farms.Clear(); _algae.Clear(); _algaeB.Clear(); _algLeft.Clear(); _algFrom.Clear(); _sens.Clear(); _idle.Clear(); _kits.Clear(); _kitchens.Clear(); _redraw = true; _zones.Clear(); _asms.Clear(); _refs.Clear(); _grids.Clear(); _grids.Add(Me.CubeGrid); _inv.Clear(); _tmp.Clear();
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
             int best = -1;
             for (int i = 0; i < _tmp.Count; i++)
@@ -191,7 +196,7 @@ namespace ScriptingClass
                 var pr = b as IMyPowerProducer; if (pr != null) { _prod.Add(pr); var re = b as IMyReactor; if (re != null) _reacs.Add(re); continue; }
                 var tk = b as IMyGasTank; if (tk != null) { _tanks.Add(tk); continue; }
                 var gn = b as IMyGasGenerator; if (gn != null) { if (mine) _gens.Add(gn); continue; }
-                var cn = b as IMyShipConnector; if (cn != null) { _cons.Add(cn); continue; }
+                if (b is IMyShipConnector) continue;
                 var dr = b as IMyDoor; if (dr != null) { if (mine) _doors.Add(dr); continue; }
                 var av = b as IMyAirVent; if (av != null) { if (mine) _vents.Add(av); continue; }
                 var of = b as IMyOxygenFarm; if (of != null) { _farms.Add(of); continue; }
@@ -226,16 +231,6 @@ namespace ScriptingClass
             return p.BlockDefinition.SubtypeId.Contains("Corner") ? mw / 2 : mw;
         }
 
-        bool PilotInput()
-        {
-            for (int i = 0; i < _ctrl.Count; i++)
-            {
-                var c = _ctrl[i];
-                if (c.Closed || !c.IsUnderControl) continue;
-                if (c.RotationIndicator.LengthSquared() > 1e-4 || Math.Abs(c.RollIndicator) > 0.01 || c.MoveIndicator.LengthSquared() > 1e-4) return true;
-            }
-            return false;
-        }
         // =====================================================================
         // Power, supplies, stopping distance
         // =====================================================================

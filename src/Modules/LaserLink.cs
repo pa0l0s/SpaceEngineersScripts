@@ -48,6 +48,7 @@ namespace ScriptingClass
         readonly Dictionary<long, string> _llWait = new Dictionary<long, string>();     // enemies seen while there was no way to tell, newest report of each
         readonly Dictionary<long, double> _llWaitT = new Dictionary<long, double>();
         readonly List<int> _llPick = new List<int>();
+        readonly List<long> _llIds = new List<long>();
         bool _llBase, _llUp;                       // this is the base; a laser is connected
         long _llPeer;                              // the other side, 0 = none
         int _llOn, _llMine, _llFoeN;               // connected antennas of the other side and of this one, one bit each
@@ -91,16 +92,26 @@ namespace ScriptingClass
                 for (int i = 0; i < _llAnt.Count; i++) t += NetPut("p" + i, _llAnt[i].B.GetPosition());
                 if ((_llPeer == 0 || !NetSend(_llPeer, "LASER", t)) && !_llBase) NetSend(0, "LASER", t);
             }
+            if (_llTold.Count > 50) LaserOld(_llTold, LaserFoeSec);
             // An enemy seen while there was no way to tell: one in a run.
             if (_llWait.Count > 0)
             {
+                LaserOld(_llWaitT, LaserFoeOld);
+                for (int i = 0; i < _llIds.Count; i++) _llWait.Remove(_llIds[i]);
                 long id = 0;
                 foreach (var k in _llWait.Keys) { id = k; break; }
-                double old = _netT - _llWaitT[id];
-                if (old > LaserFoeOld || _llPeer != 0 && NetSend(_llPeer, "WROG", _llWait[id] + NetPut("wiek", old))) { _llWait.Remove(id); _llWaitT.Remove(id); }
+                if (id != 0 && _llPeer != 0 && NetSend(_llPeer, "WROG", _llWait[id] + NetPut("wiek", _netT - _llWaitT[id]))) { _llWait.Remove(id); _llWaitT.Remove(id); }
             }
 
             if (!_llBase) LaserAim();
+        }
+
+        // Takes out what is older than that; _llIds tells which ones.
+        void LaserOld(Dictionary<long, double> t, double sec)
+        {
+            _llIds.Clear();
+            foreach (var p in t) if (_netT - p.Value > sec) _llIds.Add(p.Key);
+            for (int i = 0; i < _llIds.Count; i++) t.Remove(_llIds[i]);
         }
 
         // As far as the other side is, and a bit more. 5 % of play: the game is not told a new range in every run.
@@ -214,11 +225,16 @@ namespace ScriptingClass
         {
             double t;
             if (_llBase || _llTold.TryGetValue(id, out t) && _netT - t < LaserFoeSec) return;
-            if (_llTold.Count > 50) _llTold.Clear();
             _llTold[id] = _netT; _llFoeN++; _llFoeT = _netT; _llFoeName = name ?? "";
             string text = "id=" + id + ";" + NetPut("poz", at) + NetPut("v", vel) + "nazwa=" + _llFoeName.Replace(';', ' ').Replace('=', ' ') + ";";
             if (_llPeer != 0 && NetSend(_llPeer, "WROG", text)) { _llWait.Remove(id); _llWaitT.Remove(id); return; }
-            if (_llWait.Count > 50) { _llWait.Clear(); _llWaitT.Clear(); }
+            // Full: the oldest one makes room for a new enemy.
+            if (_llWait.Count >= 50 && !_llWait.ContainsKey(id))
+            {
+                long drop = 0; double least = double.MaxValue;
+                foreach (var p in _llWaitT) if (p.Value < least) { least = p.Value; drop = p.Key; }
+                _llWait.Remove(drop); _llWaitT.Remove(drop);
+            }
             _llWait[id] = text; _llWaitT[id] = _netT;
         }
 

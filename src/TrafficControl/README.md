@@ -8,8 +8,9 @@ Stan 2026-12-29: kompiluje się i przechodzi kompilator gry. **W grze w tej post
 
 1. Zadokuj wszystkie drony spawające do bazy. Dron poza bazą pamięta stary PB i nie dostanie portu, dopóki nie zadokuje.
 2. `python tools/pbmin.py src/TrafficControl/Program.cs` i wklej do **nowego** bloku programowalnego na głównej siatce (tej z kokpitem), Recompile.
-3. Wgraj nową wersję StartShip albo StartShipBase do starego PB (`python tools/pbmin.py src/StartShip/Program.cs`), Recompile. Stara wersja też dawała porty: dwa skrypty naraz kłócą się o te same statki.
-4. Jeśli na bazie jest PB z `src/ShipLaser`, usuń go: łącze laserowe trzyma teraz TrafficControl (`LaserBase`).
+3. Jeśli stary PB ma w Custom Data listę bloków do odbudowy (zaczyna się od `WDL1`), przenieś ją do Custom Data PB z TrafficControl i kliknij tam Recompile. Bez niej dron nie odbuduje zniszczonych bloków.
+4. Wgraj nową wersję StartShip albo StartShipBase do starego PB (`python tools/pbmin.py src/StartShip/Program.cs`), Recompile. Stara wersja też dawała porty: dwa skrypty naraz kłócą się o te same statki.
+5. Jeśli na bazie jest PB z `src/ShipLaser`, usuń go: łącze laserowe trzyma teraz TrafficControl (`LaserBase`).
 
 Przy starcie i co 30 s skrypt sam znajduje connectory, anteny, anteny laserowe i ekrany. Antenie radiowej daje co najmniej 2 km (`DroneRange`), chyba że ma `Ignore` w nazwie. Komenda `refresh` szuka bloków od razu.
 
@@ -35,7 +36,7 @@ Nic nie ustawiasz: baza sama daje każdemu dronowi z `src/WelderDrone` jego wła
 - Zadokowany statek innego gracza, do którego nie masz dostępu, baza widzi tylko częściowo: sam grid z connectorem, bez części na tłokach i rotorach.
 - Blok po skosie tuż przy connectorze (np. czujnik) nie przeszkadza, dron ustawia się równo z kratką statku. Gdy blok wystaje z boku albo dalej, baza da ten connector dopiero, gdy raz ręcznie zadokujesz tam drona. Dron pamięta do 10 takich portów.
 - Gdy nie ma wolnego portu, linia `Port dla ...:` mówi, co jest nie tak z pozostałymi (`zajety`, `wylaczony`, `uszkodzony`, `ma zasloniety wylot`). Zwolniony port dron dostaje w kilka sekund.
-- **Po przebudowie statku kliknij Recompile.** Nowych connectorów, rotorów i tłoków skrypt sam nie szuka.
+- Nowe connectory, rotory i tłoki skrypt znajduje sam co 30 s; komenda `refresh` robi to od razu.
 - Gdy dron prosi o miejsce, baza przestaje obracać statek do słońca. Nie daje zgody, gdy sterujesz statkiem albo leci nim blok AI.
 - Każdy dron ma na panelu PB swoją linię `Port dla <nazwa grida>:` z connectorem i powodem, jeśli czeka. Zanim pierwszy raz zadokuje, nazywa się tam po prostu `drona`.
 - Antena dostaje co najmniej 2 km zasięgu (`DroneRange`) na starcie i przy Recompile, chyba że ma `Ignore` w nazwie. Kanał (`DroneChannel`) musi być taki sam jak `Channel` w skrypcie drona. `DronePort = false` wyłącza port drona.
@@ -67,7 +68,7 @@ Dron stawia od nowa bloki, których już nie ma, także pancerz. Potrzebuje proj
 
 1. Postaw projektor na głównym gridzie statku (tym z kokpitem). Odepnij zadokowane statki i zapisz blueprint sprawnego statku (Ctrl+B).
 2. Wczytaj ten blueprint do projektora. Przesunięcie i obrót skrypt ustawi sam.
-3. `python tools/bplist.py "<nazwa blueprintu>"` i wklej schowek do Custom Data **PB statku**. Recompile.
+3. `python tools/bplist.py "<nazwa blueprintu>"` i wklej schowek do Custom Data **PB z TrafficControl** (nie PB ze StartShip). Recompile.
 
 - Panel PB: `Zniszczone: 4` i powód, jeśli dron nie może budować. Pusto = wszystko stoi.
 - Najpierw kończy zaczęte bloki, potem według ważności jak przy naprawie. Pancerz na końcu.
@@ -81,6 +82,7 @@ Baza podaje wolny port każdemu statkowi Twojemu albo z Twojej frakcji, którego
 
 - Koparka `Minerek` z [SEAI](https://github.com/Zbig281/SEAI) używa tego samego protokołu: działa z tą bazą bez zmian, `DockChannel` po obu stronach to `PaoloDock`.
 - `DockCheckClearance = false`: innym statkom skrypt nie odmawia portu przez zasłonięty wylot, bo zgrubny obrys odrzucał też dobre porty. Prześwit sprawdzasz sam. Drony spawające mają tę kontrolę zawsze.
+- **Ostrzeżenia dronów obronnych:** dron z `src/AssaultDrone` nadaje nazwę, pozycję i powód, gdy zaczyna odliczanie do autodestrukcji (kanał `PaoloDrone.lost`). To ostrzeżenie, nie potwierdzenie straty: dron może odliczanie przerwać, gdy odzyska kontakt albo awaria ustąpi. Ekran PB i panel terminala pokazują 4 ostatnie przez godzinę: `Dron <nazwa>: <powód>, <odległość> m, <ile temu>`. Baza nic dronowi nie odsyła.
 - **Ekran portów:** panel LCD z `[SEAI] DOK` w nazwie, na tym samym gridzie co PB. Pokazuje, kto stoi w porcie, kto podchodzi, kto czeka i dlaczego. Nowy panel skrypt znajduje w ciągu 10 s. Gaśnie razem z innymi, gdy nikogo nie ma na statku. Autor: Zbig281 ([SEAI](https://github.com/Zbig281/SEAI)), moduł `src/Modules/DockLcd.cs`.
 - Zasady wyboru są te same co dla drona, tylko baza sprawdza wylot na szerokość i długość danego statku.
 - Mały port (`LargeBlockInsetConnectorSmall`) dostają tylko statki z małym connectorem, np. dron z `src/AssaultDrone`, i tylko takie porty. Statki z pełnym connectorem i drony spawające małego portu nie dostaną.

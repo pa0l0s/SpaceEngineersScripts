@@ -16,9 +16,6 @@ Przy pierwszym starcie po StartShip skrypt raz wyłącza bloki AI Move, które s
 
 Działa tak samo, opis jest w [README StartShip](../StartShip/README.md):
 
-- porty dla dronów spawających i innych statków, także małe porty (`LargeBlockInsetConnectorSmall`) dla statków z małym connectorem, np. `src/AssaultDrone`
-- naprawa i odbudowa bazy przez drona z `src/WelderDrone`
-- ekran portów `[SEAI] DOK`
 - generator O2/H2, reaktor, butle, tlen w kabinie
 - zapas komponentów, podział kolejki między assemblery, opróżnianie rafinerii i assemblerów
 - oszczędzanie prądu, gdy nikogo nie ma (światła, wykrywacz rud, LCD i kuchnia gasną; rafinerie i assemblery pracują, dopóki jest energia albo uran)
