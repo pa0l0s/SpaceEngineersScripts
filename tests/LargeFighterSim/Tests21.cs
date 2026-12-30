@@ -121,4 +121,22 @@ public partial class Chosen18
         w.Sec(8);
         Assert.Equal(names, ship.Turrets.Select(NameOf).ToList());
     }
+
+    [Fact(DisplayName = "t21 znacznik w Custom Data albo malymi literami w nazwie: wiezyczka tez strzela; nazwa bez znacznika zostaje bez niego")]
+    public void MarkedInCustomData()
+    {
+        AllAimed();
+        P data = ship.Artillery[0], small = ship.Artillery[1], none = ship.Artillery[2];
+        foreach (var t in ship.Turrets) Unmark(t);
+        data.V["CustomData"] = "moje\n[cel]\n";
+        small.V["CustomName"] = NameOf(small) + " [cel]";
+        Choose();
+        w.Sec(7);
+        Assert.True(Fires(data));
+        Assert.True(Fires(small));
+        Assert.False(Fires(none));
+        Assert.DoesNotContain("[", NameOf(data));
+        Assert.Equal("moje\n[cel]\n", data.Get<string>("CustomData"));
+        Assert.Contains("(wycelowane 2/2)", Combat);
+    }
 }

@@ -308,7 +308,7 @@ Ustawienia w CONFIG: `ContactKeep`, `TurretFresh`, `ContactStale`, `ScanDim`, `S
 
 Wieżyczki same strzelają tylko do wrogów. Komendą wskazujesz im **jeden** cel, także neutralny; inni neutralni pozostają bezpieczni (`TargetNeutrals` jest cały czas wyłączone).
 
-0. **Oznacz wieżyczki:** dopisz `[Cel]` do nazwy tych, które mają strzelać do wskazanego celu (np. `LFMK1.Artillery Top 1 [Cel]`). Wybierz artylerię i assault, które widzą do przodu: wieżyczka, która celuje przez kadłub, trafia własny statek. Recompile nie jest potrzebny, nazwa jest czytana na bieżąco.
+0. **Oznacz wieżyczki:** dopisz `[Cel]` do nazwy tych, które mają strzelać do wskazanego celu (np. `LFMK1.Artillery Top 1 [Cel]`). Wybierz artylerię i assault, które widzą do przodu: wieżyczka, która celuje przez kadłub, trafia własny statek. Zamiast w nazwie możesz wpisać `[Cel]` w Custom Data wieżyczki (osobna linia, reszta zawartości zostaje): tam nic go nie nadpisze. Wielkość liter nie ma znaczenia. Recompile nie jest potrzebny, nazwa i Custom Data są czytane na bieżąco.
 1. Ustaw na pasku kokpitu przycisk: blok programowalny, Run, argument `cel`. Drugi przycisk: `pusc`.
 2. Skieruj dziób prosto na cel i naciśnij `cel`. Działa z obu kokpitów. Celu zablokowanego w kokpicie gra skryptom nie podaje, dlatego liczy się to, co jest przed dziobem.
 3. Na `WALKA` pojawia się `CEL: nazwa odległość (wycelowane N/M)`, N to liczba wieżyczek wycelowanych w cel, M liczba oznaczonych `[Cel]`; `(BRAK WIEZYCZEK [Cel])`: żadna nie jest oznaczona, więc nikt nie strzeli; na skanerze biały pierścień wokół celu.

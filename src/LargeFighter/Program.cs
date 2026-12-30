@@ -108,7 +108,7 @@ namespace ScriptingClass
 
         // The target of the command "cel", also a neutral one: all turrets attack it.
         const double LockRange = 2500;             // m, the ray that looks for it
-        const string LockTag = "[Cel]";            // only a turret with it in the name aims and shoots at that target: mark those that see forward
+        const string LockTag = "[Cel]";            // only a turret with it in the name or in Custom Data aims and shoots at that target: mark those that see forward
         // m a shell flies (the API does not tell it; Range of a turret is only how far it looks for targets). Other marked kinds: their Range.
         const double LockArtFar = 2000, LockAssaultFar = 1400;
         const double LockLost = 10;                // s unseen before it is let go
@@ -717,8 +717,9 @@ namespace ScriptingClass
         // The same for a block that counts, or is set back, damaged too.
         bool Mine(IMyTerminalBlock b) { return Ours(b) && !Skipped(b); }
 
-        // A turret for the target of "cel": marked by the player, and not left alone.
-        static bool Picked(IMyTerminalBlock b) { return b.CustomName.Contains(LockTag) && !Skipped(b); }
+        // A turret for the target of "cel": marked by the player in its name or its Custom Data, in any case of letters, and not left alone.
+        static bool Picked(IMyTerminalBlock b) { return (HasTag(b.CustomName) || HasTag(b.CustomData)) && !Skipped(b); }
+        static bool HasTag(string s) { return s.IndexOf(LockTag, StringComparison.OrdinalIgnoreCase) >= 0; }
 
         // m, as far as a marked turret may shoot at the target.
         static double Reach(IMyLargeTurretBase t)
@@ -794,7 +795,7 @@ namespace ScriptingClass
                 }
                 var n = _names.Dequeue();
                 // Lost since it was looked at: no name. The mark of a turret stays behind the new name.
-                if (Ours(n.Key)) n.Key.CustomName = n.Value + (n.Key.CustomName.Contains(LockTag) ? " " + LockTag : "");
+                if (Ours(n.Key)) n.Key.CustomName = n.Value + (HasTag(n.Key.CustomName) ? " " + LockTag : "");
             }
         }
 
