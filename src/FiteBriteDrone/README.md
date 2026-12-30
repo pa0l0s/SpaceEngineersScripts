@@ -64,7 +64,7 @@ Potem ustaw ręcznie jedno: w bloku **AI Offensive** zaznacz działo artyleryjsk
 - Nazwy: przed każdą nazwą dopisuje wielkie litery i cyfry z nazwy grida (`Fite Brite Drone_7` -> `FBD7.`). Po zmianie nazwy grida podmienia stary przedrostek. Ukrywa bloki na HUD.
 - AI Offensive: włączony, bez celów neutralnych, cel najbliższy, "Stay at range" 1700-1900 m, uniki. AI Flight: omijanie przeszkód.
 - Czujnik: gracze (właściciel, sojusznicy, wrogowie), pełny zasięg. Kamery: raycast włączony, gdy jest ekran skanera.
-- Warhead rozbrojony, żyroskopy 100%, beacon wyłączony, connector bez wyrzucania i zbierania, autopilot Remote Control wyłączony.
+- Warhead rozbrojony, żyroskopy 100%, beacon włączony na 1500 m (`BeaconRange`), connector bez wyrzucania i zbierania, autopilot Remote Control wyłączony.
 - Gasi reflektory. Antenami radiowymi i światłami steruje dalej przez cały czas.
 
 ## Bloki
@@ -334,7 +334,7 @@ Bloki CONFIG są na początku wklejonego skryptu i kolejno dalej przy modułach.
 | `Stealth` | `true` | cisza radiowa przy laserze |
 | `RadioRange`, `QuietRange` | 3500, 200 m | radio bez łącza i z łączem |
 | `QuietAfter`, `QuietGiveUp` | 3, 10 s | kiedy ściszyć; kiedy zrezygnować |
-| `BeaconRange` | 0 | beacon wyłączony |
+| `BeaconRange` | 1500 | zasięg beacona w metrach, ustawiany przy Recompile; 0 wyłącza beacon. W tym zasięgu statek widzi każdy, także wróg |
 | `LaserTwo`, `LaserMax` | `true`, 0 | drugie łącze; limit zasięgu lasera (0: bez) |
 | `LaserLose` | 120 s | po jakim milczeniu inna baza może odpowiedzieć |
 | `RepairAsk`, `Rebuild` | `true` | wzywanie drona; odbudowa |

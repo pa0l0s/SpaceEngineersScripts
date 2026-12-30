@@ -54,7 +54,7 @@ namespace ScriptingClass
         static readonly bool RadarNeedsMove = false; // true when the AI Offensive block finds nothing in the port with the AI Flight block off
         static readonly bool NameBlocks = true;      // puts a short name of the drone in front of the name of every block
         const string NamePrefix = "";                // that short name; "" = capitals and digits of the name of the grid
-        static readonly float BeaconRange = 0;       // m, 0 = beacon off
+        static readonly float BeaconRange = 1500;    // m, 0 = beacon off. Everybody in this range sees the ship, enemies too
         const double Cruise = 100;                   // m/s on the way home, relative to the base; it slows by itself for the braking distance
         const double TurnSec = 15;                   // s of flight before the place in front of the port at which it turns from nose first to connector first. Half a turn
                                                      // takes about 6 s; the API does not give the strength of the gyros
