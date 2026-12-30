@@ -107,7 +107,7 @@ namespace ScriptingClass
         const double BaseAgain = 30;               // s before the base is gone through again for a part it did not have enough of
 
         // The target of the command "cel", also a neutral one: all turrets attack it.
-        const double LockRange = 2500;             // m, the ray that looks for it
+        const double LockRange = 4000;             // m, the ray that looks for it
         const string LockTag = "[Cel]";            // only a turret with it in the name or in Custom Data aims and shoots at that target: mark those that see forward
         // m a shell flies (the API does not tell it; Range of a turret is only how far it looks for targets). Other marked kinds: their Range.
         const double LockArtFar = 2000, LockAssaultFar = 1400;

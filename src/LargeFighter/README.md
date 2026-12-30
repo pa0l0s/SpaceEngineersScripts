@@ -345,7 +345,7 @@ W każdej innej chwili go wyłącza, dopóki trwa cel, a także po starcie, prze
 - **Cel z podsiatkami** (części na rotorze, tłoku, zawiasie albo statek przypięty konektorem mają w grze własne numery; jak podają je wieżyczka i promień, nie jest sprawdzone w grze): celem jest tylko ta siatka, w którą trafił promień `cel`. Gdy wieżyczka poda podsiatkę, milknie ta jedna; gdy promień kamery trafi w podsiatkę zamiast w cel, wszystkie wstrzymują ogień na 1,5 s (`cos zaslania cel`), a gdy przez 10 s widać tylko podsiatkę, cel jest puszczany. Wyceluj wtedy `cel` w inną część statku.
 - Celują w środek siatki, nie w wybrany blok. Duży statek z pustym środkiem mogą omijać.
 - Kamery muszą cały czas widzieć cel. Zasłonięty (asteroida, inny statek, własny kadłub) jest puszczany po 10 s.
-- Wieżyczki poza zasięgiem nie strzelają. Promień szuka celu do 2500 m (`LockRange`), dalej niż strzela artyleria.
+- Wieżyczki poza zasięgiem nie strzelają. Promień szuka celu do 4000 m (`LockRange`), dalej niż strzela artyleria.
 - Gdy zginą oba bloki programowalne (albo jedyny), wieżyczki zostają wycelowane w ostatnie miejsce, a przy `LockShoot = true` mogą dalej strzelać: przejmij je ręcznie. Po błędzie skryptu są zwalniane; wieżyczka, której nie udało się zwolnić, nie zatrzymuje pozostałych, a skrypt, jeśli działa, próbuje jeszcze raz co sekundę.
 - Puszczenie celu, start i przejęcie przywracają też wieżyczkom domyślne ustawienie losowego obrotu w spoczynku (Idle Movement).
 
@@ -358,7 +358,7 @@ W każdej innej chwili go wyłącza, dopóki trwa cel, a także po starcie, prze
 | Linia | Co znaczy |
 |---|---|
 | `start`, `przejecie`, `puszczony` | powód; `zwolnione` = ile wieżyczek wróciło do zwykłego celowania, `Shoot bylo` = ile miało wtedy włączone `Shoot` |
-| `...; cel; LargeGrid; Neutral; 1200.0 m; 2.5 m/s; kamera 2500.0 z 2500` | wzięty cel: rodzaj i stosunek według gry, odległość, prędkość, zasięg kamery dostępny i żądany; `odmowa` i `nic przed dziobem` podobnie |
+| `...; cel; LargeGrid; Neutral; 1200.0 m; 2.5 m/s; kamera 4000.0 z 4000` | wzięty cel: rodzaj i stosunek według gry, odległość, prędkość, zasięg kamery dostępny i żądany; `odmowa` i `nic przed dziobem` podobnie |
 | `1200.0 m; 0.1 s temu, promien` | co 2 s: odległość, kiedy i przez co cel był ostatnio widziany (`wiezyczka`, `czujnik`, `promien`) |
 | `ogien wstrzymany: ...` | na końcu linii co 2 s: `cel niewidoczny` (nikt nie widział go od 1,5 s) albo `cos zaslania cel` (promień trafił w inny statek albo postać) |
 | `promienie 6/5` | promienie wysłane do celu i trafione od poprzedniej takiej linii |
@@ -504,7 +504,7 @@ Stałe na początku skryptu (wklejonego też: komentarze w blokach CONFIG zostaj
 | `GroundSpeed`, `GroundAlt` | 0,5 m/s, 25 m | kiedy statek "stoi na ziemi" |
 | `ContactKeep`, `TurretFresh`, `ContactStale`, `ContactMax`, `ScanRanges` | 20 s, 2 s, 5 s, 24, 1/2/5/10 km | skaner |
 | `ScanDim`, `ScanDark` | 0,55, 0,28 | jasność kontaktu, którego śledzą tylko kamery i którego nikt nie widzi |
-| `LockRange`, `LockLost`, `LockBlind` | 2500 m, 10 s, 1,5 s | wybrany cel: zasięg promienia komendy `cel`; po jakim czasie niewidziany jest puszczany; po jakim niewidziany nie jest już ostrzeliwany |
+| `LockRange`, `LockLost`, `LockBlind` | 4000 m, 10 s, 1,5 s | wybrany cel: zasięg promienia komendy `cel`; po jakim czasie niewidziany jest puszczany; po jakim niewidziany nie jest już ostrzeliwany |
 | `LockLogMax` | 60 | ile linii dziennika celu zostaje |
 | `HurtShow` | 30 s | czerwone światło po trafieniu |
 | `Stock` | patrz "Zapas części" | zapas części |

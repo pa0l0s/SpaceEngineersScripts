@@ -127,7 +127,7 @@ public partial class Chosen18
         ahead = Put(1200, who: who, type: type);
         rays.Clear();
         w.Tick(" CEL ");
-        Assert.Equal(2500.0, Assert.Single(rays));
+        Assert.Equal(4000.0, Assert.Single(rays));
         Assert.Equal(500, Lock);
         Assert.Contains("CEL: Handlarz 1200 m, " + kind, Said);
         w.Sec(2);
@@ -988,7 +988,7 @@ public partial class Chosen18
             var lines = LogLines.Select(Rest).ToList();
             Assert.StartsWith("moje\nnotatki\n" + LogMark + "\n", Data);
             string taken = Assert.Single(lines, l => l.Contains("; cel; "));
-            foreach (string part in new[] { "Handlarz 1200 m; duzy statek; neutralny", "; cel; LargeGrid; Neutral; 1200.0 m; 2.5 m/s; kamera 2500.0 z 2500" }) Assert.Contains(part, taken);
+            foreach (string part in new[] { "Handlarz 1200 m; duzy statek; neutralny", "; cel; LargeGrid; Neutral; 1200.0 m; 2.5 m/s; kamera 4000.0 z 4000" }) Assert.Contains(part, taken);
             var states = lines.Where(l => l.Contains("; promienie ")).ToList();
             Assert.InRange(states.Count, 4, 7);
             string last = states.Last();
@@ -1051,10 +1051,10 @@ public partial class Chosen18
     }
 
     [Theory(DisplayName = "t18 log: powod odmowy i puszczenia")]
-    [InlineData("pusto", "nic przed dziobem; kamera 2500.0 z 2500")]
-    [InlineData("swoj", "odmowa; swoj: Handlarz; LargeGrid; Friends; 700.0 m; 0.0 m/s; kamera 2500.0 z 2500")]
-    [InlineData("skala", "odmowa; nie statek: Handlarz; Asteroid; NoOwnership; 700.0 m; 0.0 m/s; kamera 2500.0 z 2500")]
-    [InlineData("kamera", "zadna kamera z przodu niegotowa; kamera 300.0 z 2500")]
+    [InlineData("pusto", "nic przed dziobem; kamera 4000.0 z 4000")]
+    [InlineData("swoj", "odmowa; swoj: Handlarz; LargeGrid; Friends; 700.0 m; 0.0 m/s; kamera 4000.0 z 4000")]
+    [InlineData("skala", "odmowa; nie statek: Handlarz; Asteroid; NoOwnership; 700.0 m; 0.0 m/s; kamera 4000.0 z 4000")]
+    [InlineData("kamera", "zadna kamera z przodu niegotowa; kamera 300.0 z 4000")]
     [InlineData("zgubiony", "puszczony; zgubiony")]
     [InlineData("away", "puszczony; brak pilota")]
     [InlineData("czuwa", "puszczony; czuwa")]
