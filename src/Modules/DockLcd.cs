@@ -126,11 +126,19 @@ namespace ScriptingClass
                 var s = _atcShips[i];
                 if (s.Connected && !s.Seen) AtcEvent("ODLACZONY / " + AtcName(s));
                 s.Connected = s.Seen;
-                if (s.Connected || _time - s.Rx >= 5) continue;
-                if (s.Grant && _time - s.Tx < 5 && s.TxOk && (s.Ask || s.Way || s.Fix)) _atcApproach++;
-                else if (s.Ask || s.Way || s.Fix) _atcWaiting++;
+                int kind = AtcKind(s);
+                if (kind == 0) _atcApproach++; else if (kind == 3) _atcWaiting++;
             }
             _atcFirst = false;
+        }
+        // What the ship is doing, for the counts in the head and for its icon:
+        // 0 = coming, 1 = docked, 2 = silent, 3 = waiting for a port, 4 = only talks (asks where the port is, wants nothing).
+        int AtcKind(AtcShip s)
+        {
+            if (s.Connected) return 1;
+            if (_time - s.Rx >= 5) return 2;
+            if (!s.Ask && !s.Way && !s.Fix) return 4;
+            return s.Grant && _time - s.Tx < 5 && s.TxOk ? 0 : 3;
         }
         string AtcState(AtcShip s, out Color color)
         {
@@ -188,6 +196,7 @@ namespace ScriptingClass
             catch (Exception) { Echo("LCD DOK: blad odczytu panelu"); }
         }
         // Rendering uses only the display snapshot. It never requests or grants a port.
+        const int AtcRows = 9;                     // ships on one page
         void AtcDraw(IMyTextSurface screen)
         {
             RectangleF v; var frame = Open(screen, out v);
@@ -195,62 +204,64 @@ namespace ScriptingClass
             {
                 float w = v.Width, h = v.Height, x = v.X, y = v.Y;
                 Color dim = new Color(135, 161, 181), line = new Color(30, 65, 85), card = new Color(10, 23, 35);
-                Txt(frame, screen, "KONTROLA DOKOW", x + w * .04f, y + h * .055f, w * .76f, h * .055f, CCyan, AtLeft);
-                AtcIcon(frame, 2, x + w * .92f, y + h * .055f, Math.Min(w * .065f, h * .06f), _time - _atcRx < 5 ? CGreen : CGray);
-                Txt(frame, screen, "MATKA / " + (DockPort ? DockChannel : "DOK RADIO WYL"), x + w * .04f, y + h * .105f, w * .9f, h * .027f, dim, AtLeft);
-                string[] labels = { "POLACZONE", "PODEJSCIE", "CZEKAJA" };
+                // Head: title, the channel, and the three counts as icons (docked, coming, waiting).
+                Txt(frame, screen, "KONTROLA DOKOW", x + w * .04f, y + h * .036f, w * .42f, h * .044f, CCyan, AtLeft);
+                Txt(frame, screen, "MATKA / " + (DockPort ? DockChannel : "DOK RADIO WYL"), x + w * .04f, y + h * .074f, w * .42f, h * .022f, dim, AtLeft);
                 int[] counts = { _atcConnected, _atcApproach, _atcWaiting };
                 Color[] colors = { CGreen, CCyan, CYellow };
+                float icon = Math.Min(w * .045f, h * .045f);
                 for (int i = 0; i < 3; i++)
                 {
-                    float cx = x + w * (.19f + i * .31f);
-                    Box(frame, "SquareSimple", cx, y + h * .205f, w * .285f, h * .14f, card);
-                    AtcIcon(frame, i == 0 ? 1 : 0, cx - w * .077f, y + h * .185f, Math.Min(w * .047f, h * .055f), colors[i]);
-                    Txt(frame, screen, counts[i].ToString(), cx + w * .015f, y + h * .185f, w * .13f, h * .071f, colors[i]);
-                    Txt(frame, screen, labels[i], cx, y + h * .245f, w * .26f, h * .027f, dim);
+                    float cx = x + w * (.52f + i * .125f);
+                    AtcIcon(frame, i == 0 ? 1 : i == 1 ? 0 : 3, cx, y + h * .05f, icon, colors[i]);
+                    Txt(frame, screen, counts[i].ToString(), cx + w * .033f, y + h * .05f, w * .06f, h * .05f, colors[i], AtLeft);
                 }
-                int pages = Math.Max(1, (_atcShips.Count + 2) / 3), page = (int)(_time / 8) % pages;
-                Txt(frame, screen, "STATKI / " + (page + 1) + "/" + pages, x + w * .04f, y + h * .307f, w * .53f, h * .028f, dim, AtLeft);
-                Txt(frame, screen, "NIEPOLACZONE: " + _atcOpen, x + w * .96f, y + h * .307f, w * .4f, h * .025f, dim, AtRight);
-                for (int row = 0; row < 3; row++)
+                AtcIcon(frame, 2, x + w * .93f, y + h * .05f, icon * 1.2f, _time - _atcRx < 5 ? CGreen : CGray);
+                int pages = Math.Max(1, (_atcShips.Count + AtcRows - 1) / AtcRows), page = (int)(_time / 8) % pages;
+                if (_atcShips.Count == 0)
                 {
-                    int index = page * 3 + row; float cy = y + h * (.39f + row * .123f);
-                    if (index >= _atcShips.Count)
-                    {
-                        if (_atcShips.Count == 0 && row == 1)
-                        {
-                            AtcIcon(frame, 2, x + w * .5f, cy - h * .04f, h * .05f, CGray);
-                            Txt(frame, screen, "OCZEKIWANIE NA STATKI", x + w * .5f, cy + h * .02f, w * .83f, h * .044f, dim);
-                        }
-                        continue;
-                    }
+                    AtcIcon(frame, 2, x + w * .5f, y + h * .4f, h * .06f, CGray);
+                    Txt(frame, screen, "OCZEKIWANIE NA STATKI", x + w * .5f, y + h * .48f, w * .83f, h * .044f, dim);
+                }
+                // One ship in two short lines: name and age of its last word, then its state and the port or the reason.
+                for (int row = 0; row < AtcRows; row++)
+                {
+                    int index = page * AtcRows + row; float cy = y + h * (.143f + row * .078f);
+                    if (index >= _atcShips.Count) break;
                     var ship = _atcShips[index]; Color c; string state = AtcState(ship, out c);
-                    Box(frame, "SquareSimple", x + w * .5f, cy, w * .92f, h * .11f, card);
-                    Box(frame, "SquareSimple", x + w * .044f, cy, w * .007f, h * .11f, c);
-                    AtcIcon(frame, ship.Connected ? 1 : 0, x + w * .09f, cy - h * .006f, Math.Min(w * .055f, h * .05f), c);
-                    Txt(frame, screen, AtcName(ship), x + w * .145f, cy - h * .029f, w * .53f, h * .033f, CWhite, AtLeft);
-                    Txt(frame, screen, "RX " + AtcAge(ship.Rx), x + w * .935f, cy - h * .029f, w * .24f, h * .025f, dim, AtRight);
-                    Txt(frame, screen, state, x + w * .145f, cy + h * .003f, w * .77f, h * .032f, c, AtLeft);
+                    Box(frame, "SquareSimple", x + w * .5f, cy, w * .92f, h * .072f, card);
+                    Box(frame, "SquareSimple", x + w * .044f, cy, w * .007f, h * .072f, c);
+                    AtcIcon(frame, AtcKind(ship), x + w * .085f, cy, Math.Min(w * .045f, h * .045f), c);
+                    Txt(frame, screen, AtcName(ship), x + w * .125f, cy - h * .017f, w * .62f, h * .032f, CWhite, AtLeft);
+                    Txt(frame, screen, "RX " + AtcAge(ship.Rx), x + w * .95f, cy - h * .017f, w * .18f, h * .024f, dim, AtRight);
+                    float used = Txt(frame, screen, state, x + w * .125f, cy + h * .018f, w * .4f, h * .027f, c, AtLeft);
                     string note = ship.Port == null || ship.Port.Closed ? "PORT: --" : AtcShort(ship.Port.CustomName, 34);
                     if (!ship.Connected && _time - ship.Rx < 5 && !ship.Grant && ship.Reason.Length > 0) note = AtcShort(ship.Reason, 45);
-                    Txt(frame, screen, note, x + w * .145f, cy + h * .035f, w * .77f, h * .025f, dim, AtLeft);
+                    Txt(frame, screen, note, x + w * .95f, cy + h * .018f, w * .81f - used, h * .024f, dim, AtRight);
                 }
-                Box(frame, "SquareSimple", x + w * .5f, y + h * .704f, w * .92f, 1, line);
-                Txt(frame, screen, "RX " + _atcReceived + " / " + AtcAge(_atcRx), x + w * .04f, y + h * .737f, w * .43f, h * .032f, _time - _atcRx < 5 ? CGreen : dim, AtLeft);
-                Txt(frame, screen, "TX " + _atcSent + " / " + AtcAge(_atcTx), x + w * .96f, y + h * .737f, w * .43f, h * .032f, _time - _atcTx < 5 ? CCyan : dim, AtRight);
-                Txt(frame, screen, "RX: ZGLOSZENIA   TX: ODPOWIEDZI / BLAD " + _atcFailed, x + w * .5f, y + h * .778f, w * .91f, h * .023f, dim);
+                Box(frame, "SquareSimple", x + w * .5f, y + h * .842f, w * .92f, 1, line);
+                Txt(frame, screen, "RX " + _atcReceived + " / " + AtcAge(_atcRx), x + w * .04f, y + h * .872f, w * .27f, h * .028f, _time - _atcRx < 5 ? CGreen : dim, AtLeft);
+                Txt(frame, screen, "NIEPOLACZONE " + _atcOpen + " / BLAD " + _atcFailed + (pages > 1 ? " / STR " + (page + 1) + "/" + pages : ""), x + w * .5f, y + h * .872f, w * .36f, h * .024f, dim);
+                Txt(frame, screen, "TX " + _atcSent + " / " + AtcAge(_atcTx), x + w * .96f, y + h * .872f, w * .27f, h * .028f, _time - _atcTx < 5 ? CCyan : dim, AtRight);
                 for (int i = 0; i < 2; i++)
                 {
                     string e = i < _atcEvents.Count ? AtcAge(_atcEventTimes[i]) + " / " + AtcShort(_atcEvents[i], 57) : i == 0 ? "BRAK ZDARZEN W TEJ SESJI" : "";
-                    Txt(frame, screen, e, x + w * .04f, y + h * (.834f + i * .051f), w * .92f, h * .031f, i == 0 ? CWhite : dim, AtLeft);
+                    Txt(frame, screen, e, x + w * .04f, y + h * (.917f + i * .04f), w * .92f, h * .028f, i == 0 ? CWhite : dim, AtLeft);
                 }
-                Txt(frame, screen, "TX = NADANO / POLACZENIE = KONEKTOR", x + w * .5f, y + h * .954f, w * .92f, h * .024f, dim);
             }
             finally { frame.Dispose(); }
         }
+        // Icons: 0 = coming (arrow), 1 = docked (connector), 2 = signal (bars), 3 = waiting (clock), 4 = only talks (dot).
         void AtcIcon(MySpriteDrawFrame f, int kind, float x, float y, float size, Color c)
         {
-            if (kind == 2)
+            if (kind == 4) Box(f, "Circle", x, y, size * .3f, size * .3f, c);
+            else if (kind == 3)
+            {
+                Box(f, "CircleHollow", x, y, size, size, c);
+                Box(f, "SquareSimple", x, y - size * .14f, size * .1f, size * .34f, c);
+                Box(f, "SquareSimple", x + size * .11f, y, size * .28f, size * .1f, c);
+            }
+            else if (kind == 2)
             {
                 for (int i = 0; i < 3; i++) Box(f, "SquareSimple", x + size * (i - 1) * .32f, y + size * (.25f - i * .13f), size * .21f, size * (.3f + i * .26f), c);
             }
