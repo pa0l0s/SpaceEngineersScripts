@@ -38,9 +38,9 @@ namespace ScriptingClass
         const string HoldChannel = "PaoloShip.hold"; // to the ship script of this grid: do not turn, somebody docks (true), or look for new
                                                // blocks, there are more of them now (false). The same text as there
         const string IgnoreTag = "Ignore";     // blocks with this in the name are left alone
-        const string LostChannel = "PaoloDrone.lost"; // a defence drone says here why it blows itself up (ReportChannel of src/AssaultDrone), "" = do not listen
         const string SmallGridTag = "[SMALL]"; // a connector with this in the name is given to small grid ships only (a port in a niche where no large
                                                // grid fits); a ship says what it is itself, with the current DockRadio.cs. "" = no such ports
+        const string LostChannel = "PaoloDrone.lost"; // a defence drone says here why it blows itself up (ReportChannel of src/AssaultDrone), "" = do not listen
         const int LostKeep = 4;                // that many of the last lost drones are shown
         const double LostShowSec = 3600;       // s a lost drone stays on the screen
         const double LostSameSec = 10;         // s: the drone says it twice; the same sender within this time counts once
@@ -186,6 +186,7 @@ namespace ScriptingClass
             if (!FixOn && LaserBase) { FixMail(); NetTick(Runtime.TimeSinceLastRun.TotalSeconds); }
             if (LaserBase) LaserTick(_pit != null && !_pit.Closed ? (Vector3D)_pit.GetShipVelocities().LinearVelocity : Vector3D.Zero);
             string t = "KONTROLA LOTOW";
+            if (DockPort || DronePort) t += "\nKanal: " + _dkCh + (_dkCh != DockChannel ? " (Custom Data)" : " (ze skryptu)");
             if (DronePort || DockPort) { string d = DockText(); if (d.Length > 0) t += "\n" + d; AtcTick(); }
             string fix = FixText(); if (fix.Length > 0) t += "\n" + fix;
             if (LaserBase && _llAnt.Count > 0) t += "\n" + LaserText();

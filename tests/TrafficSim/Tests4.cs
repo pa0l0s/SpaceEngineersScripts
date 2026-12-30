@@ -231,6 +231,10 @@ public class ChannelFromCustomData
         AskOn(w, mine, "Zbig", 5);
         Assert.NotEmpty(mine.Inbox);
         Assert.All(mine.Inbox, m => Assert.Equal("Zbig.port", m.Tag));
+        Assert.Contains("\nKanal: Zbig (Custom Data)", w.Panel);
+        w.Pb.V["CustomData"] = ""; w.Sec(Prog.TestRefreshSec + 2);
+        Assert.Contains("\nKanal: " + Prog.TestDockChannel + " (ze skryptu)", w.Panel);
+        w.Pb.V["CustomData"] = "notatki gracza\n  dockchannel = Zbig \nx=1";
         Assert.Equal("notatki gracza\n  dockchannel = Zbig \nx=1", w.Pb.Get<string>("CustomData"));
     }
 
