@@ -6,11 +6,12 @@ Skrypt okrętu `LargeFighterMK1`: pilnuje statku, gdy pilot walczy sam albo nie 
 - pod nieobecność pilota włącza blok AI Move, żeby blok Defensive mógł uciec;
 - pokazuje stan światłami, ikonkami na ekranach kokpitów i survival kitu i tekstem na bloku programowalnym, rysuje skaner na przezroczystym LCD;
 - pilnuje gazu i zasilania, w walce włącza własne spawarki i projektor, w porcie bazy dobiera zapas części;
+- na komendę każe wszystkim wieżyczkom atakować jeden wybrany cel, także neutralny;
 - wzywa drony bojowe, gdy widzi wroga, a po walce drona spawacza;
 - nazywa i ustawia bloki, zamyka drzwi;
 - działa na dwóch blokach programowalnych: jeden pracuje, drugi czuwa.
 
-**Jeszcze nie uruchomiony w grze**: przechodzi build, kompilator gry i testy na atrapach bloków. Lista "Do sprawdzenia w grze" jest niżej.
+**Sprawdzone w grze przez właściciela:** skaner (działa) i, jako osobny skrypt próbny, wskazywanie celu wieżyczkom (działa: podany cel śledzą, strzelają dopiero z włączonym `Shoot`). **Cała reszta czeka na grę**, także komenda `cel` w tym skrypcie: przechodzi build, kompilator gry i testy na atrapach bloków. Lista "Do sprawdzenia w grze" jest niżej.
 
 Projekt: `docs/superpowers/specs/2026-12-29-large-fighter-design.md`.
 
@@ -37,7 +38,9 @@ Argument bloku programowalnego. Wielkość liter i polskie znaki nie mają znacz
 - `ucieczka` - wyłącza albo włącza ucieczkę pod nieobecność;
 - `poziom` - wyłącza albo włącza poziomowanie w grawitacji;
 - `skaner` - wyłącza albo włącza skaner i promienie kamer;
-- `drony` - wyłącza albo włącza wzywanie dronów bojowych.
+- `drony` - wyłącza albo włącza wzywanie dronów bojowych;
+- `cel` - wieżyczki atakują to, co jest prosto przed dziobem (także neutralne); dziób w pustą przestrzeń i `cel` puszcza cel;
+- `pusc` - puszcza cel.
 
 Nieznaną komendę skrypt zgłasza w opisie bloku programowalnego.
 
@@ -67,7 +70,7 @@ Ekrany z ikonkami, jak w `StartShip`. Oba kokpity pokazują to samo:
 |---|---|
 | środek na górze: `LOT` | prędkość, droga i czas hamowania, przechył i limit (albo `ZA CIEZKI`), tłumiki, poziomowanie (szare `wl` = włączone, ale teraz nic nie robi: brak grawitacji, port, ziemia, leci blok Move). Tytuł zmienia się w czerwony alarm |
 | lewy górny: `ENERGIA` | baterie z paskiem, reaktory (`wl` = któryś pracuje), uran, silnik wodorowy |
-| prawy górny: `WALKA` | w tytule stan (`spokoj`, `WROG`, `TRAFIENIE`, `UCIECZKA`); najbliższy wróg i liczba kontaktów, amunicja dział (ikona i sztuki, najmniej z lewej), ucieczka (`uzbrojona` = czeka, aż nikogo nie będzie), wzywanie dronów bojowych |
+| prawy górny: `WALKA` | w tytule stan (`spokoj`, `WROG`, `TRAFIENIE`, `UCIECZKA`); najbliższy wróg i liczba kontaktów, amunicja dział (ikona i sztuki, najmniej z lewej), ucieczka (`uzbrojona` = czeka, aż nikogo nie będzie), wzywanie dronów bojowych; na dole wybrany cel (`CEL: nazwa odległość (wycelowane N)`), a przez 5 s po komendzie `cel` albo `pusc` i po puszczeniu celu odpowiedź skryptu |
 | lewy dolny: naprawa (kafelki) | patrz niżej |
 | prawy dolny: gaz (kafelki) | patrz niżej |
 | klawiatura | skrypt jej nie rusza |
@@ -102,33 +105,37 @@ Tekst na ekranie głównego bloku programowalnego, ze wszystkimi szczegółami. 
 
 | Linia | Znaczenie |
 |---|---|
-| `! ...` | alarmy: `Malo wodoru` (poniżej 25%, gaśnie powyżej 28%), `Malo amunicji: rodzaj sztuki` (poniżej 50 sztuk, gaśnie od 60; także rodzaj, którego nie ma wcale), `MALO TLENU, BRAK LODU` (tlen poniżej 50% albo brak sprawnego zbiornika tlenu, a lodu brak; gaśnie powyżej 53%), `SILNIK H2 PRACUJE`, `BRAK ZASILANIA: silnik H2 niedostepny` (silnik jest potrzebny, a żaden nie może ruszyć: zniszczony, uszkodzony, brak go albo ma `Ignore`), `BRAK URANU` (nie ma uranu i żaden reaktor nie pracuje), `ZA CIEZKI` (ciąg w górę nie przekracza ciężaru o 2%: statek nie utrzyma wysokości; w porcie się nie pojawia), `WALKA: wrog` / `WALKA: obrazenia` (60 s po ostatnim wrogu albo uszkodzeniu) |
+| `! ...` | alarmy: `Malo wodoru` (poniżej 25%, gaśnie powyżej 28%), `Malo amunicji: rodzaj sztuki` (poniżej 50 sztuk, gaśnie od 60; także rodzaj, którego nie ma wcale), `MALO TLENU, BRAK LODU` (tlen poniżej 50% albo brak sprawnego zbiornika tlenu, a lodu brak; gaśnie powyżej 53%), `SILNIK H2 PRACUJE`, `BRAK ZASILANIA: silnik H2 niedostepny` (silnik jest potrzebny, a żaden nie może ruszyć: zniszczony, uszkodzony, brak go albo ma `Ignore`), `BRAK URANU` (nie ma uranu i żaden reaktor nie pracuje), `WIEZYCZKA NIE ZWOLNIONA` (po puszczeniu celu albo przejęciu wieżyczka zgłasza błąd; skrypt próbuje co sekundę, w razie potrzeby przejmij ją ręcznie), `ZA CIEZKI` (ciąg w górę nie przekracza ciężaru o 2%: statek nie utrzyma wysokości; w porcie się nie pojawia), `WALKA: wrog` / `WALKA: obrazenia` (60 s po ostatnim wrogu albo uszkodzeniu) |
 | `Predkosc`, `Hamowanie` | prędkość oraz droga i czas do zatrzymania na tłumikach, z działającymi silnikami i przy obecnej grawitacji; `NIEMOZLIWE`, gdy silników nie starczy; `brak`, gdy nie ma kokpitu ani Remote Control |
 | `Ucieczka` | stan ucieczki, patrz niżej |
 | `Poziom` | przechył i limit w stopniach (`12 / 25 st.`) albo powód, dla którego asysta nie działa, patrz niżej |
+| `CEL` | wybrany cel, odległość i ile wieżyczek jest wycelowanych; przez 5 s po komendzie `cel` albo `pusc` i po puszczeniu celu pełna odpowiedź skryptu. Bez celu linii nie ma |
 | `Wodor`, `Tlen`, `Baterie` | poziom; `brak`, gdy nie ma zbiornika albo baterii |
 | `Lod`, `uran` | kilogramy we wszystkich ładowniach i blokach statku |
 | `Amunicja` | sztuki w ładowniach i broniach, tylko rodzajów, które przyjmują bronie statku (magazynki broni ręcznej się nie liczą). Rodzaje są poznawane przy starcie i po `odswiez` |
-| `Uszkodzone`, `stracone` | bloki z terminalem: uszkodzone albo niedospawane, oraz zniszczone od startu (lub `odswiez`). Pancerz się nie liczy |
+| `Uszkodzone`, `stracone` | bloki z terminalem: uszkodzone albo niedospawane, oraz zniszczone od startu (lub `odswiez` albo przejęcia przez drugi blok). Pancerz się nie liczy |
 | `Brakuje blokow (projektor)` | ile bloków projekcji nie jest zbudowanych, według ostatniego odczytu; linia znika, gdy nic nie brakuje albo skrypt tego nie wie |
 | `Naprawa: do zespawania`, `Zniszczone`, `Odbudowa`, `Do naprawy recznie` | co ma zrobić dron spawacz i na co czeka, patrz "Naprawa przez drona" |
 | `Dron naprawczy nie teraz` | statek jest uszkodzony, ale milczy; powód: `walka`, `ucieczka`, `statek leci`, `start` (pierwsze 60 s po starcie skryptu) |
 | `Brak w zapasie` | części z listy zapasu, których na statku jest za mało, i ilu brakuje (patrz "Samonaprawa") |
 
-Wroga widzą wieżyczki, czujnik (wróg na pokładzie; skrypt sam włącza w nim wykrywanie wrogów) i blok Defensive. Same kamery skanera walki nie przedłużają: potrafią śledzić statek albo stację na 10 km i walka nigdy by się nie skończyła. Stan paliwa i ładunku ma najwyżej około 1 s, uszkodzeń około 2 s.
+Wroga widzą wieżyczki, czujnik (wróg na pokładzie; skrypt sam włącza w nim wykrywanie wrogów) i blok Defensive. Same kamery skanera walki nie przedłużają: potrafią śledzić statek albo stację na 10 km i walka nigdy by się nie skończyła. Wyjątek: wróg wybrany komendą `cel` liczy się, dopóki kamery go widzą. Stan paliwa i ładunku ma najwyżej około 1 s, uszkodzeń około 2 s.
 
 ## Dwa bloki programowalne
 
 - Główny jest działający blok o niższym numerze (EntityId, nie widać go w grze). Tylko on pracuje.
 - Drugi czuwa i niczego na statku nie dotyka. Jego opis i ekran pokazują `CZUWA` i `Znak zycia: N s temu` (`brak`, dopóki żadnego nie usłyszał).
 - Przejmuje po 5 s bez znaku życia (główny stanął po błędzie albo jego znak nie dochodzi), a gdy główny jest wyłączony albo zniszczony, w ciągu około 1 s. Po Recompile drugi blok czeka do 5 s na znak życia głównego, zanim sam zacznie pracować.
+- Blok, który przejmuje statek, raz czyta listę bloków od nowa, więc zna też bloki dodane po swoim starcie. Licznik `stracone` zaczyna wtedy od zera.
+- **Wieżyczka z `Ignore`, której sam włączyłeś `Shoot`,** przestaje strzelać raz, gdy drugi blok przejmuje statek, po Recompile albo starcie głównego bloku i gdy główny wraca po przerwie w pracy: nie wiadomo, czy nie strzelała na polecenie skryptu. Włącz `Shoot` jeszcze raz.
 - Gdy główny wróci, drugi znów czuwa i przy tym raz zwalnia Override żyroskopów.
 - Komendę można podać dowolnemu z nich: czuwający przekazuje ją głównemu. Komenda podana czuwającemu w ciągu 5 s po awarii głównego przepada bez komunikatu: podaj ją jeszcze raz.
+- Stan komend `ucieczka`, `poziom`, `skaner` i `drony` bloki przekazują sobie: po powrocie dowolnego z nich obowiązuje ten, w którym komendę podano później (wersją jest czas podania). Komenda podana, gdy drugi blok był wyłączony, nie jest więc cofana jego starym stanem, także po Recompile. Skrypt sprzed tej zmiany nie zna tej wersji: wklej nowy do obu bloków.
 - Blok programowalny z `Ignore` w nazwie zawsze czuwa, a drugi nie liczy go jako rywala.
 - **Uwaga przy wymianie bloku programowalnego:** nowy blok, który dostanie niższy numer od drugiego, to świeżo uruchomiony blok główny, więc wprowadza stan wyjściowy (blok Move, spawarki i projektor wyłączone, drzwi zamknięte) także w locie. Recompile rób na ziemi albo w doku.
 - Gdyby przy włączonym głównym drugi nie przechodził w czuwanie albo pisał `Znak zycia: brak`, ustaw w CONFIG `BeatByData = true` w obu blokach: znakiem życia jest wtedy licznik w pierwszej linii `CustomData` głównego bloku. W tym trybie po wymianie bloku programowalnego **koniecznie** Recompile w obu: inaczej oba mogą pracować naraz.
 
-**Po dobudowaniu albo wymianie bloków kliknij Recompile w obu blokach programowalnych** (albo podaj `odswiez`: odświeża tylko główny blok, więc np. Override nowego żyroskopu czuwający po przejęciu by zostawił). Skrypt sam nie szuka nowych bloków (wyjątek: blok odbudowany z listy statku, patrz "Samonaprawa"); zniszczone pomija. `Ignore` w nazwie bloku zostawia go w spokoju.
+**Po dobudowaniu albo wymianie bloków kliknij Recompile w obu blokach programowalnych** (albo podaj `odswiez` głównemu; czuwający przeczyta listę sam, gdy przejmie statek). Skrypt sam nie szuka nowych bloków (wyjątek: blok odbudowany z listy statku, patrz "Samonaprawa"); zniszczone pomija. `Ignore` w nazwie bloku zostawia go w spokoju.
 
 ## Nazwy bloków
 
@@ -159,7 +166,7 @@ W tych samych chwilach co nazwy (zapisywane jest tylko to, co się różni):
 - anteny: włączone, nadają, zasięg `QuietRange` (1000 m), poza czasem wezwania dronów bojowych albo drona spawacza (niżej); beacon wyłączony (`BeaconRange = 0`);
 - kamery: raycast włączony; czujnik: włączony, obejmuje kadłub, wykrywa graczy, właściciela, sojuszników i wrogów;
 - żyroskopy: moc 100%; blok Move: unikanie kolizji i wyrównanie do grawitacji włączone;
-- wieżyczki: zasięg na koniec suwaka i cele z tabeli niżej; neutralni nie są celem. Artyleryjska strzela także do małych statków, bo to wieżyczki wykrywają wrogów dla skanera.
+- wieżyczki: zasięg na koniec suwaka i cele z tabeli niżej; neutralni nie są celem (wyjątek: cel z komendy `cel`, patrz "Wybrany cel"). Po starcie, Recompile i przejęciu skrypt przywraca wieżyczkom zwykłe celowanie. Artyleryjska strzela także do małych statków, bo to wieżyczki wykrywają wrogów dla skanera.
 
 | Wieżyczka | Duże statki i stacje | Małe statki | Postacie | Rakiety | Meteory |
 |---|---|---|---|---|---|
@@ -200,10 +207,10 @@ Gdy przez 10 s (`AwayDelay`) nikogo nie ma na pokładzie, a statek jest wolny (k
 
 - **Na pokładzie** jest ten, kto siedzi w kokpicie albo steruje przez Remote Control, i każdy, kogo widzi czujnik (poza wrogami). Kto leży w kriokomorze, liczy się jako nieobecny.
 - Gdy ktoś siada, skrypt wyłącza blok Move od razu (przebieg albo dwa); gdy wchodzi w zasięg czujnika, w ciągu około 1 s.
-- Bez działającego czujnika skrypt nie wie, czy ktoś jest na pokładzie, więc nie zaczyna ucieczki. Czujnik zniszczony w trakcie lotu jej nie przerywa.
-- Gdy w trakcie nieobecności przejmuje drugi blok programowalny, Move zostaje włączony i lot trwa dalej.
+- Bez działającego czujnika skrypt nie wie, czy ktoś jest na pokładzie, więc nie zaczyna ucieczki i wyłącza czekający blok Move, a ekran pisze `nie, brak dzialajacego sensora`. Tak samo, gdy czujnik nie ma prądu albo jest wyłączony, choćby w porcie. Czujnik zniszczony albo bez prądu w trakcie ucieczki jej nie przerywa, jeśli lot zaczął się, zanim czujnik zgasł; następnej już nie będzie. Gdy czujnik wróci, 10 s liczy się od nowa.
+- Gdy w trakcie nieobecności przejmuje drugi blok programowalny, Move zostaje włączony i lot trwa dalej. Bez działającego czujnika dalej trwa tylko lot, który trwał w chwili przejęcia; czekający blok Move drugi blok od razu wyłącza.
 - Blok Move włączony ręcznie (np. do trasy) skrypt zostawia, dopóki blok Defensive nie ucieka. Gdy Defensive ucieka, a ucieczka nie jest dozwolona, skrypt wyłącza każdy blok Move bez `Ignore`, także włączony ręcznie: statek nie odleci z pilotem przy sterach. Niedozwolona jest, gdy ktoś jest na pokładzie, nikogo nie ma krócej niż 10 s, nie działa czujnik, statek jest zadokowany albo zaczepiony, albo ucieczka jest wyłączona komendą. Blok Move zostawiony włączony ręcznie i użyty do ucieczki też wyłącza się po powrocie pilota. Potem trasę trzeba włączyć od nowa.
-- **Wyjątek po przejęciu przez drugi blok programowalny:** jeśli pilot usiadł, zanim drugi blok zaczął pracę, a blok Defensive właśnie przestał uciekać albo został zniszczony, lecący blok Move wygląda jak trasa ustawiona ręcznie i zostaje włączony. Wyłącz go wtedy ręcznie.
+- **Wyjątek po przejęciu przez drugi blok programowalny:** jeśli pilot usiadł, zanim drugi blok skończył ustawianie bloków (`Ustawianie blokow...`), a blok Defensive właśnie przestał uciekać albo został zniszczony, lecący blok Move wygląda jak trasa ustawiona ręcznie i zostaje włączony. Wyłącz go wtedy ręcznie.
 - W grawitacji skrypt włącza blokowi Move wyrównanie do poziomu, poza nią wyłącza.
 - `Ignore` w nazwie bloku Move: skrypt go nie rusza, więc sam pilnuj, żeby nie uciekł z pilotem albo z portu.
 
@@ -280,9 +287,10 @@ Na przezroczystym LCD przed przednim kokpitem: kto jest wokół statku. Płaski 
 
   Daleki kontakt śledzony tylko kamerami może skakać między ciemniejszym a najciemniejszym: kamera ładuje zasięg promienia i nie zawsze zdąży potwierdzić go w 5 s.
   Gdy wieżyczka znów go namierzy, wraca pełna jasność. Do zniknięcia kontakt jest rysowany tam, gdzie byłby, lecąc dalej prosto.
+- **Biały pierścień** wokół kropki: cel wybrany komendą `cel`. Zwykle ma ciemniejszą barwę, bo śledzą go kamery, a nie wieżyczki.
 - Własnych statków, załogi, sojuszniczych i neutralnych postaci, rakiet i asteroid skaner nie pokazuje. Wrogie postacie wykrywają tylko wieżyczki Gatlinga i wewnętrzne, czujnik i przypadkowo promień kamery (artyleryjskie i szturmowe nie celują w postacie).
 - W lewym rogu odległość do brzegu dysku: 1, 2, 5 albo 10 km, najmniejsza, która mieści wszystkich **wrogów** (bez wroga: wszystkie kontakty). Dalszy kontakt, także neutralny podczas walki, jest rysowany na brzegu. Skala rośnie od razu, a maleje dopiero, gdy najdalszy wróg zejdzie poniżej 85% mniejszego stopnia (`ScanBack`), żeby nie skakała.
-- Lista ma najwyżej 24 kontakty (`ContactMax`); gdy jest pełna, wypada najdawniej widziany.
+- Lista ma najwyżej 24 kontakty (`ContactMax`); gdy jest pełna, wypada najdawniej widziany, ale nigdy wybrany cel.
 
 **Skąd kontakty:** cele wieżyczek i to, co widzi czujnik, raz na sekundę. Gdy wieżyczki zgubią cel, kamery wysyłają promień w miejsce, w którym powinien być (najwyżej jeden na przebieg, każdy kontakt najwyżej raz na sekundę), i trzymają go poza zasięgiem wieżyczek. Kamera z wyłączonym raycastem jest pomijana. Wroga, którego widzi tylko blok Defensive, skaner nie pokaże, dopóki nie wyceluje w niego wieżyczka.
 
@@ -290,13 +298,73 @@ Na przezroczystym LCD przed przednim kokpitem: kto jest wokół statku. Płaski 
 
 Bez działającego kokpitu i Remote Control nie ma kierunków, więc skaner jest pusty. Po przejęciu przez drugi blok programowalny lista zaczyna się od zera i zapełnia z wieżyczek w ciągu około sekundy od przejęcia.
 
-Komenda `skaner` wyłącza rysowanie i promienie kamer (ekran gaśnie) i włącza je z powrotem. Drugi blok programowalny zna jej stan; po Recompile głównego bloku skaner jest znów włączony.
+Komenda `skaner` wyłącza rysowanie i promienie kamer (ekran gaśnie; do wybranego celu promienie idą dalej) i włącza je z powrotem. Drugi blok programowalny zna jej stan; po Recompile głównego bloku skaner jest znów włączony.
 
 Ustawienia w CONFIG: `ContactKeep`, `TurretFresh`, `ContactStale`, `ScanDim`, `ScanDark`, `ContactMax`, `RayEvery`, `ScanTag`, `ScannerMirror` (zamienia lewo z prawym), `ScanRanges`, `ScanBack` i kolory `ScanFoe` (duży statek), `ScanSmall`, `ScanMan` (postać), `ScanNeutral`, `ScanFriend`.
 
+## Wybrany cel
+
+Wieżyczki same strzelają tylko do wrogów. Komendą wskazujesz im **jeden** cel, także neutralny; inni neutralni pozostają bezpieczni (`TargetNeutrals` jest cały czas wyłączone).
+
+1. Ustaw na pasku kokpitu przycisk: blok programowalny, Run, argument `cel`. Drugi przycisk: `pusc`.
+2. Skieruj dziób prosto na cel i naciśnij `cel`. Działa z obu kokpitów. Celu zablokowanego w kokpicie gra skryptom nie podaje, dlatego liczy się to, co jest przed dziobem.
+3. Na `WALKA` pojawia się `CEL: nazwa odległość (wycelowane N)`, N to liczba wieżyczek wycelowanych w cel; na skanerze biały pierścień wokół celu.
+4. `pusc`, albo dziób w pustą przestrzeń i `cel`, puszcza cel. `cel` na innym statku zamienia cel.
+
+**Co robią wieżyczki:** wszystkie sprawne wieżyczki bez `Ignore` w nazwie celują w wybrany cel, z poprawką na jego ruch.
+
+**`LockShoot = true` (domyślnie):** skrypt sam naciska spust. Próba w grze z 2026-12-30 pokazała, że wieżyczka, której skrypt tylko podaje cel, celuje, ale nie strzela; strzela dopiero z włączonym `Shoot`. Skrypt włącza `Shoot` w wieżyczce tylko wtedy, gdy:
+
+- jest wycelowana, a cel jest w jej zasięgu (suwak `Range`);
+- od wybrania celu minęło 0,5 s (wcześniej gra może jeszcze zgłaszać wycelowanie w poprzedni cel; zamiana celu gasi `Shoot` od razu);
+- ktoś widział cel w ostatnich 1,5 s (`LockBlind`), a ostatni promień kamery nie trafił po drodze w inny statek albo postać: ma oberwać tylko ten jeden. Wieżyczki śledzą wtedy cel dalej i strzelają znów, gdy droga jest wolna;
+- gra nie podaje, że wieżyczka ma inny cel. Gdy podaje, ta wieżyczka milknie, dostaje cel jeszcze raz i strzela dopiero 0,5 s po tym, jak inny cel zniknie.
+
+W każdej innej chwili go wyłącza, dopóki trwa cel, a także po starcie, przejęciu i puszczeniu celu, również ten włączony ręcznie. Przy `false` wieżyczki tylko celują, a skrypt nigdy nie rusza `Shoot`.
+
+**Wieżyczki śledzą cel, ale nie strzelają?** Patrz na `wycelowane` na ekranie. W próbie `Shoot` było włączone cały czas, więc nie wiadomo jeszcze na pewno, czy gra zgłasza wycelowanie, gdy cel podaje skrypt. Jeśli liczba stoi na 0, choć lufy patrzą na cel w zasięgu, to jest przyczyna: prześlij dziennik (niżej). Linia dziennika z `ogien wstrzymany` mówi, że cel jest niewidoczny albo coś go zasłania. Gdy w dzienniku `HasTarget` jest wysokie, a `IsAimed` stoi na 0, wieżyczki mogą trzymać inny, sam wybrany cel: wtedy nie są liczone jako wycelowane.
+
+**Skrypt sam puszcza cel**, a wieżyczki wracają do zwykłego celowania, gdy:
+
+- nikt go nie widział przez 10 s (`LockLost`): ani kamera, ani wieżyczka, ani czujnik;
+- przez 10 s (`AwayDelay`) nikt nie siedzi za sterami i czujnik nikogo nie widzi, także gdy czujnik nie działa, albo zaczyna się ucieczka;
+- cel stał się sojusznikiem albo Twój: od razu, gdy zobaczy to kamera, wieżyczka albo czujnik;
+- drugi blok programowalny przejmuje statek albo klikniesz Recompile: cel jest zapomniany, podaj `cel` jeszcze raz.
+
+**Odpowiedzi:** `odmowa, swoj` (własny statek, sojusznik albo kadłub zasłania kamerę: spróbuj jeszcze raz, pójdzie inna), `odmowa, nie statek` (asteroida, planeta, przedmiot), `zadna kamera z przodu niegotowa` (zniszczone, wyłączone albo bez zasięgu: poczekaj kilka sekund), `kamera siega N m` (kamera nie naładowała całego zasięgu; dalej nie sprawdziła), `nie teraz` (trwa ustawianie bloków, nikogo na pokładzie albo ucieczka).
+
+**Ograniczenia:**
+
+- **Dopóki trwa cel, nie licz na obronę wieżyczek**: celują w niego, a nie w innych wrogów ani w nadlatujące rakiety, i zwykle nie zgłaszają nowych wrogów. Gdy wieżyczka sama wybierze innego **wroga**, skrypt gasi jej `Shoot`, dopóki go nie puści; neutralnych gra nie wybiera. Gdy pojawia się inne zagrożenie, puść cel. Wieżyczka z `Ignore` w nazwie broni statku dalej; `Ignore` dopisane w trakcie celu też działa: skrypt raz ją zwalnia (`Shoot` wyłączone) i zostawia.
+- Promienie kamer nie widzą wszystkiego: wieżyczka stoi gdzie indziej niż kamera, więc coś może zasłaniać cel tylko jej. Przed `cel` sprawdź, czy obok celu nie ma nikogo, kogo nie chcesz trafić.
+- **Cel z podsiatkami** (części na rotorze, tłoku, zawiasie albo statek przypięty konektorem mają w grze własne numery; jak podają je wieżyczka i promień, nie jest sprawdzone w grze): celem jest tylko ta siatka, w którą trafił promień `cel`. Gdy wieżyczka poda podsiatkę, milknie ta jedna; gdy promień kamery trafi w podsiatkę zamiast w cel, wszystkie wstrzymują ogień na 1,5 s (`cos zaslania cel`), a gdy przez 10 s widać tylko podsiatkę, cel jest puszczany. Wyceluj wtedy `cel` w inną część statku.
+- Celują w środek siatki, nie w wybrany blok. Duży statek z pustym środkiem mogą omijać.
+- Kamery muszą cały czas widzieć cel. Zasłonięty (asteroida, inny statek, własny kadłub) jest puszczany po 10 s.
+- Wieżyczki poza zasięgiem nie strzelają. Promień szuka celu do 2500 m (`LockRange`), dalej niż strzela artyleria.
+- Gdy zginą oba bloki programowalne (albo jedyny), wieżyczki zostają wycelowane w ostatnie miejsce, a przy `LockShoot = true` mogą dalej strzelać: przejmij je ręcznie. Po błędzie skryptu są zwalniane; wieżyczka, której nie udało się zwolnić, nie zatrzymuje pozostałych, a skrypt, jeśli działa, próbuje jeszcze raz co sekundę.
+- Puszczenie celu, start i przejęcie przywracają też wieżyczkom domyślne ustawienie losowego obrotu w spoczynku (Idle Movement).
+
+**Wybrany neutralny to jeszcze nie walka:** nie zmienia świateł, nie wzywa dronów bojowych, nie włącza spawarek i **nie odsyła drona spawacza**. Uszkodzony, stojący statek może więc wezwać drona, choć jego wieżyczki strzelają. Gdy cel odda i trafi, zaczyna się zwykła walka.
+
+**Wybrany wróg to walka**, dopóki ktoś go widzi (wieżyczka, czujnik albo kamera, w ostatnich 5 s): `WALKA: wrog`, światła, spawarki, cisza dla drona spawacza i wezwania dronów bojowych z jego pozycją. Trwa to tak długo, jak długo kamery za nim nadążają, więc niepotrzebny cel puść.
+
+**Dziennik celu** (`LockLog`, domyślnie włączony, na czas pierwszych prób): otwórz w terminalu ekran skanera, `Custom Data`, i skopiuj wszystko od linii `=== LF LOG CELU ===`. Tekst nad tą linią jest Twój i zostaje, pod nią pisze skrypt. Zapis następuje najwyżej raz na 5 s i wkrótce po puszczeniu celu, więc po próbie odczekaj kilka sekund. Zostaje ostatnie 60 linii (`LockLogMax`), z celem to około minuty: kopiuj zaraz po próbie. Bez działającego ekranu skanera dziennika nie ma. Pierwsze pole każdej linii to czas skryptu w sekundach.
+
+| Linia | Co znaczy |
+|---|---|
+| `start`, `przejecie`, `puszczony` | powód; `zwolnione` = ile wieżyczek wróciło do zwykłego celowania, `Shoot bylo` = ile miało wtedy włączone `Shoot` |
+| `...; cel; LargeGrid; Neutral; 1200.0 m; 2.5 m/s; kamera 2500.0 z 2500` | wzięty cel: rodzaj i stosunek według gry, odległość, prędkość, zasięg kamery dostępny i żądany; `odmowa` i `nic przed dziobem` podobnie |
+| `1200.0 m; 0.1 s temu, promien` | co 2 s: odległość, kiedy i przez co cel był ostatnio widziany (`wiezyczka`, `czujnik`, `promien`) |
+| `ogien wstrzymany: ...` | na końcu linii co 2 s: `cel niewidoczny` (nikt nie widział go od 1,5 s) albo `cos zaslania cel` (promień trafił w inny statek albo postać) |
+| `promienie 6/5` | promienie wysłane do celu i trafione od poprzedniej takiej linii |
+| `sprawne`, `w zasiegu`, `HasTarget`, `IsAimed`, `Shoot`, `IsShooting` | ile wieżyczek: działa, ma cel w zasięgu, zgłasza własny cel, jest wycelowanych, ma włączone `Shoot`, strzela |
+| `MyObjectBuilder_...; Range ...; Azimuth ...; Elevation ...` | co 10 s to samo dla każdego rodzaju wieżyczek; `Azimuth` i `Elevation` to kąty jednej z nich w stopniach: zmieniają się, więc się obraca |
+
+**PvP:** atak na neutralnego to Twoja decyzja i Twoja odpowiedzialność. Sprawdź nazwę i odległość na ekranie, zanim statek zacznie strzelać; neutralny po ataku może odpowiedzieć ogniem, a jego frakcja stać się wroga.
+
 ## Wezwanie dronów bojowych
 
-Gdy wieżyczki, czujnik albo blok Defensive widzą wroga, główny blok wzywa drony `AssaultDrone` (kanał `PaoloDrone.foe`, ten sam co w ich skrypcie): podaje miejsce najbliższego wroga, a gdy zna go tylko blok Defensive (bez miejsca), własne położenie. Powtarza co 10 s (`CallEvery`), dopóki wróg jest widoczny. Neutralnych nie każe dronom atakować. Same kamery skanera wezwania nie zaczynają ani nie przedłużają.
+Gdy wieżyczki, czujnik albo blok Defensive widzą wroga, główny blok wzywa drony `AssaultDrone` (kanał `PaoloDrone.foe`, ten sam co w ich skrypcie): podaje miejsce najbliższego z wrogów widzianych w tej chwili, a gdy zna go tylko blok Defensive (bez miejsca), własne położenie. Wroga, którego wieżyczki już zgubiły, podaje tylko wtedy, gdy blok Defensive nadal ma właśnie jego. Powtarza co 10 s (`CallEvery`), dopóki wróg jest widoczny. Neutralnych nie każe dronom atakować. Same kamery skanera wezwania nie zaczynają ani nie przedłużają (wyjątek: wróg wybrany komendą `cel`).
 
 **Uwaga PvP: wezwanie zdradza statek.** Na czas wezwania obie anteny nadają na 5000 m (`CallRange`), więc statek widzi na HUD i w antenie każdy w tej odległości, także wróg. Po wezwaniu skrypt tylko przywraca to, co antena miała przed nim. Jeśli wolisz ciszę, podaj `drony`. Przy `CallRange = 0` albo `SetAntennas = false` skrypt nie rusza anten i nadaje z takim zasięgiem, jaki mają.
 
@@ -332,8 +400,8 @@ Przygotowanie (raz):
 - W walce (do 120 s po ostatnim zagrożeniu) projektor jest włączony przez cały czas, tak jak spawarki: odstrzelonego pancerza czy drzwi przeciwpancernych nie widać inaczej niż w projekcji. Poza walką jest wyłączony, żeby projekcja nie świeciła na zewnątrz. Gdy projektor pracuje, ale nie ma projekcji, ekran nie pokazuje liczby braków.
 - Każde uszkodzenie albo utrata bloku (także w spokoju) zaczyna te 120 s od nowa.
 - Gdy w `CustomData` jest lista statku (patrz "Naprawa przez drona"), projektor jest włączony także przez cały czas, gdy dron może przylecieć: statek stoi, a od walki i od startu skryptu minęło 60 s. Kompletny statek nic wtedy nie wyświetla. W locie i poza walką projektor jest wyłączony.
-- **Blok odbudowany przez spawarki nie jest na listach skryptu do następnego Recompile** (z listą statku w `CustomData`: do pierwszego przeglądu w spokoju, wtedy skrypt sam szuka bloków od nowa, nazywa go i ustawia). Jego ponowne zniszczenie (np. tego samego wabika) skrypt zauważy tylko razem z innym uszkodzeniem. Po walce i naprawie kliknij Recompile w obu blokach programowalnych.
-- `ProjControl = false` w CONFIG albo `Ignore` w nazwie zostawia projektor w spokoju; `WelderControl = false` tak samo spawarki.
+- **Blok odbudowany przez spawarki nie jest na listach skryptu do następnego Recompile** (z listą statku w `CustomData`: do pierwszego przeglądu w spokoju, wtedy skrypt sam szuka bloków od nowa, nazywa go i ustawia; także blok zniszczony i odbudowany między dwoma przeglądami). Jego ponowne zniszczenie (np. tego samego wabika) skrypt zauważy tylko razem z innym uszkodzeniem. Po walce i naprawie kliknij Recompile w obu blokach programowalnych.
+- `ProjControl = false` w CONFIG albo `Ignore` w nazwie zostawia projektor w spokoju, także po starcie i z listą statku; `WelderControl = false` tak samo spawarki. Projektor trzeba wtedy włączyć i ustawić ręcznie: gdy jest wyłączony albo projekcja nie leży dokładnie na statku, dron nie odbudowuje zniszczonych bloków, a ekran podaje powód (`projektor nie dziala`, `projekcja nie lezy na statku, ustaw ja recznie`).
 
 ### Zapas części
 
@@ -353,7 +421,7 @@ Gdy konektor jest połączony z bazą tego samego właściciela (nie wystarczy f
 To jeden komplet: 2 wabiki, duży silnik wodorowy, duży zbiornik wodoru, wieżyczka szturmowa i artyleryjska oraz płyty na 20 bloków blast door. Liczby pochodzą z receptur w plikach gry; API ich nie podaje. Żeby zmienić listę, popraw w CONFIG `Stock`: `"Nazwa:sztuki,Nazwa:sztuki"`, z nazwami jak w grze bez spacji (`SteelPlate`, `Construction`, `MetalGrid`, `LargeTube`, `SmallTube`, `Motor`, `Computer`, `RadioCommunication`, `InteriorPlate`, `Girder`, `Display`, `Thrust`...). Wpis, którego skrypt nie rozumie, ekran pokazuje jako `Zapas, niezrozumiale: ...`.
 
 - Liczone są części we wszystkich blokach statku (także w spawarkach); uszkodzone i z `Ignore` się nie liczą.
-- Z bazy nic nie jest brane z kontenerów z `Ignore` w nazwie ani z kontenerów innego właściciela (np. sojusznika). Kontenery bazy skrypt szuka raz po zadokowaniu; dobudowane później zobaczy po ponownym zadokowaniu.
+- Z bazy nic nie jest brane z kontenerów z `Ignore` w nazwie ani z kontenerów innego właściciela (np. sojusznika). Właściciela sprawdza przed każdym pobraniem, więc kontener oddany komuś w trakcie postoju zostaje w spokoju. Kontenery bazy skrypt szuka raz po zadokowaniu; dobudowane później zobaczy po ponownym zadokowaniu.
 - W dużej bazie skrypt przegląda po 40 kontenerów na sekundę (`BasePerRun`). Części, której baza nie miała dość, szuka ponownie po 30 s (`BaseAgain`).
 - Nadmiaru skrypt nie oddaje. `StockControl = false` wyłącza dobieranie.
 
@@ -372,13 +440,13 @@ Uszkodzony statek sam wzywa drona spawacza (`src/WelderDrone`), Twojego albo z f
 
 - **Uwaga PvP:** dopóki uszkodzony statek czeka na drona albo jest naprawiany, antena nadaje na 2000 m (`HelpRange`) i widać go z tej odległości. W `CustomData` anteny jest wtedy linia `SWFNet zasieg ...`, a przy antenie, która była wyłączona albo nie nadawała, także `LF przed ...`; nie kasuj ich. Po naprawie antena wraca do zasięgu, nadawania i włączenia sprzed wołania. Nieuszkodzony statek niczego nie nadaje.
 - `Ignore` w nazwie bloku wyklucza go z naprawy, w nazwie anteny zostawia ją w spokoju. `RepairAsk = false` w CONFIG wyłącza wzywanie.
-- Silnik, do którego nie ma innego dojścia, dron spawa od strony dyszy. Skrypt wyłącza na ten czas ten silnik i sąsiednie dmuchające w tę samą stronę i włącza je 20 s po pracy. Gdy zacznie się walka albo ucieczka, wracają już po 3 s od odesłania drona (`FlameGrace` w CONFIG; to czas dla drona na odsunięcie się od dysz, 0 = od razu): dron, który nie zdąży, może się spalić. W grawitacji dron tej strony nie używa.
+- Silnik, do którego nie ma innego dojścia, dron spawa od strony dyszy. Skrypt wyłącza na ten czas ten silnik i sąsiednie dmuchające w tę samą stronę i włącza je 20 s po pracy. **Silnika z `Ignore` w nazwie nie wyłącza: pali się dalej obok drona i może go zniszczyć.** Gdy zacznie się walka albo ucieczka, wracają już po 3 s od odesłania drona (`FlameGrace` w CONFIG; to czas dla drona na odsunięcie się od dysz, 0 = od razu): dron, który nie zdąży, może się spalić. W grawitacji dron tej strony nie używa.
 - Uszkodzonego pancerza gra skryptom nie pokazuje.
 - Z dronem rozmawia tylko główny blok programowalny. Gdy w trakcie naprawy przejmie drugi, dron kończy po 60 s ciszy, a drugi blok, który sam milczy 60 s po przejęciu, wzywa go od nowa. Trwa to około 2 minut, a dłużej, gdy dron wraca wtedy do bazy, uzupełnia części albo ładuje baterie: odpowie dopiero, gdy znów będzie wolny. Nie musisz nic robić.
 
 **Zniszczone bloki** dron odbuduje, gdy statek ma projektor ze swoim blueprintem i listę bloków:
 
-1. Zapisz statek jako blueprint i wczytaj go do projektora (wyżej). Projekcję skrypt ustawia na miejsce sam.
+1. Zapisz statek jako blueprint i wczytaj go do projektora (wyżej). Projekcję skrypt ustawia na miejsce sam (przy `ProjControl = false` nie: ustaw ją ręcznie).
 2. `python tools/bplist.py "LargeFighterMK1_9"` (nazwa tego samego blueprintu) kopiuje listę do schowka i zapisuje ją obok blueprintu.
 3. Wklej ją najpierw do `CustomData` głównego bloku i sprawdź `max` instrukcji (patrz "Wgranie"); dopiero potem wklej do drugiego i w obu kliknij Recompile. Przy `BeatByData = true` zostaw pierwszą linię pustą: skrypt trzyma w niej licznik.
 4. Po każdej przebudowie statku zrób nowy blueprint i nową listę.
@@ -405,6 +473,8 @@ Stałe na początku skryptu (wklejonego też: komentarze w blokach CONFIG zostaj
 | `AwayFlee` | ucieczka pod nieobecność po Recompile |
 | `LightControl` | światła |
 | `WelderControl`, `ProjControl`, `StockControl` | spawarki, projektor, dobieranie części |
+| `LockShoot` | wybrany cel: skrypt sam włącza `Shoot`; `false` = wieżyczki tylko celują |
+| `LockLog` | wybrany cel: dziennik w Custom Data ekranu skanera; `false`, gdy wszystko działa |
 | `ScannerMirror` | skaner: zamienia lewo z prawym |
 | `CockpitScreens`, `KitScreen` | ekrany z ikonkami w kokpitach i na survival kicie |
 | `RepairAsk`, `Rebuild` | wzywanie drona spawacza, odbudowa zniszczonych bloków (blok CONFIG modułu `Service`) |
@@ -428,6 +498,8 @@ Stałe na początku skryptu (wklejonego też: komentarze w blokach CONFIG zostaj
 | `GroundSpeed`, `GroundAlt` | 0,5 m/s, 25 m | kiedy statek "stoi na ziemi" |
 | `ContactKeep`, `TurretFresh`, `ContactStale`, `ContactMax`, `ScanRanges` | 20 s, 2 s, 5 s, 24, 1/2/5/10 km | skaner |
 | `ScanDim`, `ScanDark` | 0,55, 0,28 | jasność kontaktu, którego śledzą tylko kamery i którego nikt nie widzi |
+| `LockRange`, `LockLost`, `LockBlind` | 2500 m, 10 s, 1,5 s | wybrany cel: zasięg promienia komendy `cel`; po jakim czasie niewidziany jest puszczany; po jakim niewidziany nie jest już ostrzeliwany |
+| `LockLogMax` | 60 | ile linii dziennika celu zostaje |
 | `HurtShow` | 30 s | czerwone światło po trafieniu |
 | `Stock` | patrz "Zapas części" | zapas części |
 | `ScrFlight`, `ScrEnergy`, `ScrFight`, `ScrRepair`, `ScrGas` | 0, 1, 2, 4, 5 | numer ekranu kokpitu dla obrazka, -1: nie ruszać |
@@ -440,6 +512,7 @@ Stałe na początku skryptu (wklejonego też: komentarze w blokach CONFIG zostaj
 - Po Recompile w obu: jeden blok pisze `LARGE FIGHTER / Bloki: ...`, drugi `CZUWA`.
 - Po Recompile: nie ma błędu `Script Too Complex`, po około 2 s wszystkie bloki mają nazwy; zanotuj czas i `max` z linii `instr.`.
 - Wyłącz główny blok: drugi przejmuje prawie od razu; włącz go: drugi wraca do czuwania.
+- Wyłącz główny blok, podaj drugiemu `drony`, włącz główny: ekran `WALKA` dalej pokazuje `drony WYL`. To samo odwrotnie: wyłącz drugi, podaj `drony` głównemu, włącz drugi.
 - Wyłącz obie anteny: w czuwającym nadal `Znak zycia: 0 s temu` albo `1 s temu`.
 - Wyłącz blok programowalny albo odetnij mu prąd na kilka sekund i włącz: po powrocie przejmuje poprawnie (gra podaje skryptowi czas przerwy).
 - Kamery `Front/Back/Up/Down/Left/Right`, silniki i wieżyczki: kierunki w nazwach zgadzają się z widokiem z kokpitu.
@@ -461,6 +534,7 @@ Stałe na początku skryptu (wklejonego też: komentarze w blokach CONFIG zostaj
 - Wyjście ze statku: po 10 s blok Move włączony, ekran pisze `Ucieczka: gotowa`.
 - Czujnik widzi gracza siedzącego w kokpicie i stojącego w każdym miejscu kadłuba.
 - Kriokomora: po położeniu się po 10 s też `Ucieczka: gotowa`.
+- Bez pilota, czujnik bez prądu: `Ucieczka: nie, brak dzialajacego sensora`, blok Move wyłączony, także po odpięciu z portu i gdy ekran pisał już `gotowa`.
 - Ucieczka rusza na wroga (`Flee trigger = Always`): blok Move leci, ekran pisze `LECI`.
 - W grawitacji statek w czasie ucieczki trzyma się w limicie przechyłu (blok Move z wyrównaniem do poziomu).
 - Powrót do kokpitu w trakcie ucieczki: blok Move wyłączony, stery od razu słuchają.
@@ -510,6 +584,27 @@ Stałe na początku skryptu (wklejonego też: komentarze w blokach CONFIG zostaj
 - 30 s po walce antena wraca do 1000 m i nie ma w jej `CustomData` linii `LF zasieg`.
 - Recompile w trakcie wezwania i brak wroga: po około 30 s anteny wracają do 1000 m.
 
+### Wybrany cel (komenda `cel`)
+
+Najpierw na własnym nieużywanym wraku bez właściciela albo na wrogu, nie na przypadkowym neutralnym.
+
+- `cel` z dziobem na statku: nazwa i odległość na `WALKA`, biały pierścień na skanerze; to samo z tylnego kokpitu.
+- **Czy `wycelowane` rośnie powyżej 0**, gdy lufy patrzą na cel w zasięgu, i czy wtedy wieżyczki strzelają. Celują, ale liczba stoi na 0: gra nie zgłasza `IsAimed`. W każdym wypadku prześlij dziennik z Custom Data ekranu skanera.
+- Strzelają tylko wycelowane i w zasięgu; po `pusc` od razu przestają, `Shoot` w terminalu wyłączone.
+- Drugi neutralny statek obok celu: nietknięty (poza chybionymi pociskami). Gdy przelatuje między statkiem a celem, ogień ustaje i wraca, a w dzienniku jest `ogien wstrzymany`.
+- Ogień nie rwie się bez powodu przy widocznym celu (rwie się, a dziennik pisze `cel niewidoczny`: kamery nie nadążają, zwiększ `LockBlind`).
+- **Obok celu jest wróg, którego wieżyczki same biorą:** po `cel` przestają go trzymać i strzelają do wybranego celu. Jeśli milczą, dopóki ten wróg jest w zasięgu, gra nie odbiera im własnego celu: prześlij dziennik.
+- Cel z rotorem, tłokiem albo przypiętym statkiem: ile razy ogień ustaje.
+- Zamiana celu komendą `cel`: żadnego strzału w stronę starego ani w pustkę po drodze.
+- `Ignore` dopisane do strzelającej wieżyczki: przestaje strzelać i sama szuka wrogów.
+- Wybrany wróg poza zasięgiem wieżyczek: `WALKA: wrog` trwa ponad 60 s, drony lecą do niego.
+- `cel` w pustkę i `pusc`: wieżyczki wracają do zwykłego celowania i same biorą wroga.
+- Cel leci i skręca: wieżyczki trafiają, `CEL` nie gaśnie; cel za asteroidą: po 10 s `CEL: puszczony`.
+- `cel` na własnym statku, sojuszniku i asteroidzie: odmowa. Własny dziób nie zasłania kamer (`odmowa, swoj` bez statku z przodu).
+- Wyłączenie głównego bloku programowalnego w trakcie: wieżyczki wolne, `CEL` znika. To samo z wieżyczką dobudowaną po Recompile obu bloków; w drugim bloku nie ma `Script Too Complex` (czyta wtedy listę bloków), zanotuj `max`.
+- Wyjście z kokpitu: po 10 s cel puszczony, także z wyłączonym czujnikiem.
+- `LastRunTimeMs` i `max` instrukcji z celem i bez.
+
 ### Etap 5: samonaprawa
 
 - Spawarki sięgają wabików, wieżyczek na skrzydłach, zbiornika i silnika i dostają części przenośnikiem.
@@ -520,6 +615,7 @@ Stałe na początku skryptu (wklejonego też: komentarze w blokach CONFIG zostaj
 - W porcie części dochodzą do stanu z listy (znika `Brak w zapasie`); przy bazie bez jakiejś części zostaje tylko ona.
 - Dokowanie przy dużej bazie: brak `Script Too Complex`.
 - Własne spawanie w walce nie przedłuża czerwonych świateł bez końca (gasną 30 s po ostatnim trafieniu).
+- `ProjControl = false`: po Recompile projektor zostaje, jak był.
 - Zeszlifowanie bloku włącza spawarki: czy to przeszkadza przy przeróbkach.
 
 ### Etap 6: naprawa przez drony
@@ -529,6 +625,7 @@ Stałe na początku skryptu (wklejonego też: komentarze w blokach CONFIG zostaj
 - Lista bloków w obu blokach programowalnych (po pomiarze z "Wgranie"): po Recompile nie ma `Script Too Complex` ani linii `Odbudowa: ...`.
 - Zniszczony blok z listą i projektorem: `Zniszczone: 1`, dron go odbudowuje, nowy blok dostaje nazwę z przedrostkiem.
 - Wyłączenie głównego bloku w trakcie naprawy: po około 2 minutach (albo dłużej, gdy dron wraca do bazy) dron wraca wezwany przez drugi blok.
+- Kamera zniszczona i odbudowana własnymi spawarkami w walce, z listą statku: po minucie spokoju ma nazwę z przedrostkiem, `stracone: 0`.
 - Dron spawa silnik od strony dyszy i pojawia się wróg: silniki włączone po około 4 s, bez `[SWFNet off]` w `CustomData`, dron zdążył odlecieć (pali się: większe `FlameGrace`).
 
 ## Znane ograniczenia
@@ -538,13 +635,14 @@ Stałe na początku skryptu (wklejonego też: komentarze w blokach CONFIG zostaj
 - Blok Defensive nie podaje położenia wroga: takiego wroga skaner nie pokaże, a wezwanie dronów niesie wtedy położenie statku.
 - Wezwanie dronów bojowych zdradza statek w promieniu `CallRange` (5000 m), wołanie drona spawacza w promieniu `HelpRange` (2000 m, także w porcie).
 - Gdy w trakcie wezwania przestaną działać oba bloki programowalne, anteny zostają z podniesionym zasięgiem.
+- Dopóki trwa wybrany cel, nie licz na obronę wieżyczek przed niczym innym (patrz "Wybrany cel").
 - Skaner nie rysuje rakiet, asteroid, własnej załogi ani nie-wrogich postaci. `ScannerMirror` odbija kontakty, nie napisy.
 
 **Ucieczka i poziomowanie**
 
 - Bez działającego czujnika nie ma ucieczki.
 - Za ciężki statek (`ZA CIEZKI`): skrypt trzyma go w poziomie wbrew myszy, pilot może tylko obracać go w lewo i w prawo. Żeby przejąć stery spadającego statku, podaj komendę `poziom`.
-- Po przejęciu przez drugi blok pilot, który usiadł przed jego startem, może musieć sam wyłączyć blok Move (patrz "Ucieczka").
+- Po przejęciu przez drugi blok pilot, który usiadł, zanim skończył ustawianie bloków, może musieć sam wyłączyć blok Move (patrz "Ucieczka").
 - Ręcznie ustawiona trasa bloku Move zostaje przerwana, gdy blok Defensive ucieka z pilotem na pokładzie.
 - Szybkie przechylanie skrypt hamuje dużo przed limitem (w symulacji pełny ruch myszy: od około 8-13 st. przy limicie 24).
 - Gdy główny blok zamilknie w trakcie prostowania, żyroskopy trzymają ostatnią prędkość do około 5 s (bez drugiego bloku: aż wyłączysz Override ręcznie).
@@ -575,7 +673,12 @@ Stałe na początku skryptu (wklejonego też: komentarze w blokach CONFIG zostaj
 - Ekran nie pokazuje drogi hamowania bez grawitacji (tylko jedną, przy obecnej) ani minut wodoru.
 - Koszt przebiegu (instrukcje) z listą statku i przy dużej bazie nie jest zmierzony w grze.
 
+**Przejęcie przez drugi blok, rzadkie zbiegi**
+
+- Dwa bloki Move, jeden z `Ignore` leci trasą ustawioną ręcznie, a pilot wraca w trakcie konfiguracji drugiego bloku programowalnego po utracie głównego: drugi Move, który tylko czekał na ucieczkę, zostaje włączony. Wyłącz go ręcznie.
+- Przy `BeatByData = true` blok programowalny wracający po przerwie może drugi raz przywrócić zwykłe celowanie wieżyczce, której w tym czasie dopisano `Ignore`. `Shoot` zostaje wyłączone.
+
 ## Rozmiar i testy
 
-- Po minifikacji: 89 903 znaki z 100 000, które przyjmuje blok programowalny.
+- Po minifikacji: 97 713 znaków z 100 000, które przyjmuje blok programowalny.
 - `dotnet test tests/LargeFighterSim/sim.csproj` uruchamia skrypt na atrapach bloków. Potrzebuje zainstalowanej gry.

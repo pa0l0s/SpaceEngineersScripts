@@ -92,7 +92,7 @@ namespace ScriptingClass
                 if (t == null || !Ours(t)) continue;
                 string was = t.CustomData;
                 if (end) { if (was.Contains(FlameMark)) { t.CustomData = was.Replace(FlameMark, ""); t.Enabled = true; } continue; }
-                if (!on || !t.Enabled || t.CubeGrid != _pit.CubeGrid || Base6Directions.GetIntVector(t.Orientation.Forward) != _fxJob.Front) continue;
+                if (!on || !t.Enabled || t.CustomName.Contains(IgnoreTag) || t.CubeGrid != _pit.CubeGrid || Base6Directions.GetIntVector(t.Orientation.Forward) != _fxJob.Front) continue;
                 var q = t.Position - _fxJob.Pos; q[_fxDir / 2] = 0;
                 if (q.AbsMax() > 2) continue;
                 if (!was.Contains(FlameMark)) t.CustomData = was + FlameMark;

@@ -77,7 +77,7 @@ public class FakeDrone
 }
 
 /// <summary>Task 12: the repair modules in the script, on the mock ship.</summary>
-public class Repair12
+public partial class Repair12
 {
     const MyRelationsBetweenPlayerAndBlock Foe = MyRelationsBetweenPlayerAndBlock.Enemies;
 
@@ -358,10 +358,12 @@ public class Repair12
         foreach (int wait in new[] { 1, 40 })            // also in the first 30 s, when the module keeps a drone that is on its way
         {
             w.Sec(wait);
-            int n = Kind("KONIEC").Count;
+            int n = Kind("KONIEC").Count, taken = Kind("BIERZ").Count;
             drone.Say(Id(ship.Pb), "LECE");
             w.Sec(1);
-            Assert.True(Kind("KONIEC").Count > n);
+            Assert.Equal(n + 1, Kind("KONIEC").Count);
+            Assert.Equal("powod=walka", Body(Kind("KONIEC").Last()).Item4);
+            Assert.Equal(taken, Kind("BIERZ").Count);
             Assert.Equal(0L, World.Fld<long>(p, "_nhWho"));
             AssertQuiet();
         }

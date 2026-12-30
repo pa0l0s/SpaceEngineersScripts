@@ -13,20 +13,20 @@ using Program = ScriptingClass.Program;
 public class Unit5
 {
     [Theory(DisplayName = "t5 AwayNow: nieobecnosc z foteli, czujnika i czasu")]
-    // was, somebody, eye, dark, flying, s alone -> away
-    [InlineData(false, false, true, false, false, 9.9, false)]
-    [InlineData(false, false, true, false, false, 10, true)]
-    [InlineData(false, true, true, false, false, 99, false)]
-    [InlineData(true, true, true, false, true, 99, false)]            // somebody is back, also during the flight
-    [InlineData(true, false, true, false, false, 0, true)]            // away stays away, no delay again
-    [InlineData(false, false, false, false, false, 99, false)]        // no sensor: nobody knows
-    [InlineData(false, false, false, true, true, 99, false)]
-    [InlineData(true, false, false, false, false, 99, false)]         // the sensor is gone and the ship does not flee
-    [InlineData(true, false, false, false, true, 0, true)]            // shot off during the flight
-    [InlineData(true, false, false, true, false, 0, true)]            // without power
-    public void AwayNow(bool was, bool somebody, bool eye, bool dark, bool flying, double alone, bool away)
+    // was, somebody, eye (a sensor works), flying, s alone -> away
+    [InlineData(false, false, true, false, 9.9, false)]
+    [InlineData(false, false, true, false, 10, true)]
+    [InlineData(false, true, true, false, 99, false)]
+    [InlineData(true, true, true, true, 99, false)]            // somebody is back, also during the flight
+    [InlineData(true, false, true, false, 0, true)]            // away stays away, no delay again
+    [InlineData(false, false, false, false, 99, false)]        // no sensor: nobody knows
+    [InlineData(false, false, false, true, 99, false)]
+    [InlineData(true, false, false, false, 99, false)]         // the sensor is gone or dark and the ship does not flee
+    [InlineData(true, false, false, true, 0, true)]            // shot off or dark during the flight
+    [InlineData(true, true, false, true, 0, false)]
+    public void AwayNow(bool was, bool somebody, bool eye, bool flying, double alone, bool away)
     {
-        Assert.Equal(away, Program.TestAwayNow(was, somebody, eye, dark, flying, alone));
+        Assert.Equal(away, Program.TestAwayNow(was, somebody, eye, flying, alone));
     }
 
     [Theory(DisplayName = "t5 FleeName: stan ucieczki na ekran")]
@@ -39,7 +39,8 @@ public class Unit5
     [InlineData(false, true, true, true, "", true, true, true, "nie, Flee trigger = Never")]
     [InlineData(false, true, true, true, "", true, false, false, "nie, blok Move nie dziala")]
     [InlineData(false, true, true, true, "", true, false, true, "gotowa")]
-    [InlineData(false, true, true, false, "", true, false, true, "gotowa")]
+    [InlineData(false, true, true, false, "", true, false, true, "nie, brak dzialajacego sensora")]
+    [InlineData(true, true, true, false, "", true, false, true, "LECI")]
     [InlineData(false, true, false, true, "", true, false, true, "czeka, az nikogo nie bedzie")]
     public void FleeName(bool flying, bool on, bool away, bool eye, string held, bool def, bool never, bool move, string text)
     {
@@ -48,7 +49,7 @@ public class Unit5
 }
 
 /// <summary>Task 5: presence and the flee on the mock ship. The AI blocks of the simulator do nothing by themselves: Fly() sets what they would show.</summary>
-public class Flee5
+public partial class Flee5
 {
     readonly World w = new World();
     readonly Ship ship;
@@ -266,13 +267,16 @@ public class Flee5
         Assert.InRange(Until(false, 30), 0, 2);
     }
 
-    [Fact(DisplayName = "t5 czujnik bez pradu: nieobecnosc trwa")]
+    [Fact(DisplayName = "t5 czujnik bez pradu, statek nie ucieka: Move wylaczony, ekran podaje powod")]
     public void SensorDark()
     {
         Gone();
         ship.Sensor.V["IsWorking"] = false;
-        w.Sec(30);
-        Assert.True(On);
+        w.Sec(3);
+        Assert.False(On);
+        Assert.Contains("Ucieczka: nie, brak dzialajacego sensora", Screen);
+        ship.Sensor.V["IsWorking"] = true;                           // power again: the 10 s start now
+        Assert.InRange(Until(true, 30), 9, 12);
     }
 
     [Theory(DisplayName = "t5 grawitacja 1 g: AlignToPGravity == true przed wlaczeniem")]

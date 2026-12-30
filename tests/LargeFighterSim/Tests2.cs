@@ -6,7 +6,7 @@ using Program = ScriptingClass.Program;
 
 /// <summary>Task 2: two programmable blocks with the same script, one works and one stands by.
 /// ship.Pb has the lower EntityId, ship.Pb2 the higher. With BeatByData = true the channel test and the outage set "after the return" do not apply.</summary>
-public class Roles2
+public partial class Roles2
 {
     readonly World w = new World();
     readonly Ship ship;
@@ -277,7 +277,7 @@ public class Roles2
         for (int s = 0; s < 10; s++)
         {
             w.Send(from, 0, HeartTag, 1L);
-            w.Send(from, 0, CmdTag, "stan=0000");
+            w.Send(from, 0, CmdTag, "stan=0000;9000000000000000000");
             w.Sec(1);
             Assert.True(Main(a));
             Commands(a, true);

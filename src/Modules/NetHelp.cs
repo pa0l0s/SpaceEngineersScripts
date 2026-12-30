@@ -68,6 +68,8 @@ namespace ScriptingClass
             }
             else if (m.Kind == "LECE")
             {
+                // In the quiet nothing is confirmed, the only answer is the one that sends it away.
+                if (_nhQuiet) { if (m.From == _nhWho) HelpEnd("walka"); else NetSend(m.From, "KONIEC", "powod=walka"); return; }
                 HelpKeep(m.From);
                 if (m.From != _nhWho) { NetSend(m.From, "KONIEC", "powod=juz niepotrzebny"); return; }
                 _nhComes = true; _nhHeard = _netT;

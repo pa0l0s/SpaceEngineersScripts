@@ -11,7 +11,7 @@ using Xunit;
 using Program = ScriptingClass.Program;
 
 /// <summary>Task 11: welders and projector in a fight, the stock of repair parts, and three leftovers of earlier tasks.</summary>
-public class Repair11
+public partial class Repair11
 {
     static readonly string[] Parts = { "SteelPlate", "Construction", "MetalGrid", "LargeTube", "SmallTube", "Motor", "Computer", "RadioCommunication" };
     static readonly int[] Want = { 4040, 920, 330, 194, 60, 50, 68, 2 };

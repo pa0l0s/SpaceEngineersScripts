@@ -21,7 +21,7 @@ namespace ScriptingClass
         public static string TestBar(string label, double part) { return Bar(label, part); }
         public string TestHeld() { return Held(); }
         public bool TestFight { get { return Fight; } }
-        public static bool TestAwayNow(bool was, bool somebody, bool eye, bool dark, bool flying, double alone) { return AwayNow(was, somebody, eye, dark, flying, alone); }
+        public static bool TestAwayNow(bool was, bool somebody, bool eye, bool flying, double alone) { return AwayNow(was, somebody, eye, flying, alone); }
         public static string TestFleeName(bool flying, bool on, bool away, bool eye, string held, bool def, bool never, bool move)
         {
             return FleeName(flying, on, away, eye, held, def, never, move);
@@ -43,6 +43,8 @@ namespace ScriptingClass
         {
             return Tint(type, who, gunAge, age);
         }
+        public static bool TestStartsOff(Sandbox.ModAPI.Ingame.IMyTerminalBlock b, bool welders, bool projs) { return StartsOff(b, welders, projs); }
+        public static bool TestMayShoot(bool aimed, double far, double range) { return MayShoot(aimed, far, range); }
         public static bool TestFlag(string data, int i, bool was) { return Flag(data, i, was); }
         public object TestNearest() { return Nearest(); }
         public void TestReadStock(string list) { ReadStock(list); }

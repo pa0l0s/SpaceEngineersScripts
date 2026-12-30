@@ -122,6 +122,15 @@ namespace ScriptingClass
             ScanGrid = new Color(0, 110, 130), ScanText = new Color(200, 200, 200);    // the grid darker than the contacts: they must stand out
         const double ScanBack = 0.85;              // the scale goes down only below this share of the smaller range: an enemy at a step must not make it jump
 
+        // The target of the command "cel", also a neutral one: all turrets attack it.
+        const double LockRange = 2500;             // m, the ray that looks for it
+        const double LockLost = 10;                // s unseen before it is let go
+        const double LockBlind = 1.5;              // s unseen before Shoot goes off: only that one may be hit, and what is not seen may have another in front of it.
+                                                   // Four rays go out in that time
+        static readonly bool LockShoot = true;     // tried in the game 2026-12-30: TrackTarget alone only aims. false: only aim
+        static readonly bool LockLog = true;       // log in Custom Data of the scanner, for the first tests; false when it works
+        const int LockLogMax = 60;                 // lines kept
+
         // Icon screens of the cockpits and the survival kit. Ignore in the name: left alone.
         static readonly bool CockpitScreens = true, KitScreen = true;
         // Cockpit screen of each picture, -1: left alone. LargeBlockCockpitSeat has (pixels seen): 0 Top Center 256x177, 1 Top Left, 2 Top Right 256x192,
@@ -143,11 +152,15 @@ namespace ScriptingClass
                                                    // again: time for it to back away. 0: at once. In peace the module waits 20 s.
         // ----------------------
 
-        const MyRelationsBetweenPlayerAndBlock Enemy = MyRelationsBetweenPlayerAndBlock.Enemies;
-        const MyDetectedEntityType Human = MyDetectedEntityType.CharacterHuman;
-        const string StateWord = "stan=";          // from the main block to the other one: the commands "ucieczka", "poziom", "skaner", "drony", 1 or 0 each
+        const MyRelationsBetweenPlayerAndBlock Enemy = MyRelationsBetweenPlayerAndBlock.Enemies, Own = MyRelationsBetweenPlayerAndBlock.Owner;
+        const MyDetectedEntityType Human = MyDetectedEntityType.CharacterHuman, Beast = MyDetectedEntityType.CharacterOther,
+            BigGrid = MyDetectedEntityType.LargeGrid, Boat = MyDetectedEntityType.SmallGrid;
+        const string StateWord = "stan=";          // from the main block to the other one: the commands "ucieczka", "poziom", "skaner", "drony", 1 or 0 each; then ";" and _ver
+        const string LogMark = "=== LF LOG CELU ===";      // in the CustomData of the scanner: from here on it is the script's
+        const string ByRay = "promien";
         const string CallMark = "LF zasieg ";      // line in the CustomData of an antenna during a call: range, broadcasting, switched on before it
         const string KeepMark = "LF przed ";       // the same during a repair call, for an antenna that was off or silent: the mark of ServiceGuest.cs has the range only
+        const double LockWait = 0.5;               // s a turret aims at a new target before Shoot: until it has turned, IsAimed is that of the last one
         const double SeenNow = 1.5;                // s an enemy counts as seen: turrets, sensor and Defensive block are asked once a second
         const double AttitudeSign = -1;            // the override of a gyroscope turns the ship against the axes of the block (seen in the game); 1 if it turns away
         const double TurnLeast = 0.01;             // rad/s2, the least that the script learns: a tenth of what the slowest ship tested gives
@@ -161,6 +174,7 @@ namespace ScriptingClass
         static readonly string[] Sides = { "Front", "Back", "Left", "Right", "Up", "Down" };   // as SideOf names them, in the order of Base6Directions
 
         double _time;                              // s since the start
+        long _ver;                                 // of the state of the four command switches: when the last command for them came (UTC, ticks), 0: none yet
         long _run;                                 // runs since the start, 6 in a second
         string _msg = "";                          // answer to the last command
         bool _reload;                              // "odswiez" came in this run
@@ -168,6 +182,7 @@ namespace ScriptingClass
 
         // The two programmable blocks. The working one with the lower EntityId is the main one, the other stands by.
         bool _main;                                // this block works the ship; false: it touches nothing
+        bool _other;                               // another block has been the main one since this one was: only that one gives a sign of life
         bool _heard;                               // a sign of life of a lower block has come
         double _beatT;                             // time of the last one, or of the start of the wait for it
         double _newT = -1e9;                       // time of the last sign of life of a lower block that is not in _pbs
@@ -178,7 +193,7 @@ namespace ScriptingClass
         readonly IMyBroadcastListener _hbIn, _cmdIn;
         readonly List<IMyProgrammableBlock> _pbs = new List<IMyProgrammableBlock>();
 
-        // Blocks, filled by Refresh: at the start and on the command "odswiez", never on a timer. The player recompiles after changing blocks.
+        // Blocks, filled by Refresh: at the start, at a takeover and on the command "odswiez", never on a timer. The player recompiles after changing blocks.
         // A block lost since then stays in its list, as do those with Ignore: ask Ok() before touching one.
         IMyShipController _pit;                    // the axes of the ship come from it: cockpit or Remote Control
         readonly List<IMyTerminalBlock> _tmp = new List<IMyTerminalBlock>();       // all of the construct
@@ -286,10 +301,12 @@ namespace ScriptingClass
         // Nobody aboard, and the flee.
         bool _away;                                // nobody is aboard, for AwayDelay at least
         bool _eye;                                 // a sensor that sees people works
+        bool _flew;                                // a flee is on that was seen while _eye was true
         bool _fleeOn = AwayFlee;                   // the command "ucieczka" changes it; the main block tells the other one
         double _seenT;                             // time when somebody was seen last, or when it was not known
+        double _manT;                              // time when somebody was seen last, or the takeover
         readonly List<long> _mine = new List<long>();      // Move blocks switched on by the script
-        bool _took;                                // no AwayTick yet since this block took over
+        bool _took;                                // since this block took over: the setup still runs, nobody was seen and Defensive has not fled
         readonly List<MyDetectedEntityInfo> _sensed = new List<MyDetectedEntityInfo>();
 
         // Levelling. Whether a gyroscope is held is read from the block in every run, never from here.
@@ -311,11 +328,33 @@ namespace ScriptingClass
             public Vector3D Pos, Vel;              // m, m/s in the axes of the world, at SeenT
             public double SeenT, TriedT;           // time when it was seen last; when a ray at it was tried last
             public double GunT = -1e9;             // time when a turret or the sensor saw it last
+            public int Look;                       // the last _look in which it counted as seen: by a turret, the sensor, Defensive, or chosen and confirmed
             public MyRelationsBetweenPlayerAndBlock Rel;
             public MyDetectedEntityType Type;
+            public string Name;
         }
         readonly List<Contact> _contacts = new List<Contact>();
+        int _look = 1;                             // number of the last ContactTick
         readonly HashSet<long> _grids = new HashSet<long>();       // of the ship, from Refresh
+        Contact _lock;                             // the target of the command "cel", in _contacts too; null: none
+        long _lockId;                              // its Id, known to See before the contact is there
+        long _rayRun;                              // run in which the last ray went out
+        int _aimed;                                // turrets that aim at it, for the screens
+        double _pickT, _blockT;                    // time when it was chosen; when a ray at it hit another ship or person last
+        double _sentT;                             // time of the last TrackTarget, a message to everybody on the server,
+        Vector3D _sentAt;                          // and the place in it
+        // Turrets that aim for the script, and since when; -1: does not work, or has another target. One stays here until it is given back: also one renamed with Ignore in the
+        // meantime, or that Refresh has lost. By the block, not its id: after an error the lists may be empty.
+        readonly Dictionary<IMyLargeTurretBase, double> _driven = new Dictionary<IMyLargeTurretBase, double>();
+        readonly List<IMyLargeTurretBase> _hush = new List<IMyLargeTurretBase>();    // with Ignore, Shoot still to be switched off after a takeover
+        const string GunStuck = "WIEZYCZKA NIE ZWOLNIONA";
+        string _said = "", _brief = "";            // the last answer about it, whole and for the combat screen
+        // The log of the target. Lines wait here for LogOut.
+        readonly List<string> _log = new List<string>();
+        double _logT = -1e9, _lineT, _kindT;       // time of the last write; of the next line about the target, and about the kinds of turrets
+        string _by;                                // who saw it last
+        int _tried, _hits, _freed, _hot;           // rays at it and hits since the last line; turrets given back, and how many had Shoot on
+        double _sayT = -1e9;                       // time of the last answer about it
         int _camAt;                                // camera that is asked first for the next ray
         bool _scanOn = true;                       // the command "skaner" changes it; the main block tells the other one
         IMyTextSurface _scan;                      // from Refresh, null: no such screen
@@ -343,6 +382,7 @@ namespace ScriptingClass
             _hbIn = IGC.RegisterBroadcastListener(_hbTag);
             _cmdIn = IGC.RegisterBroadcastListener(_cmdTag);
             ReadStock(Stock);
+            _fxHold = !ProjControl;
             Refresh();
             Runtime.UpdateFrequency = UpdateFrequency.Update10;
         }
@@ -352,12 +392,27 @@ namespace ScriptingClass
             // The game stops a script after an error: the gyroscopes must not keep turning the ship.
             // A block that stands by leaves them to the main one.
             try { Run(argument); }
-            catch { if (_main) FreeGyros(); throw; }
+            catch
+            {
+                if (_main)
+                {
+                    // Each on its own: what failed may fail here again.
+                    try { FreeGyros(); } catch { }
+                    // Also after a takeover that failed: the turrets still do what the other block told them. The list may be half filled.
+                    if (_lock != null || _driven.Count > 0 || !_setupDone)
+                    {
+                        try { GridTerminalSystem.GetBlocksOfType(_turrets, Ours); } catch { }
+                        FreeGuns(!_setupDone);
+                    }
+                    else Hush();
+                }
+                throw;
+            }
         }
 
         void Run(string arg)
         {
-            _time += Runtime.TimeSinceLastRun.TotalSeconds;
+            _time += Since();
             bool sec = _run % 6 == 0;              // once a second
             _run++;
             if (sec) _alarms.Clear();              // every tick of this second may raise one, the screen shows them in its last run
@@ -368,28 +423,44 @@ namespace ScriptingClass
                 var m = _cmdIn.AcceptMessage();
                 var data = m.Data as string;
                 if (data == null || !FromMyShip(m.Source)) continue;
-                if (data.StartsWith(StateWord)) { _fleeOn = Flag(data, 0, _fleeOn); _levelOn = Flag(data, 1, _levelOn); _scanOn = Flag(data, 2, _scanOn); _callOn = Flag(data, 3, _callOn); }
+                if (data.StartsWith(StateWord))
+                {
+                    // The main block takes only what is newer than its own: a block that comes back tells its old state first. One that
+                    // stands by takes everything: a recompiled main block begins at version 0 again.
+                    long v;
+                    long.TryParse(data.Substring(data.IndexOf(';') + 1), out v);        // without a version (an old script): 0
+                    if (_main && v <= _ver) continue;
+                    _ver = v;
+                    _fleeOn = Flag(data, 0, _fleeOn); _levelOn = Flag(data, 1, _levelOn); _scanOn = Flag(data, 2, _scanOn); _callOn = Flag(data, 3, _callOn);
+                }
                 else if (_main) Command(data);
             }
             if (!_main) { Standby(arg); return; }
             if (!Ok(_pit)) PickPit();
             if (!string.IsNullOrWhiteSpace(arg)) Command(arg);
+            // Not after the setup: "odswiez" begins it again each time.
+            if (_hush.Count > 0 && _run % 6 == 0)
+            {
+                Hush();
+                if (_hush.Count > 0) Alarm(GunStuck);
+            }
             // Once a run, however many "odswiez" were waiting.
             if (_reload) { _reload = false; Refresh(); Setup(); }
             SetupStep();
             Measure();
-            // With somebody in a seat not even the setup is waited for: then these only ever switch Move off and let go of the gyroscopes.
-            if (_setupDone || Manned())
-            {
-                // Once a second, but a pilot who sits down gets the ship at once.
-                if (_took || _run % 6 == 0 || _away && Manned()) AwayTick();
-                FleeTick();
-                LevelTick();
-            }
+            // Once a second, but a pilot who sits down gets the ship at once.
+            // In every run while nobody is: Move must not be on without a working sensor, unless it flies already.
+            if (_took || _run % 6 == 0 || _away || Alone() && Manned()) AwayTick();
+            // Not even the setup is waited for when these only switch Move off and, with somebody in a seat, let go of the gyroscopes.
+            bool ready = _setupDone || Manned();
+            if (ready || !_away) FleeTick();
+            if (ready) LevelTick();
             if (_setupDone)
             {
                 DoorTick();
                 RayTick();
+                LockTick();
+                LogOut();
                 RepairTick();                      // before CallTick: a drone is sent away before the antennas are raised for the fight
                 if (_run % 3 == 2) ScanDraw();     // every 0.5 s
                 if (_lightDue) LightTick();
@@ -408,6 +479,9 @@ namespace ScriptingClass
             Report();
         }
 
+        // s since the run before this one.
+        double Since() { return Runtime.TimeSinceLastRun.TotalSeconds; }
+
         // Echo of _sb with the cost of the run under it.
         int _peak; // the highest instruction count of a run since the last Recompile
 
@@ -425,16 +499,16 @@ namespace ScriptingClass
         void RoleTick(bool sec)
         {
             // Switched off or without power, even for a moment: the other block may have worked the ship meanwhile.
-            bool pause = Runtime.TimeSinceLastRun.TotalSeconds > Pause;
+            bool pause = Since() > Pause;
             if (pause) _beatT = _time;
             // Long enough for the other one to have taken over: the ship may be anywhere by now, no start state any more.
-            if (Runtime.TimeSinceLastRun.TotalSeconds >= TakeOver) _init = false;
+            if (Since() >= TakeOver) _init = false;
             bool lower = false;                    // there is a block that goes before this one
             string counters = "";
             for (int i = 0; i < _pbs.Count; i++)
             {
                 var p = _pbs[i];
-                if (p.EntityId >= Me.EntityId || !Ours(p) || !p.IsWorking || p.CustomName.Contains(IgnoreTag)) continue;
+                if (p.EntityId >= Me.EntityId || !Mine(p) || !p.IsWorking) continue;
                 lower = true;
                 if (BeatByData && sec) counters += p.CustomData.Split('\n')[0] + ";";
             }
@@ -442,7 +516,9 @@ namespace ScriptingClass
             {
                 var m = _hbIn.AcceptMessage();
                 var data = m.Data;
-                if (BeatByData || !(data is long) || (long)data >= Me.EntityId || !FromMyShip(m.Source)) continue;
+                if (BeatByData || !(data is long) || (long)data == Me.EntityId || !FromMyShip(m.Source)) continue;
+                _other = true;
+                if ((long)data > Me.EntityId) continue;
                 Heard();
                 // A lower block put in after the start is not in the list: only its signs of life tell of it, for TakeOver s each.
                 // Those of the list are not timed here: one that is switched off or destroyed is replaced at once.
@@ -452,12 +528,12 @@ namespace ScriptingClass
             if (_time - _newT < TakeOver) lower = true;
 
             // With Ignore in its own name a block never works the ship: the other one does not count it as a rival.
-            bool main = !Me.CustomName.Contains(IgnoreTag) && (!lower || _time - _beatT >= TakeOver);
+            bool main = !Skipped(Me) && (!lower || _time - _beatT >= TakeOver);
             bool took = false;
             if (main != _main || main && pause)
             {
                 // A block that stops being the main one lets go of what it had set, once.
-                if (!main) { ReleaseGyros(); _init = false; TellState(); RepairEnd(); }     // the next one may have been off when the command came
+                if (!main) { ReleaseGyros(); _init = false; TellState(); RepairEnd(); if (_lock != null) { LetLock("czuwa"); LogOut(); } }     // the next one may have been off when the command came
                 // Old words of a drone to this block, from when it was the main one before; every block has its own.
                 if (main && !_main) while (IGC.UnicastListener.HasPendingMessage) IGC.UnicastListener.AcceptMessage();
                 _main = main;
@@ -465,6 +541,7 @@ namespace ScriptingClass
             }
             // At once after a takeover too: the other block must not go on for up to a second.
             if (_main && (sec || took)) Beat();
+            if (_main) _other = false;
         }
 
         // Only a programmable block of this ship is listened to, not a friendly script that knows the tag.
@@ -475,7 +552,7 @@ namespace ScriptingClass
             return p != null ? p.IsSameConstructAs(Me) : Listed(id);
         }
 
-        void Heard() { _heard = true; _beatT = _time; }
+        void Heard() { _heard = _other = true; _beatT = _time; }
 
         bool Listed(long id)
         {
@@ -484,7 +561,14 @@ namespace ScriptingClass
             return false;
         }
 
-        void TellState() { IGC.SendBroadcastMessage(_cmdTag, StateWord + (_fleeOn ? "1" : "0") + (_levelOn ? "1" : "0") + (_scanOn ? "1" : "0") + (_callOn ? "1" : "0"), TransmissionDistance.CurrentConstruct); }
+        // To the other programmable block.
+        void Tell<T>(string tag, T data) { IGC.SendBroadcastMessage(tag, data, TransmissionDistance.CurrentConstruct); }
+
+        void TellState() { Tell(_cmdTag, StateWord + (_fleeOn ? "1" : "0") + (_levelOn ? "1" : "0") + (_scanOn ? "1" : "0") + (_callOn ? "1" : "0") + ";" + _ver); }
+
+        // After a command that changed one of these switches. The later command counts, whichever block got it; + 1: two at the same moment,
+        // or a clock that was set back.
+        void Changed() { _ver = Math.Max(_ver + 1, DateTime.UtcNow.Ticks); TellState(); }
 
         // The state number i of such a message; was: what stays when the message does not have it.
         static bool Flag(string data, int i, bool was)
@@ -496,7 +580,7 @@ namespace ScriptingClass
         void Beat()
         {
             TellState();
-            if (!BeatByData) { IGC.SendBroadcastMessage(_hbTag, Me.EntityId, TransmissionDistance.CurrentConstruct); return; }
+            if (!BeatByData) { Tell(_hbTag, Me.EntityId); return; }
             // The counter takes the first line, the rest of CustomData stays.
             string d = Me.CustomData;
             int end = d.IndexOf('\n');
@@ -506,10 +590,14 @@ namespace ScriptingClass
         // This block is the main one, from now on or again after a pause: it takes the ship over as it finds it.
         void Takeover()
         {
+            _setupDone = false;                    // first: after an error in here the turrets are given back
+            // The list of this block may be older than the ship: the other one may have read it again since. In the first run too: this block
+            // may have been off since its start.
+            Refresh();
+            FreeGuns(true);                        // the other block may have died with a target
             ReleaseGyros();
             _asked = _back = false;
             _heldT = _time;                        // the thrust read as the main block before, if ever, is old
-            _setupDone = false;
             Restart();
             _redraw = true;                        // and what it left on the other screens
             _draw.Clear();
@@ -518,19 +606,21 @@ namespace ScriptingClass
             // Taken over again after a short pause, a pass that has not finished keeps it.
             if (_run == 1) _init = true;
             // A Move block that runs, also a damaged one: the other block may have switched it on for a flee. The ship counts as away until
-            // the first AwayTick has looked, so that a flee goes on without a break. Not at the start: there the start state switches Move off.
+            // AwayTick has looked, later in this run, so that a flee goes on without a break. Not at the start: there the start state switches Move off.
             _mine.Clear();
             for (int i = 0; i < _moves.Count && !_init; i++)
-                if (Ours(_moves[i]) && _moves[i].Enabled && !_moves[i].CustomName.Contains(IgnoreTag)) _mine.Add(_moves[i].EntityId);
+                if (Mine(_moves[i]) && _moves[i].Enabled) _mine.Add(_moves[i].EntityId);
             _away = _mine.Count > 0;
+            _flew = _away && Fleeing();            // whether this flight began before the sensor went is not known: it may go on
             _took = true;
-            _seenT = _time;
+            _seenT = _manT = _time;
             _holdT = _time;
             // Welders found on are at work for a reason: they get their full time again. Not _hitT: lights, call and repair go by that.
             if (!_init && AnyOn(_welders)) _weldT = _time;
             _calmT = _time;
             _fxDark = true; _fxFireT = _time;      // thrusters that the other block switched off for a drone come back when it has left
             _contacts.Clear();                     // seen by this block before, if ever: old
+            _lock = null; _lockId = 0;
             _blank = false;                        // what the other block left on the scanner is not known
             Setup();
             Screen("LARGE FIGHTER\nGlowny");
@@ -539,7 +629,7 @@ namespace ScriptingClass
         // A block that stands by writes to its own screen and nothing else; a command goes to the main one.
         void Standby(string arg)
         {
-            if (!string.IsNullOrWhiteSpace(arg)) IGC.SendBroadcastMessage(_cmdTag, arg, TransmissionDistance.CurrentConstruct);
+            if (!string.IsNullOrWhiteSpace(arg)) Tell(_cmdTag, arg);
             _sb.Clear().Append("LARGE FIGHTER\nCZUWA\nZnak zycia: ");
             if (_heard) _sb.Append((int)(_time - _beatT)).Append(" s temu");
             else _sb.Append("brak");
@@ -569,13 +659,15 @@ namespace ScriptingClass
             switch (c)
             {
                 case "odswiez": _msg = "Bloki odswiezone"; _reload = true; break;
-                case "ucieczka": _fleeOn = !_fleeOn; _msg = _fleeOn ? "Ucieczka wlaczona" : "Ucieczka wylaczona"; TellState(); break;
-                case "poziom": _levelOn = !_levelOn; _msg = _levelOn ? "Poziomowanie wlaczone" : "Poziomowanie wylaczone"; TellState(); break;
-                case "skaner": _scanOn = !_scanOn; _msg = _scanOn ? "Skaner wlaczony" : "Skaner wylaczony"; TellState(); break;
+                case "ucieczka": _fleeOn = !_fleeOn; _msg = _fleeOn ? "Ucieczka wlaczona" : "Ucieczka wylaczona"; Changed(); break;
+                case "poziom": _levelOn = !_levelOn; _msg = _levelOn ? "Poziomowanie wlaczone" : "Poziomowanie wylaczone"; Changed(); break;
+                case "skaner": _scanOn = !_scanOn; _msg = _scanOn ? "Skaner wlaczony" : "Skaner wylaczony"; Changed(); break;
                 case "drony":
-                    _callOn = !_callOn; _msg = _callOn ? "Wzywanie dronow wlaczone" : "Wzywanie dronow wylaczone"; TellState();
+                    _callOn = !_callOn; _msg = _callOn ? "Wzywanie dronow wlaczone" : "Wzywanie dronow wylaczone"; Changed();
                     if (_setupDone) CallTick();             // switched off during a call: the antennas go back at once
                     break;
+                case "cel": Pick(); break;
+                case "pusc": LetLock("brak celu"); break;
                 default: _msg = "Nieznana komenda: " + c; break;
             }
         }
@@ -598,9 +690,10 @@ namespace ScriptingClass
             if (_fxAt >= 0) { _fxAt = -1; _fxScanT = -1e9; }
             _fresh = true;
             GridTerminalSystem.GetBlocksOfType(_tmp, Ours);
-            _inv.Clear(); _pbs.Clear(); _cons.Clear(); _gyros.Clear(); _thr.Clear(); _tanks.Clear(); _gens.Clear(); _bats.Clear(); _reacts.Clear(); _engs.Clear();
+            _inv.Clear(); _cons.Clear(); _gyros.Clear(); _thr.Clear(); _tanks.Clear(); _gens.Clear(); _bats.Clear(); _reacts.Clear(); _engs.Clear();
             _turrets.Clear(); _cams.Clear(); _sens.Clear(); _seats.Clear(); _cryos.Clear(); _moves.Clear(); _defs.Clear(); _lights.Clear(); _doors.Clear();
             _welders.Clear(); _projs.Clear(); _ants.Clear(); _beacons.Clear(); _gears.Clear(); _kits.Clear();
+            _pbs.RemoveAll(p => !p.Closed);        // one that is gone stays: FromMyShip still takes its last words
             _draw.Clear();                         // its numbers are places in the lists
             _redraw = true;
             Restart();
@@ -617,12 +710,12 @@ namespace ScriptingClass
                 if (panel != null)
                 {
                     bool tag = b.CustomName.Contains(ScanTag);
-                    if (!b.CustomName.Contains(IgnoreTag) && (tag ? !tagged : _scan == null && b.BlockDefinition.SubtypeId.Contains("Transparent"))) _scan = panel;
+                    if (!Skipped(b) && (tag ? !tagged : _scan == null && b.BlockDefinition.SubtypeId.Contains("Transparent"))) _scan = panel;
                     tagged |= tag && _scan == panel;
                     continue;
                 }
                 // What the guns take, so that magazines of hand weapons in cargo raise no alarm.
-                if (b is IMyUserControllableGun && b.HasInventory && !b.CustomName.Contains(IgnoreTag))
+                if (b is IMyUserControllableGun && b.HasInventory && !Skipped(b))
                 {
                     _types.Clear();
                     b.GetInventory(0).GetAcceptedItems(_types, IsAmmo);
@@ -642,8 +735,8 @@ namespace ScriptingClass
                     || Take(b, _gens) || Take(b, _tanks) || Take(b, _welders) || Take(b, _gyros) || Take(b, _cons) || Take(b, _ants) || Take(b, _gears)
                     || Take(b, _sens) || Take(b, _moves) || Take(b, _defs) || Take(b, _projs) || Take(b, _beacons) || Take(b, _pbs)) continue;
                 // The API has no interface of its own for a hydrogen engine.
-                if (b.BlockDefinition.TypeIdString.EndsWith("HydrogenEngine")) Take(b, _engs);
-                else if (b.BlockDefinition.TypeIdString.EndsWith("SurvivalKit")) _kits.Add(b);
+                if (Ends(b.BlockDefinition.TypeIdString, "HydrogenEngine")) Take(b, _engs);
+                else if (Ends(b.BlockDefinition.TypeIdString, "SurvivalKit")) _kits.Add(b);
             }
             PickPit();
         }
@@ -670,7 +763,13 @@ namespace ScriptingClass
         }
 
         // There, whole, ours and not left alone by the player. Switched off is fine: the script may be the one to switch it on.
-        bool Ok(IMyTerminalBlock b) { return b != null && Ours(b) && b.IsFunctional && !b.CustomName.Contains(IgnoreTag); }
+        bool Ok(IMyTerminalBlock b) { return b != null && Mine(b) && b.IsFunctional; }
+
+        // The player has told the script to leave it alone.
+        static bool Skipped(IMyTerminalBlock b) { return b.CustomName.Contains(IgnoreTag); }
+
+        // The same for a block that counts, or is set back, damaged too.
+        bool Mine(IMyTerminalBlock b) { return Ours(b) && !Skipped(b); }
 
         // After an error: asks the game for the gyroscopes, an error in Refresh leaves the list half filled.
         void FreeGyros()
@@ -686,7 +785,7 @@ namespace ScriptingClass
             for (int i = 0; i < _gyros.Count; i++)
             {
                 var g = _gyros[i];
-                if (!Ours(g) || !g.GyroOverride || g.CustomName.Contains(IgnoreTag)) continue;
+                if (!Mine(g) || !g.GyroOverride) continue;
                 Speeds(g, 0, 0, 0);
                 g.GyroOverride = false;
             }
@@ -727,7 +826,12 @@ namespace ScriptingClass
                 if (_at < _todo.Count) { Look(_todo[_at++]); continue; }
                 if (_names.Count == 0)
                 {
-                    if (_keys.Count == 0) { _busy = _init = false; _setupDone = true; return; }
+                    if (_keys.Count == 0)
+                    {
+                        if (_freed > 0) Log((_init ? "start" : "przejecie") + Freed());
+                        _busy = _init = false; _setupDone = true;
+                        return;
+                    }
                     string key = _keys[_keys.Count - 1];
                     _keys.RemoveAt(_keys.Count - 1);
                     Number(_groups[key], key, key == _pre + ".PB" || key == _pre + ".Welder Tank" || key == _pre + ".Decoy Tank", _taken, _names);
@@ -785,7 +889,7 @@ namespace ScriptingClass
         {
             string type = b.BlockDefinition.TypeIdString;
             // A thruster goes by the way it pushes the ship, against its flame; a turret by the side it stands on.
-            string side = type.EndsWith("_Thrust") ? SideOf(b.WorldMatrix.Backward, _axes.WorldMatrix)
+            string side = Ends(type, "_Thrust") ? SideOf(b.WorldMatrix.Backward, _axes.WorldMatrix)
                 : SideOf(b is IMyLargeTurretBase ? b.WorldMatrix.Up : b.WorldMatrix.Forward, _axes.WorldMatrix);
             double off = Vector3D.Dot(b.GetPosition() - _axes.GetPosition(), _axes.WorldMatrix.Right) / _axes.CubeGrid.GridSize;
             // A name that the game gave loses its number: the numbers go by place.
@@ -798,14 +902,14 @@ namespace ScriptingClass
         // off: cells to the right of the cockpit, negative to the left. name: what the block is called now, kept by all other kinds.
         static string BaseName(string type, string subtype, string side, double off, string name)
         {
-            if (type.EndsWith("_CameraBlock")) return "Camera " + side;
-            if (type.EndsWith("_Thrust")) return (subtype.Contains("Hydrogen") ? "Thruster H2 " : "Thruster Ion ") + side;
+            if (Ends(type, "_CameraBlock")) return "Camera " + side;
+            if (Ends(type, "_Thrust")) return (subtype.Contains("Hydrogen") ? "Thruster H2 " : "Thruster Ion ") + side;
             string turret = TurretKind(type, subtype);
             if (turret != null) return turret + " " + (side == "Up" ? "Top" : side == "Down" ? "Bottom" : side);
-            if (type.EndsWith("_ShipConnector")) return "Connector " + side;
-            if (type.EndsWith("_MyProgrammableBlock")) return "PB";
-            bool welder = type.EndsWith("_ShipWelder");
-            if (welder || type.EndsWith("_Decoy")) return (welder ? "Welder " : "Decoy ") + (off > WingOff ? "Wing Right" : off < -WingOff ? "Wing Left" : "Tank");
+            if (Ends(type, "_ShipConnector")) return "Connector " + side;
+            if (Ends(type, "_MyProgrammableBlock")) return "PB";
+            bool welder = Ends(type, "_ShipWelder");
+            if (welder || Ends(type, "_Decoy")) return (welder ? "Welder " : "Decoy ") + (off > WingOff ? "Wing Right" : off < -WingOff ? "Wing Left" : "Tank");
             return name;
         }
 
@@ -814,8 +918,8 @@ namespace ScriptingClass
         {
             if (subtype == "LargeCalibreTurret") return "Artillery";
             if (subtype == "LargeBlockMediumCalibreTurret") return "Assault";
-            if (type.EndsWith("_LargeGatlingTurret")) return "Gatling";
-            return type.EndsWith("_InteriorTurret") ? "Interior" : null;
+            if (Ends(type, "_LargeGatlingTurret")) return "Gatling";
+            return Ends(type, "_InteriorTurret") ? "Interior" : null;
         }
 
         // Numbers a group by place: Min (X, then Y, then Z), which is a fixed corner of a block of several cells however it is turned,
@@ -876,9 +980,15 @@ namespace ScriptingClass
             if (gyro != null && gyro.GyroOverride) gyro.GyroOverride = false;
             var door = b as IMyDoor;
             if (door != null && door.Status != DoorStatus.Closed && door.Status != DoorStatus.Closing) door.CloseDoor();
-            if (b is IMyShipWelder || b is IMyProjector || b is IMyFlightMovementBlock) Power((IMyFunctionalBlock)b, false);
+            if (StartsOff(b, WelderControl, ProjControl)) Power((IMyFunctionalBlock)b, false);
             var ant = b as IMyRadioAntenna;
             if (ant != null && SetAntennas) DropMark(ant);
+        }
+
+        // welders, projs: may the script switch them?
+        static bool StartsOff(IMyTerminalBlock b, bool welders, bool projs)
+        {
+            return b is IMyShipWelder && welders || b is IMyProjector && projs || b is IMyFlightMovementBlock;
         }
 
         static void Power(IMyFunctionalBlock b, bool on) { if (b.Enabled != on) b.Enabled = on; }
@@ -1033,14 +1143,14 @@ namespace ScriptingClass
                     {
                         var type = _items[i].Type;
                         double n = (double)_items[i].Amount;
-                        if (IsAmmo(type) || type.TypeId.EndsWith("_Component"))     // no kind of the one has a name of the other
+                        if (IsAmmo(type) || Ends(type.TypeId, "_Component"))     // no kind of the one has a name of the other
                         {
                             int had;
                             _found.TryGetValue(type.SubtypeId, out had);
                             _found[type.SubtypeId] = had + (int)n;
                         }
-                        else if (type.SubtypeId == "Ice" && type.TypeId.EndsWith("_Ore")) _iceSum += n;
-                        else if (type.SubtypeId == "Uranium" && type.TypeId.EndsWith("_Ingot")) _uranSum += n;
+                        else if (type.SubtypeId == "Ice" && Ends(type.TypeId, "_Ore")) _iceSum += n;
+                        else if (type.SubtypeId == "Uranium" && Ends(type.TypeId, "_Ingot")) _uranSum += n;
                     }
                 }
             }
@@ -1061,7 +1171,9 @@ namespace ScriptingClass
             _invAt = 0;
         }
 
-        static bool IsAmmo(MyItemType type) { return type.TypeId.EndsWith("_AmmoMagazine"); }
+        static bool Ends(string type, string end) { return type.EndsWith(end); }
+
+        static bool IsAmmo(MyItemType type) { return Ends(type.TypeId, "_AmmoMagazine"); }
 
         // Gas and batteries.
         void Supply()
@@ -1071,7 +1183,7 @@ namespace ScriptingClass
             for (int i = 0; i < _tanks.Count; i++)
             {
                 var t = _tanks[i];
-                if (!Ours(t) || t.CustomName.Contains(IgnoreTag)) continue;
+                if (!Mine(t)) continue;
                 bool hyd = t.BlockDefinition.SubtypeId.Contains("Hydrogen");
                 int st = !t.IsWorking ? 2 : t.Stockpile ? 1 : 0;
                 if (hyd) _h2St = Math.Max(_h2St, st); else _o2St = Math.Max(_o2St, st);
@@ -1083,7 +1195,7 @@ namespace ScriptingClass
             for (int i = 0; i < _bats.Count; i++)
             {
                 var b = _bats[i];
-                if (!Ours(b) || b.CustomName.Contains(IgnoreTag)) continue;
+                if (!Mine(b)) continue;
                 if (!b.IsWorking) _batSt = 2;
                 if (!b.IsFunctional) continue;
                 e += b.CurrentStoredPower; eMax += b.MaxStoredPower;
@@ -1139,7 +1251,7 @@ namespace ScriptingClass
                 }
                 _there++;
                 _was[i] = -1;
-                if (b.CustomName.Contains(IgnoreTag)) continue;
+                if (Skipped(b)) continue;
                 var s = b.CubeGrid.GetCubeBlock(b.Position);
                 if (s == null) continue;
                 float d = s.MaxIntegrity - s.BuildIntegrity + s.CurrentDamage;
@@ -1197,7 +1309,7 @@ namespace ScriptingClass
                 from.GetItems(_items);
                 for (int i = 0; i < _items.Count; i++)
                 {
-                    if (_items[i].Type.SubtypeId != "Ice" || !_items[i].Type.TypeId.EndsWith("_Ore")) continue;
+                    if (_items[i].Type.SubtypeId != "Ice" || !Ends(_items[i].Type.TypeId, "_Ore")) continue;
                     for (int k = 0; k < _gens.Count; k++)
                         if (Hungry(_gens[k]) && from.TransferItemTo(_gens[k].GetInventory(0), _items[i], null)) return;
                     return;
@@ -1351,10 +1463,11 @@ namespace ScriptingClass
                 if (other != null && other.OwnerId == Me.OwnerId && !other.IsSameConstructAs(Me)) host = other;
             }
             if (host == null) return;
+            Func<IMyTerminalBlock, bool> good = b => b is IMyCargoContainer && b.OwnerId == Me.OwnerId && b.IsSameConstructAs(host);
             if (host.EntityId != _baseId)
             {
                 _baseId = host.EntityId;
-                GridTerminalSystem.GetBlocksOfType(_store, b => b is IMyCargoContainer && b.OwnerId == Me.OwnerId && b.IsSameConstructAs(host));
+                GridTerminalSystem.GetBlocksOfType(_store, good);
                 _fetching = null;
                 for (int i = 0; i < _parts.Count; i++) _parts[i].Next = 0;
             }
@@ -1367,9 +1480,9 @@ namespace ScriptingClass
             if (part == null) return;
             for (int left = BasePerRun; left > 0 && part.Lack > 0 && _storeAt < _store.Count; left--)
             {
-                var b = _store[_storeAt++];
-                if (b.Closed || b.CustomName.Contains(IgnoreTag)) continue;
-                var from = b.GetInventory(0);
+                var box = _store[_storeAt++];
+                if (box.Closed || Skipped(box) || !good(box)) continue;        // given away or split off while the ship is in port
+                var from = box.GetInventory(0);
                 var item = from.FindItem(part.Type);
                 // No container takes it, full or no conveyor: the next source a second later.
                 if (item.HasValue && !Stow(from, item.Value, part)) return;
@@ -1411,15 +1524,13 @@ namespace ScriptingClass
         // Is anybody aboard: in a seat, or seen by the sensor. Who lies in the cryo chamber is not.
         void AwayTick()
         {
-            bool somebody = Manned(), dark = false;
+            bool somebody = Manned(), first = _manT == _time;      // first: the run of the takeover
             _eye = false;
             for (int i = 0; i < _sens.Count; i++)
             {
                 var z = _sens[i];
-                if (!Ok(z) || !z.Enabled) continue;
-                bool people = z.DetectPlayers && z.DetectOwner;
-                if (!z.IsWorking) { dark |= people; continue; }
-                _eye |= people;
+                if (!Ok(z) || !z.IsWorking) continue;
+                _eye |= z.DetectPlayers && z.DetectOwner;
                 _sensed.Clear();
                 z.DetectedEntities(_sensed);
                 for (int k = 0; k < _sensed.Count; k++)
@@ -1428,12 +1539,19 @@ namespace ScriptingClass
                     if (e.Type == Human && e.Relationship != Enemy && !InCryo(e.Position)) somebody = true;
                 }
             }
-            _away = AwayNow(_away, somebody, _eye, dark, Fleeing(), _time - _seenT);
+            // A route set by hand is no flee: Move flies it, but neither switched on by the script nor with Defensive fleeing.
+            _flew = (_eye || _flew) && Fleeing() && (_mine.Count > 0 || DefFlees());
+            _away = AwayNow(_away, somebody, _eye, _flew, _time - _seenT);
             if (somebody || !_away && !_eye) _seenT = _time;
-            // Somebody is aboard at the takeover: who switched Move on is not known, it may be a route set by hand.
-            if (_took && !_away) _mine.Clear();
-            _took = false;
+            if (somebody) _manT = _time;
+            // Somebody is aboard at the takeover: who switched Move on is not known, it may be a route set by hand. Who comes back while the
+            // setup still runs keeps a route too, if Defensive has not begun to flee, but no Move that only waits.
+            if (_took && somebody && (first || Fleeing())) _mine.Clear();
+            if (somebody || _setupDone || DefFlees()) _took = false;
         }
+
+        // Nobody is known to be aboard: enough to let a target go, also without a sensor. For a flee it is not, that is _away.
+        bool Alone() { return _away || _time - _manT >= AwayDelay; }
 
         // In the axes of the grid: WorldAABB grows when the ship is turned and takes in people beside the chamber.
         bool InCryo(Vector3D place)
@@ -1442,20 +1560,19 @@ namespace ScriptingClass
             {
                 var c = _cryos[i];
                 if (!Ours(c)) continue;
-                Vector3D d = Vector3D.TransformNormal(place - c.GetPosition(), MatrixD.Transpose(c.CubeGrid.WorldMatrix));
+                Vector3D d = InAxes(place - c.GetPosition(), MatrixD.Transpose(c.CubeGrid.WorldMatrix));
                 Vector3D half = (Vector3D)(c.Max - c.Min + Vector3I.One) * (c.CubeGrid.GridSize * 0.5) + CryoMargin;
                 if (Math.Abs(d.X) <= half.X && Math.Abs(d.Y) <= half.Y && Math.Abs(d.Z) <= half.Z) return true;
             }
             return false;
         }
 
-        // was: away so far; eye: a sensor to trust works; dark: there is one, but without power; alone: s without anybody.
-        // Without a sensor nobody knows who is aboard, so the ship is not away. But one that is shot off must not stop a flee,
-        // and one without power leaves things as they are.
-        static bool AwayNow(bool was, bool somebody, bool eye, bool dark, bool flying, double alone)
+        // was: away so far; eye: a sensor to trust works; flying: the ship flies a flee that began with a working sensor; alone: s without anybody.
+        // Without a working sensor nobody knows who is aboard, so the ship is not away and no flee begins. One that is shot off or without
+        // power must not stop a flee that is under way: until that ends the ship stays away.
+        static bool AwayNow(bool was, bool somebody, bool eye, bool flying, double alone)
         {
-            if (somebody) return false;
-            return eye ? was || alone >= AwayDelay : was && (dark || flying);
+            return !somebody && (eye ? was || alone >= AwayDelay : was && flying);
         }
 
         // The AI Defensive block decides when to run and where, the AI Move block flies. The script only switches the Move block on for the
@@ -1470,7 +1587,7 @@ namespace ScriptingClass
                 var m = _moves[i];
                 if (!Ours(m)) continue;
                 long id = m.EntityId;
-                if (m.CustomName.Contains(IgnoreTag)) { _mine.Remove(id); continue; }   // renamed on the way: stays as it is
+                if (Skipped(m)) { _mine.Remove(id); continue; }   // renamed on the way: stays as it is
                 if (!want)
                 {
                     // A damaged one too: it must not start flying when it is repaired.
@@ -1522,7 +1639,7 @@ namespace ScriptingClass
 
         static string FleeName(bool flying, bool on, bool away, bool eye, string held, bool def, bool never, bool move)
         {
-            return flying ? "LECI" : !on ? "nie, wylaczona komenda" : !away && !eye ? "nie, brak dzialajacego sensora" : held.Length > 0 ? "nie, " + held
+            return flying ? "LECI" : !on ? "nie, wylaczona komenda" : !eye ? "nie, brak dzialajacego sensora" : held.Length > 0 ? "nie, " + held
                 : !def ? "nie, blok Defensive nie dziala" : never ? "nie, Flee trigger = Never" : !move ? "nie, blok Move nie dziala"
                 : away ? "gotowa" : "czeka, az nikogo nie bedzie";
         }
@@ -1543,6 +1660,9 @@ namespace ScriptingClass
             // Upside down any axis will do.
             return s > 1e-6 ? new Vector3D(sky.Z / s, 0, -sky.X / s) : sky.Y < 0 ? Vector3D.Right : Vector3D.Zero;
         }
+
+        // A direction taken from the axes of m to the world; with the transposed m the other way.
+        static Vector3D InAxes(Vector3D v, MatrixD m) { return Vector3D.TransformNormal(v, m); }
 
         static double TiltOf(Vector3D sky) { return Math.Acos(MathHelper.Clamp(sky.Y, -1, 1)); }
 
@@ -1608,16 +1728,16 @@ namespace ScriptingClass
             bool known = _pushT > _heldT;
             if (air && _tiltMax <= 0 && known) Alarm("ZA CIEZKI");
             MatrixD to = air ? MatrixD.Transpose(_pit.WorldMatrix) : MatrixD.Identity;
-            Vector3D sky = air ? Vector3D.TransformNormal(_grav, to) / -_g : Vector3D.Up;
+            Vector3D sky = air ? InAxes(_grav, to) / -_g : Vector3D.Up;
             _tilt = TiltOf(sky);                   // for the screen also when the assist does nothing
             _levelOff = !_levelOn ? "wylaczony komenda" : _pit == null ? "brak kokpitu" : !air ? "brak grawitacji" : Held().Length > 0 ? Held()
                 : Fleeing() ? "leci blok Move" : OnGround() ? "statek stoi na ziemi" : "";
             if (_levelOff.Length > 0) { _back = false; LetGo(); return; }
 
-            Vector3D spin = Vector3D.TransformNormal(_spin, to);
+            Vector3D spin = InAxes(_spin, to);
             // The wanted change was at least twice what the gyroscopes are known to give in a run: then what they did is what they can do, or more
             // than was known. Relative, so that a value learned too low is left again.
-            double dt = Runtime.TimeSinceLastRun.TotalSeconds;
+            double dt = Since();
             Vector3D miss = _ask - _spinWas;
             double much = miss.Length();
             if (_asked && dt > 0 && dt < Pause && much > 2 * _turnAcc * dt)
@@ -1668,12 +1788,12 @@ namespace ScriptingClass
         // Has all gyroscopes turn the ship, rad/s in the axes of the cockpit. Compared with the blocks: the other programmable block may have let them go.
         void Turn(Vector3D rate)
         {
-            Vector3D w = Vector3D.TransformNormal(rate * AttitudeSign, _pit.WorldMatrix);
+            Vector3D w = InAxes(rate * AttitudeSign, _pit.WorldMatrix);
             for (int i = 0; i < _gyros.Count; i++)
             {
                 var g = _gyros[i];
                 if (!Ok(g)) continue;
-                Vector3D v = Vector3D.TransformNormal(w, MatrixD.Transpose(g.WorldMatrix));
+                Vector3D v = InAxes(w, MatrixD.Transpose(g.WorldMatrix));
                 if (!g.GyroOverride) g.GyroOverride = true;    // first: without it the game ignores the three speeds
                 Speeds(g, Step(v.X), Step(v.Y), Step(v.Z));
             }
@@ -1686,10 +1806,11 @@ namespace ScriptingClass
 
         // Once a second: what turrets and sensors see. The only place that sets _foeT. An enemy counts as seen when a turret aims at it, a sensor
         // finds it or the AI Defensive block has found it (that one tells no place: no contact). A ray does not count: the cameras can follow
-        // a ship or a station for 10 km, and the fight would never be over.
+        // a ship or a station for 10 km, and the fight would never be over. Only for the chosen target it does: the turrets report nothing then.
         void ContactTick()
         {
             bool foe = false;
+            _look++;
             for (int i = 0; i < _turrets.Count; i++)
             {
                 var t = _turrets[i];
@@ -1702,39 +1823,43 @@ namespace ScriptingClass
                 _sens[i].DetectedEntities(_sensed);
                 // It covers the hull: people in it who are no enemies are the crew.
                 for (int k = 0; k < _sensed.Count; k++)
-                    if (_sensed[k].Type != Human || _sensed[k].Relationship == Enemy) foe |= See(_sensed[k]);
+                    if (_sensed[k].Type != Human || _sensed[k].Relationship == Enemy || _sensed[k].EntityId == _lockId) foe |= See(_sensed[k], "czujnik");
             }
             for (int i = 0; i < _defs.Count; i++)
             {
                 if (!Ok(_defs[i]) || !_defs[i].IsWorking) continue;
                 var search = _defs[i].SearchEnemyComponent;
-                if (search != null && search.FoundEnemyId.HasValue) foe = true;
+                if (search == null || !search.FoundEnemyId.HasValue) continue;
+                foe = true;
+                for (int k = 0; k < _contacts.Count; k++)
+                    if (_contacts[k].Id == search.FoundEnemyId) _contacts[k].Look = _look;
             }
+            if (_lock != null && _lock.Rel == Enemy && _time - _lock.SeenT < ContactStale) { foe = true; _lock.Look = _look; }
             if (foe) _foeT = _time;
             for (int i = _contacts.Count - 1; i >= 0; i--)
-                if (_time - _contacts[i].SeenT > ContactKeep) _contacts.RemoveAt(i);
+                if (_contacts[i] != _lock && _time - _contacts[i].SeenT > ContactKeep) _contacts.RemoveAt(i);
         }
 
         // Puts what was seen into the list, or brings it up to date there. gun: seen by a turret or the sensor, not by a ray. true: an enemy.
-        bool See(MyDetectedEntityInfo e, bool gun = true)
+        bool See(MyDetectedEntityInfo e, string by = "wiezyczka")
         {
-            if (e.IsEmpty() || _grids.Contains(e.EntityId) || e.Relationship == MyRelationsBetweenPlayerAndBlock.Owner) return false;
+            if (e.IsEmpty() || Peace(e) || _grids.Contains(e.EntityId) || e.Relationship == Own) return false;
             bool foe = e.Relationship == Enemy;
             // Ships, stations and enemy people: the crew must never show. A missile is gone before the picture shows it, an asteroid is no news.
-            if (e.Type != MyDetectedEntityType.LargeGrid && e.Type != MyDetectedEntityType.SmallGrid
-                && (!foe || e.Type != Human && e.Type != MyDetectedEntityType.CharacterOther)) return foe;
+            if (e.Type != BigGrid && e.Type != Boat
+                && (!foe && e.EntityId != _lockId || e.Type != Human && e.Type != Beast)) return foe;
             Contact c = null, old = null;
             for (int i = 0; i < _contacts.Count; i++)
             {
                 var k = _contacts[i];
                 if (k.Id == e.EntityId) c = k;
-                if (old == null || k.SeenT < old.SeenT) old = k;
+                if (k != _lock && (old == null || k.SeenT < old.SeenT)) old = k;
             }
             if (c == null)
             {
                 if (_contacts.Count >= ContactMax)
                 {
-                    if (old.SeenT >= _time) return foe;            // all of them seen just now
+                    if (old == null || old.SeenT >= _time) return foe;     // all of them seen just now
                     _contacts.Remove(old);
                 }
                 c = new Contact { Id = e.EntityId };
@@ -1743,17 +1868,31 @@ namespace ScriptingClass
             c.Pos = e.Position;
             c.Vel = e.Velocity;
             c.SeenT = _time;
-            if (gun) c.GunT = _time;
+            if (by != ByRay) { c.GunT = _time; c.Look = _look; }
             c.Rel = e.Relationship;
             c.Type = e.Type;
+            c.Name = e.Name;
+            if (c.Id == _lockId) { _lock = c; _by = by; }
             return foe;
+        }
+
+        // The chosen one is ours by this look: let go at once, before another source says otherwise. true: it was let go.
+        bool Peace(MyDetectedEntityInfo e)
+        {
+            if (_lockId == 0 || e.EntityId != _lockId || !Friend(e.Relationship) && !_grids.Contains(_lockId)) return false;
+            _contacts.Remove(_lock);               // the scanner does not show what is ours; a friend comes back with the next look
+            LetLock("sojusznik");
+            return true;
         }
 
         // Where a contact is now, if it flies on as it was seen.
         Vector3D Where(Contact c) { return c.Pos + c.Vel * (_time - c.SeenT); }
 
-        // The nearest enemy, or null.
-        Contact Nearest()
+        // m from the ship to it.
+        double Far(Contact c) { return Vector3D.Distance(Where(c), _pos); }
+
+        // The nearest enemy, or null. now: only of those that count as seen in the last look.
+        Contact Nearest(bool now = false)
         {
             Contact best = null;
             double far = double.MaxValue;
@@ -1761,19 +1900,21 @@ namespace ScriptingClass
             {
                 var c = _contacts[i];
                 double d = Vector3D.DistanceSquared(Where(c), _pos);
-                if (c.Rel == Enemy && d < far) { far = d; best = c; }
+                if (c.Rel == Enemy && d < far && (!now || c.Look == _look)) { far = d; best = c; }
             }
             return best;
         }
 
         // In every run at most one ray, at the contact that has waited longest: it keeps those that the turrets do not reach. One that no camera
-        // can reach, or whose ray misses, waits its turn again, so that it does not hold up the others.
+        // can reach, or whose ray misses, waits its turn again, so that it does not hold up the others. Every other run belongs to the chosen
+        // target, also with the scanner switched off: the turrets aim by it.
         void RayTick()
         {
-            if (!_scanOn) return;
-            Contact c = null;
+            if (_rayRun == _run) return;
+            Contact mine = _run % 2 == 0 ? _lock : null, c = mine;
+            if (mine == null && !_scanOn) return;
             double due = _time - RayEvery;
-            for (int i = 0; i < _contacts.Count; i++)
+            for (int i = 0; i < _contacts.Count && mine == null; i++)
             {
                 double t = Math.Max(_contacts[i].SeenT, _contacts[i].TriedT);
                 if (t < due) { due = t; c = _contacts[i]; }
@@ -1788,9 +1929,263 @@ namespace ScriptingClass
                 var cam = _cams[n];
                 if (!Ok(cam) || !cam.IsWorking || !cam.EnableRaycast || !cam.CanScan(at)) continue;
                 _camAt = n + 1;
-                See(cam.Raycast(at), false);
+                _rayRun = _run;
+                var e = cam.Raycast(at);
+                if (mine != null)
+                {
+                    _tried++;
+                    if (e.EntityId == _lockId) { _hits++; _blockT = -1e9; }
+                    // The own hull in front of a camera tells nothing about the turrets.
+                    else if (!_grids.Contains(e.EntityId) && KindOf(e.Type) != "") _blockT = _time;
+                }
+                See(e, ByRay);
                 return;
             }
+        }
+
+        // ---------------------------------------------------------------- the chosen target
+
+        // The command "cel": a ray straight ahead. The API does not tell what the pilot has locked from the cockpit.
+        void Pick()
+        {
+            if (_rayRun == _run) return;           // twice in one run: one ray is enough
+            if (!_setupDone || Leaving()) { Say("nie teraz"); return; }
+            // The camera with the most range, so that one whose view is blocked is not asked twice in a row.
+            IMyCameraBlock eye = null;
+            double far = 1, have = 0;
+            for (int i = 0; i < _cams.Count; i++)
+            {
+                var cam = _cams[i];
+                if (!Ok(cam) || Side(cam) != "Front") continue;
+                double can = Math.Min(LockRange, cam.AvailableScanRange);
+                have = Math.Max(have, can);
+                // Without power or raycast it can do nothing; a server may allow no ray that long.
+                if (can > far && cam.CanScan(can)) { far = can; eye = cam; }
+            }
+            string log = "; kamera " + Dot(have) + " z " + LockRange;
+            if (eye == null) { Say("zadna kamera z przodu niegotowa", log); return; }
+            _rayRun = _run;
+            var e = eye.Raycast(far, 0, 0);
+            string note = far < LockRange ? " (kamera siega " + Num(far) + " m)" : "";
+            if (e.IsEmpty()) { LetLock("nic przed dziobem", log, note); return; }
+            if (Peace(e)) return;
+            log = "; " + e.Type + "; " + e.Relationship + "; " + Dot(Vector3D.Distance(e.Position, _pos)) + " m; " + Dot(e.Velocity.Length()) + " m/s" + log;
+            string kind = KindOf(e.Type);
+            bool own = _grids.Contains(e.EntityId) || Friend(e.Relationship);
+            if (own || kind == "") { Say("odmowa, " + (own ? "swoj: " : "nie statek: "), log, e.Name, note); return; }
+            if (_lockId != e.EntityId) _pickT = _time;             // the same one again: the turrets go on
+            _lockId = e.EntityId;
+            See(e, ByRay);
+            _lineT = _kindT = _tried = _hits = 0;
+            _blockT = _sentT = -1e9;
+            Say("", "; cel" + log, LockName(), ", " + kind + (e.Relationship == Enemy ? ", wrog" : ", neutralny") + note);
+        }
+
+        // "": no ship and no person.
+        static string KindOf(MyDetectedEntityType type)
+        {
+            return type == BigGrid ? "duzy statek" : type == Boat ? "maly statek" : type == Human || type == Beast ? "postac" : "";
+        }
+
+        // text and name on every screen, more not on the combat screen: the letters would be too small. log: what only the log tells.
+        // There the commas of the script are semicolons, those of a name stay.
+        void Say(string text, string log = "", string name = "", string more = "")
+        {
+            _brief = "CEL: " + text + name;
+            _msg = _said = _brief + more + (LockLog ? ", log: ekran skanera" : "");
+            _sayT = _time;
+            Log(text.Replace(',', ';') + name + more.Replace(',', ';') + log);
+        }
+
+        void Log(string line)
+        {
+            if (!LockLog) return;
+            if (_log.Count >= LockLogMax) _log.RemoveAt(0);        // no scanner takes them
+            _log.Add(Dot(_time) + "; " + line);
+        }
+
+        string Freed()
+        {
+            string s = "; zwolnione " + _freed + "; Shoot bylo " + _hot;
+            _freed = _hot = 0;
+            return s;
+        }
+
+        // Adds the waiting lines to those in the CustomData of the scanner, once in 5 s, and not in a run with a ray unless it has waited long.
+        void LogOut()
+        {
+            var b = _scan as IMyTerminalBlock;
+            double t = _time - _logT;
+            if (_log.Count == 0 || t < 5 || t < 7 && _rayRun == _run || !Ok(b)) return;
+            _logT = _time;
+            string d = b.CustomData;
+            int k = d.IndexOf(LogMark);
+            if (k < 0) { k = d.Length + 1; d += "\n" + LogMark; }
+            // The first piece is what stands right behind the mark: nothing.
+            var all = new List<string>(d.Substring(k + LogMark.Length).Split('\n'));
+            all.AddRange(_log);
+            while (all.Count > LockLogMax + 1) all.RemoveAt(1);
+            b.CustomData = d.Substring(0, k) + LogMark + string.Join("\n", all);
+            _log.Clear();
+        }
+
+        string LockName() { return _lock == null ? "" : _lock.Name + " " + Num(Far(_lock)) + " m"; }
+
+        // For the screens: the last answer for 5 s, then the target. "": nothing to say.
+        string LockText(string said) { return _time - _sayT < 5 ? said : _lock == null ? "" : "CEL: " + LockName() + " (wycelowane " + _aimed + ")"; }
+
+        static bool Friend(MyRelationsBetweenPlayerAndBlock who)
+        {
+            return who == Own || who == MyRelationsBetweenPlayerAndBlock.Friends || who == MyRelationsBetweenPlayerAndBlock.FactionShare;
+        }
+
+        // Nobody aboard, or a flee: no time for a target of the pilot's. A Move block on a route set by hand is no flee.
+        bool Leaving() { return Alone() || DefFlees() && Fleeing(); }
+
+        // In every run: the turrets are told where the target is now, and which of them may shoot.
+        void LockTick()
+        {
+            if (_lock == null)
+            {
+                // Those that could not be given back.
+                if (_driven.Count > 0 && _run % 6 == 0)
+                {
+                    Release();
+                    if (_driven.Count > 0) Alarm(GunStuck);
+                }
+                return;
+            }
+            bool ours = _grids.Contains(_lock.Id);     // welded or merged to the ship
+            string why = ours ? "sojusznik" : _time - _lock.SeenT > LockLost ? "zgubiony" : Alone() ? "brak pilota" : Leaving() ? "ucieczka" : "";
+            if (why.Length > 0)
+            {
+                if (ours) _contacts.Remove(_lock);
+                LetLock(why);
+                return;
+            }
+            Vector3D at = Where(_lock);
+            // 3 times a second, more often only at a target that has moved more than 2 m.
+            bool send = _time - _sentT > 0.3 || Vector3D.DistanceSquared(at, _sentAt) > 4;
+            if (send) { _sentT = _time; _sentAt = at; }
+            string hold = _time - _lock.SeenT > LockBlind ? "cel niewidoczny" : _time - _blockT < LockBlind ? "cos zaslania cel" : "";
+            _aimed = 0;
+            bool line = LockLog && _time >= _lineT;
+            var all = line ? new int[6] : null;
+            var kinds = line ? new Dictionary<string, int[]>() : null;     // the same counts, then azimuth and elevation of one turret of the kind, degrees
+            for (int i = 0; i < _turrets.Count; i++)
+            {
+                var t = _turrets[i];
+                double since;
+                bool driven = _driven.TryGetValue(t, out since);
+                if (!Mine(t)) { if (driven) Release(t); continue; }
+                bool works = t.IsWorking, other = false;
+                if (works && t.HasTarget)
+                {
+                    var e = t.GetTargetedEntity();
+                    if (Peace(e)) return;
+                    other = e.EntityId != 0 && e.EntityId != _lock.Id;
+                }
+                // New, or it did not work, or it had picked something else itself: silent until then, and waited for from now on.
+                bool fresh = works && !other && (!driven || since < 0);
+                // Told again at once, too, when it turns to something else while it shoots.
+                if (works && (send || fresh || LockShoot && other && t.Shoot)) t.TrackTarget(at, _lock.Vel);
+                if (fresh || (works ? other : driven)) _driven[t] = since = fresh ? _time : -1;
+                bool aims = works && !other && t.IsAimed;
+                if (aims) _aimed++;
+                double d = Vector3D.Distance(at, t.GetPosition());
+                bool fire = hold == "" && _time - Math.Max(since, _pickT) >= LockWait && MayShoot(aims, d, t.Range);
+                if (LockShoot && t.Shoot != fire) t.Shoot = fire;
+                if (!line || !works) continue;
+                string kind = t.BlockDefinition + "; Range " + Dot(t.Range);     // the subtype alone is empty for some
+                int[] n;
+                if (!kinds.TryGetValue(kind, out n)) kinds[kind] = n = new int[8];
+                var yes = new[] { true, d <= t.Range, t.HasTarget, aims, t.Shoot, t.IsShooting };
+                for (int k = 0; k < 6; k++) if (yes[k]) { all[k]++; n[k]++; }
+                n[6] = (int)MathHelper.ToDegrees(t.Azimuth);
+                n[7] = (int)MathHelper.ToDegrees(t.Elevation);
+            }
+            if (!line) return;
+            _lineT = _time + 2;
+            Log(Dot(Far(_lock)) + " m; " + Dot(_time - _lock.SeenT) + " s temu, " + _by + "; promienie " + _tried + "/" + _hits + Counts(all) + (LockShoot && hold != "" ? "; ogien wstrzymany: " + hold : ""));
+            _tried = _hits = 0;
+            if (_time < _kindT) return;
+            _kindT = _time + 10;
+            foreach (var k in kinds) Log(k.Key + Counts(k.Value) + "; Azimuth " + k.Value[6] + "; Elevation " + k.Value[7]);
+        }
+
+        static string Counts(int[] n)
+        {
+            return "; sprawne " + n[0] + "; w zasiegu " + n[1] + "; HasTarget " + n[2] + "; IsAimed " + n[3] + "; Shoot " + n[4] + "; IsShooting " + n[5];
+        }
+
+        // far, range: m. With Shoot on a turret fires wherever it looks: only at the target, and only as far as it shoots.
+        static bool MayShoot(bool aimed, double far, double range) { return aimed && far <= range; }
+
+        void LetLock(string why, string log = "", string more = "")
+        {
+            if (_lock != null)
+            {
+                FreeGuns();
+                why = "puszczony, " + why;
+                log += Freed();
+                _logT = Math.Min(_logT, _time - 6);    // written in the next run without a ray
+            }
+            _lock = null; _lockId = 0;
+            Say(why, log, "", more);
+        }
+
+        // All of them back to finding their own targets. One with Ignore only when it aimed for the script: once, then it is the player's.
+        // ignored, at a takeover: on all others with Ignore Shoot goes off, and nothing else: they may have got it just before the other block died,
+        // or that one has given them back while this block paused. Without another block a reset that is still owed stays owed. Here, in Hush and in Release an error of one, also in its name, does not hold up the others.
+        void FreeGuns(bool ignored = false)
+        {
+            foreach (var t in _turrets)
+            {
+                bool mine = _driven.ContainsKey(t);
+                if (ignored && _other || !mine) try { mine = !Skipped(t); } catch { }
+                if (mine) _driven[t] = 0;
+                else if (ignored)
+                {
+                    _driven.Remove(t);
+                    if (LockShoot && !_hush.Contains(t)) _hush.Add(t);
+                }
+            }
+            Hush();
+            Release();
+        }
+
+        // Shoot off, once for each of _hush: after that it is the player's. One that fails stays and LockTick tries again.
+        void Hush()
+        {
+            for (int i = _hush.Count - 1; i >= 0; i--)
+                try
+                {
+                    if (Ours(_hush[i]) && _hush[i].Shoot) _hush[i].Shoot = false;
+                    _hush.RemoveAt(i);
+                }
+                catch { }
+        }
+
+        // Gives back one, or all of _driven. Also a damaged one, or one without power: it must not wake up aiming at an old place. First all are
+        // silent, then they are reset. One that fails stays in _driven and LockTick tries again.
+        void Release(IMyLargeTurretBase one = null)
+        {
+            var guns = new List<IMyLargeTurretBase>();
+            if (one != null) guns.Add(one); else guns.AddRange(_driven.Keys);
+            for (int k = 0; k < 2; k++)
+                foreach (var t in guns)
+                    try
+                    {
+                        if (Ours(t))
+                        {
+                            if (t.Shoot) { if (k == 0) _hot++; if (LockShoot) t.Shoot = false; }
+                            if (k == 0) continue;
+                            t.ResetTargetingToDefault();
+                            _freed++;
+                        }
+                        _driven.Remove(t);
+                    }
+                    catch { }
         }
 
         // Where a contact stands on the disc. v: m from the ship in the axes of the cockpit (x right, y up, z FORWARD), range: m to the rim, mid: middle
@@ -1814,8 +2209,8 @@ namespace ScriptingClass
         // Colour of a contact: what it is, and in brightness who still tracks it. gun: s since a turret or the sensor saw it, age: since anyone did.
         static Color Tint(MyDetectedEntityType type, MyRelationsBetweenPlayerAndBlock who, double gun, double age)
         {
-            Color c = who == Enemy ? type == MyDetectedEntityType.SmallGrid ? ScanSmall : type == MyDetectedEntityType.LargeGrid ? ScanFoe : ScanMan
-                : who == MyRelationsBetweenPlayerAndBlock.Friends || who == MyRelationsBetweenPlayerAndBlock.FactionShare ? ScanFriend : ScanNeutral;
+            Color c = who == Enemy ? type == Boat ? ScanSmall : type == BigGrid ? ScanFoe : ScanMan
+                : Friend(who) ? ScanFriend : ScanNeutral;
             double k = gun <= TurretFresh ? 1 : age <= ContactStale ? ScanDim : ScanDark;
             return new Color((int)(c.R * k), (int)(c.G * k), (int)(c.B * k));
         }
@@ -1850,7 +2245,7 @@ namespace ScriptingClass
             f.Dispose();
         }
 
-        // corner, size: the visible part of the screen. 7 sprites, and up to 3 for each contact.
+        // corner, size: the visible part of the screen. 7 sprites, up to 3 for each contact and a ring around the chosen one.
         void Disc(MySpriteDrawFrame f, Vector2 corner, Vector2 size)
         {
             Vector2 mid = corner + size / 2;
@@ -1867,7 +2262,7 @@ namespace ScriptingClass
             int foes = 0;
             for (int i = 0; i < _contacts.Count; i++)
             {
-                double d = Vector3D.Distance(Where(_contacts[i]), _pos);
+                double d = Far(_contacts[i]);
                 all = Math.Max(all, d);
                 if (_contacts[i].Rel == Enemy) { foes++; far = Math.Max(far, d); }
             }
@@ -1876,7 +2271,7 @@ namespace ScriptingClass
             for (int i = 0; i < _contacts.Count; i++)
             {
                 var c = _contacts[i];
-                Vector3D v = Vector3D.TransformNormal(Where(c) - _pos, to);
+                Vector3D v = InAxes(Where(c) - _pos, to);
                 v.Z = -v.Z;                        // the cockpit looks along -z
                 Vector2 foot, tip;
                 Project(v, range, mid, rx, ScannerMirror, out foot, out tip);
@@ -1885,6 +2280,7 @@ namespace ScriptingClass
                 float stalk = Math.Abs(foot.Y - tip.Y);
                 if (stalk > line) Box(f, Square, (foot + tip) / 2, line, stalk, color);
                 Box(f, "Circle", tip, dot, dot, color);
+                if (c == _lock) Box(f, "CircleHollow", tip, dot * 2.2f, dot * 2.2f, Color.White);
             }
 
             // A line of the font "White" is 28.8 high at scale 1.
@@ -1911,13 +2307,13 @@ namespace ScriptingClass
             for (int i = 0; i < _ants.Count; i++)
             {
                 var a = _ants[i];
-                if (!Ours(a) || a.CustomName.Contains(IgnoreTag)) continue;
+                if (!Mine(a)) continue;
                 if (raise) { if (lift) Raise(a); }
                 else if (!keep) PutBack(a, CallMark);
             }
             if (!seen || _time - _callT < CallEvery - 0.01) return;    // the steps of the time do not add up exactly
             _callT = _time;
-            var c = Nearest();
+            var c = Nearest(true);
             // Only the Defensive block knows of the enemy, it tells no place: our own. 0: the drones are not to shoot neutrals.
             Vector3D at = c != null ? Where(c) : _pit != null ? _pos : Me.GetPosition();
             IGC.SendBroadcastMessage(CallChannel, new MyTuple<Vector3D, double>(at, 0));
@@ -1926,7 +2322,7 @@ namespace ScriptingClass
         bool Marked(string mark)
         {
             for (int i = 0; i < _ants.Count; i++)
-                if (Ours(_ants[i]) && !_ants[i].CustomName.Contains(IgnoreTag) && MarkAt(_ants[i].CustomData, mark) >= 0) return true;
+                if (Mine(_ants[i]) && MarkAt(_ants[i].CustomData, mark) >= 0) return true;
             return false;
         }
 
@@ -2006,11 +2402,11 @@ namespace ScriptingClass
             for (int i = 0; i < _ants.Count && far; i++)
             {
                 var a = _ants[i];
-                if (Ours(a) && !a.CustomName.Contains(IgnoreTag) && !(a.Enabled && a.EnableBroadcasting) && !a.CustomData.Contains(GsMark)) Remember(a, KeepMark);
+                if (Mine(a) && !(a.Enabled && a.EnableBroadcasting) && !a.CustomData.Contains(GsMark)) Remember(a, KeepMark);
             }
             GuestRadio(far);
             for (int i = 0; i < _ants.Count && !far; i++)
-                if (Ours(_ants[i]) && !_ants[i].CustomName.Contains(IgnoreTag)) PutBack(_ants[i], KeepMark);
+                if (Mine(_ants[i])) PutBack(_ants[i], KeepMark);
         }
 
         // This block stops being the main one: its drone is free for the other block, and nothing of the job is left for later.
@@ -2115,17 +2511,19 @@ namespace ScriptingClass
             else
             {
                 MatrixD to = MatrixD.Transpose(_pit.WorldMatrix);
-                _stopM = StopDist(Vector3D.TransformNormal(_vel, to), Vector3D.TransformNormal(_grav, to), _push, _mass, out _stopS);
-                _sb.Append("\nPredkosc ").Append(_speed.ToString("0")).Append(" m/s\nHamowanie ");
+                _stopM = StopDist(InAxes(_vel, to), InAxes(_grav, to), _push, _mass, out _stopS);
+                _sb.Append("\nPredkosc ").Append(Num(_speed)).Append(" m/s\nHamowanie ");
                 if (_stopM < 0) _sb.Append("NIEMOZLIWE");
-                else _sb.Append(_stopM.ToString("0")).Append(" m, ").Append(_stopS.ToString("0")).Append(" s");
+                else _sb.Append(Num(_stopM)).Append(" m, ").Append(Num(_stopS)).Append(" s");
             }
             _flee = FleeState();
             _sb.Append("\nUcieczka: ").Append(_flee).Append("\nPoziom: ");
             if (_levelOff.Length > 0) _sb.Append(_levelOff);
-            else _sb.Append(MathHelper.ToDegrees(_tilt).ToString("0")).Append(" / ").Append(MathHelper.ToDegrees(_tiltMax).ToString("0")).Append(" st.");
+            else _sb.Append(Deg(_tilt)).Append(" / ").Append(Deg(_tiltMax)).Append(" st.");
+            string aim = LockText(_said);
+            if (aim != "") _sb.Append('\n').Append(aim);
             _sb.Append('\n').Append(Bar("Wodor", _h2)).Append('\n').Append(Bar("Tlen", _o2)).Append('\n').Append(Bar("Baterie", _batPct));
-            _sb.Append("\nLod ").Append(_ice.ToString("0")).Append(" kg, uran ").Append(_uran.ToString("0.0")).Append(" kg");
+            _sb.Append("\nLod ").Append(Num(_ice)).Append(" kg, uran ").Append(_uran.ToString("0.0")).Append(" kg");
             _sb.Append("\nAmunicja:");
             if (_ammo.Count == 0) _sb.Append(" brak");
             foreach (var a in _ammo) _sb.Append("\n ").Append(a.Key).Append(' ').Append(a.Value);
@@ -2159,7 +2557,7 @@ namespace ScriptingClass
             {
                 var l = _lights[i];
                 // Ours, not Ok: a damaged light would show the old state after its repair.
-                if (!Ours(l) || l.CustomName.Contains(IgnoreTag)) continue;
+                if (!Mine(l)) continue;
                 if (l.Color != color) l.Color = color;
                 if (Math.Abs(l.BlinkIntervalSeconds - blink) > 0.01f) l.BlinkIntervalSeconds = blink;
                 if (Math.Abs(l.BlinkLength - BlinkPart) > 0.5f) l.BlinkLength = BlinkPart;
@@ -2269,7 +2667,7 @@ namespace ScriptingClass
             bool al = _titles.Count > 0;
             Frame(!al ? "LOT" : _came || !sits ? _title : _titles[(int)(_time / 2) % _titles.Count], al ? CRed : CCyan, 5);
             Line(0, "", "predkosc", CWhite, _pit == null ? "-" : _speed.ToString("0.0") + " m/s");
-            Line(1, "", "hamowanie", _stopM < 0 ? CRed : CGreen, _pit == null ? "-" : _stopM < 0 ? "NIEMOZLIWE" : _stopM.ToString("0") + " m  " + _stopS.ToString("0") + " s");
+            Line(1, "", "hamowanie", _stopM < 0 ? CRed : CGreen, _pit == null ? "-" : _stopM < 0 ? "NIEMOZLIWE" : Num(_stopM) + " m  " + Num(_stopS) + " s");
             bool heavy = _alarms.Contains("ZA CIEZKI"), fall = _pit != null && _g >= LevelMinG * 9.81;
             Line(2, "", "przechyl", heavy ? CRed : !fall || _tiltMax <= 0 ? CGray : _tilt > _tiltMax ? CYellow : CGreen, heavy ? "ZA CIEZKI" : !fall ? "brak grawitacji"
                 : Deg(_tilt) + " / " + (_tiltMax > 0 ? Deg(_tiltMax) : "?") + " st.");
@@ -2292,9 +2690,10 @@ namespace ScriptingClass
 
         void HudFight()
         {
-            Frame(_state == 0 ? "UCIECZKA" : "WALKA: " + (_state == 1 ? "TRAFIENIE" : _state == 2 ? "WROG" : "spokoj"), _state < 2 ? CRed : _state == 2 ? CYellow : CGreen, 5);
+            string aim = LockText(_brief);
+            Frame(_state == 0 ? "UCIECZKA" : "WALKA: " + (_state == 1 ? "TRAFIENIE" : _state == 2 ? "WROG" : "spokoj"), _state < 2 ? CRed : _state == 2 ? CYellow : CGreen, aim != "" ? 6 : 5);
             var c = Nearest();
-            Line(0, "", "wrog", c != null ? CRed : CGray, (c != null ? Vector3D.Distance(Where(c), _pos).ToString("0") + " m" : "brak") + ", kontakty " + _contacts.Count);
+            Line(0, "", "wrog", c != null ? CRed : CGray, (c != null ? Num(Far(c)) + " m" : "brak") + ", kontakty " + _contacts.Count);
             _guns.Clear();
             _guns.AddRange(_ammo);
             _guns.Sort((x, y) => x.Value.CompareTo(y.Value));
@@ -2307,6 +2706,7 @@ namespace ScriptingClass
             }
             Line(3, "", "ucieczka", _flee == "LECI" ? CRed : _flee.StartsWith("nie") ? CYellow : CGreen, _flee.StartsWith("czeka") ? "uzbrojona" : _flee);
             OnOff(4, "", "drony", _callOn);
+            if (aim != "") Txt(aim, _v.Center.X, _v.Y + _h * 5.5f, _v.Width * 0.94f, _h * 0.68f, CCyan);
         }
 
         void HudGas()
@@ -2427,9 +2827,11 @@ namespace ScriptingClass
 
         // Red under the alarm, yellow under twice as much.
         static Color Level(double r, double alarm) { return r < alarm ? CRed : r < alarm * 2 ? CYellow : CGreen; }
-        static string Deg(double rad) { return MathHelper.ToDegrees(rad).ToString("0"); }
+        static string Dot(double x) { return x.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture); }
+        static string Num(double x) { return x.ToString("0"); }
+        static string Deg(double rad) { return Num(MathHelper.ToDegrees(rad)); }
         static string Pct(double r) { return r < 0 ? "-" : (r * 100).ToString("0") + "%"; }
-        static string Some(double kg) { return kg <= 0 ? "brak" : kg >= 1000 ? (kg / 1000).ToString("0.0") + " t" : kg.ToString("0") + " kg"; }
+        static string Some(double kg) { return kg <= 0 ? "brak" : kg >= 1000 ? (kg / 1000).ToString("0.0") + " t" : Num(kg) + " kg"; }
         static string Litres(double l) { return (l / 1000).ToString("0") + " kL"; }
 
         // Closes every open door now and then: no timer for each.

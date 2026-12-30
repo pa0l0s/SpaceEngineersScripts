@@ -46,7 +46,7 @@ namespace ScriptingClass
         }
 
         // A block of the list. Its cells are those of the ship once _fxZero is added.
-        class Made { public string Type, Sub, Recipe; public Vector3I Pos, Min, Max, Front, Up; public int[] Near; public int S; public long Owner; }     // S: see FixLook
+        class Made { public string Type, Sub, Recipe; public Vector3I Pos, Min, Max, Front, Up; public int[] Near; public int S; public long Owner, Id; }     // S: see FixLook; Id: of the block that stood there finished at the last look
 
         static readonly Vector3I[] FixDirs = { new Vector3I(1, 0, 0), new Vector3I(-1, 0, 0), new Vector3I(0, 1, 0), new Vector3I(0, -1, 0), new Vector3I(0, 0, 1), new Vector3I(0, 0, -1) };
 
@@ -65,6 +65,7 @@ namespace ScriptingClass
         bool _fxRead, _fxFits, _fxSeen, _fxGrown;              // list read; it matches the ship; checked once; a new block works that Refresh has not seen
         int _fxAtMade = -1, _fxGone, _fxGoneNew;               // next one to check; how many are gone
         IMyProjector _fxProj;
+        bool _fxHold = false;                  // set by the host: the projectors are the player's, nothing is written to them
         // The game does not show a script what the projector projects, only how many blocks it misses: that has to be as many as the
         // script finds missing. Another blueprint with the same number of blocks does not agree.
         const string Checks = "sprawdzam projekcje";
@@ -257,13 +258,14 @@ namespace ScriptingClass
                 var p = _tmp[i] as IMyProjector;
                 if (p == null || !Ours(p) || p.CubeGrid != g || p.CustomName.Contains(IgnoreTag)) continue;
                 any = p;
-                if (!p.Enabled) p.Enabled = true;
+                if (!p.Enabled && !_fxHold) p.Enabled = true;
                 if (p.IsWorking && p.IsProjecting && p.TotalBlocks == _fxMade.Count) { _fxProj = p; break; }
             }
             if (_fxProj != was) _fxOdd = Checks;
             _fxNoBuild = _fxProj != null ? _fxOdd : any == null ? "brak projektora na statku" : !any.IsWorking ? "projektor nie dziala" : !any.IsProjecting ? "wczytaj blueprint statku do projektora"
                 : "projektor ma " + any.TotalBlocks + " blokow, lista " + _fxMade.Count + ": to nie ten sam blueprint";
-            if (_fxProj != null) { FixAlign(); _fxLeft = _fxProj.RemainingBlocks; }
+            if (_fxProj != null) FixAlign();
+            if (_fxProj != null) _fxLeft = _fxProj.RemainingBlocks;
         }
 
         void FixRead()
@@ -324,7 +326,7 @@ namespace ScriptingClass
             return best >= 3 && best * 2 > all;
         }
 
-        // The projection goes exactly over the ship.
+        // The projection goes exactly over the ship. One that does not and may not be moved is no use: _fxProj = null.
         void FixAlign()
         {
             var o = _fxProj.Orientation;
@@ -341,6 +343,7 @@ namespace ScriptingClass
                     found = Vector3I.Round(Vector3.Transform((Vector3)FixDirs[a], q)) == new Vector3I(FixDot(FixDirs[a], x), FixDot(FixDirs[a], y), FixDot(FixDirs[a], z));
             }
             if (!found || off == _fxProj.ProjectionOffset && rot == _fxProj.ProjectionRotation) return;
+            if (_fxHold) { _fxProj = null; _fxNoBuild = _fxOdd = "projekcja nie lezy na statku, ustaw ja recznie"; return; }
             if (_fxProj.GetProperty("KeepProjection") != null) _fxProj.SetValueBool("KeepProjection", true);     // otherwise it is gone with the last block
             _fxProj.ProjectionOffset = off; _fxProj.ProjectionRotation = rot; _fxProj.UpdateOffsetAndRotation();
             _fxNoBuild = _fxOdd = Checks;
@@ -381,10 +384,17 @@ namespace ScriptingClass
                 // The welder reaches the neighbours too: armour that turned up may be a bare frame.
                 if (_fxSeen && was == 0 && m.S == 1) _fxOpen.Add(_fxAtMade);
                 if (m.S != 1) _fxOpen.Remove(_fxAtMade);
-                if (m.S != 2 && !(m.S == 3 && was != 3)) continue;
+                if (m.S != 2 && m.S != 3) continue;
                 var fat = _pit.CubeGrid.GetCubeBlock(m.Pos + _fxZero).FatBlock;
+                if (m.S == 3)
+                {
+                    // Finished as before, but maybe another block: destroyed and welded up again between two looks, or before the first one.
+                    bool same = was == 3 && m.Id == fat.EntityId;
+                    if (was != 3 && m.Owner == 0) m.Owner = fat.OwnerId;
+                    m.Id = fat.EntityId;
+                    if (same) continue;
+                }
                 bool known = _tmp.IndexOf(fat as IMyTerminalBlock) >= 0;
-                if (m.S == 3 && fat != null && m.Owner == 0) m.Owner = fat.OwnerId;
                 if (m.S == 3) { if (!known) _fxGrown = true; }
                 else if (!known) FixAdd(_fxAtMade, -1);
             }

@@ -29,7 +29,7 @@ public class Unit10
 }
 
 /// <summary>Task 10: the call to the combat drones on the mock ship, and what the review of task 9 left.</summary>
-public class Call10
+public partial class Call10
 {
     const string Channel = "PaoloDrone.foe";
     const MyRelationsBetweenPlayerAndBlock Foe = MyRelationsBetweenPlayerAndBlock.Enemies, Neutral = MyRelationsBetweenPlayerAndBlock.Neutral;
