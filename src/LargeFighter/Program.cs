@@ -108,6 +108,9 @@ namespace ScriptingClass
 
         // The target of the command "cel", also a neutral one: all turrets attack it.
         const double LockRange = 2500;             // m, the ray that looks for it
+        const string LockTag = "[Cel]";            // only a turret with it in the name aims and shoots at that target: mark those that see forward
+        // m a shell flies (the API does not tell it; Range of a turret is only how far it looks for targets). Other marked kinds: their Range.
+        const double LockArtFar = 2000, LockAssaultFar = 1400;
         const double LockLost = 10;                // s unseen before it is let go
         const double LockBlind = 1.5;              // s unseen before Shoot goes off: only that one may be hit, and what is not seen may have another in front of it.
                                                    // Four rays go out in that time
@@ -296,7 +299,7 @@ namespace ScriptingClass
         Vector3D _ask, _spinWas;                   // rad/s: to this speed, from this one, in the axes of the cockpit
 
         // Who is around: _contacts of Scanner.cs; after a takeover it starts empty. The target of the command "cel" is _lock there.
-        int _aimed;                                // turrets that aim at it, for the screens
+        int _aimed, _picked;                       // turrets that aim at it, and all marked for it, for the screens
         double _pickT, _blockT;                    // time when it was chosen; when a ray at it hit another ship or person last
         double _sentT;                             // time of the last TrackTarget, a message to everybody on the server,
         Vector3D _sentAt;                          // and the place in it
@@ -714,6 +717,16 @@ namespace ScriptingClass
         // The same for a block that counts, or is set back, damaged too.
         bool Mine(IMyTerminalBlock b) { return Ours(b) && !Skipped(b); }
 
+        // A turret for the target of "cel": marked by the player, and not left alone.
+        static bool Picked(IMyTerminalBlock b) { return b.CustomName.Contains(LockTag) && !Skipped(b); }
+
+        // m, as far as a marked turret may shoot at the target.
+        static double Reach(IMyLargeTurretBase t)
+        {
+            string kind = TurretKind(t.BlockDefinition.TypeIdString, t.BlockDefinition.SubtypeId);
+            return kind == "Artillery" ? LockArtFar : kind == "Assault" ? LockAssaultFar : t.Range;
+        }
+
         // After an error: asks the game for the gyroscopes, an error in Refresh leaves the list half filled.
         void FreeGyros()
         {
@@ -780,7 +793,8 @@ namespace ScriptingClass
                     Number(_groups[key], key, key == _pre + ".PB" || key == _pre + ".Welder Tank" || key == _pre + ".Decoy Tank", _taken, _names);
                 }
                 var n = _names.Dequeue();
-                if (Ours(n.Key)) n.Key.CustomName = n.Value;     // lost since it was looked at
+                // Lost since it was looked at: no name. The mark of a turret stays behind the new name.
+                if (Ours(n.Key)) n.Key.CustomName = n.Value + (n.Key.CustomName.Contains(LockTag) ? " " + LockTag : "");
             }
         }
 
@@ -788,11 +802,11 @@ namespace ScriptingClass
         void Look(IMyTerminalBlock b)
         {
             if (!Ours(b)) return;                              // closed, or split off the ship since the lists were built
-            string now = b.CustomName;
+            string now = b.CustomName.Replace(LockTag, "").Trim();     // the number of a marked turret is taken too
             _taken.Add(now);
             int sp = now.LastIndexOf(' '), k;
             if (sp > 0 && int.TryParse(now.Substring(sp + 1), out k)) _taken.Add(now.Substring(0, sp));
-            if (now.Contains(IgnoreTag)) return;
+            if (Skipped(b)) return;
             Configure(b);
             if (_init) InitState(b);
             if (_axes == null || now.StartsWith(_pre + ".")) return;
@@ -1873,7 +1887,7 @@ namespace ScriptingClass
         string LockName() { return _lock == null ? "" : _lock.Name + " " + Num(Far(_lock)) + " m"; }
 
         // For the screens: the last answer for 5 s, then the target. "": nothing to say.
-        string LockText(string said) { return _time - _sayT < 5 ? said : _lock == null ? "" : "CEL: " + LockName() + " (wycelowane " + _aimed + ")"; }
+        string LockText(string said) { return _time - _sayT < 5 ? said : _lock == null ? "" : "CEL: " + LockName() + (_picked == 0 ? " (BRAK WIEZYCZEK " + LockTag + ")" : " (wycelowane " + _aimed + "/" + _picked + ")"); }
 
         // Nobody aboard, or a flee: no time for a target of the pilot's. A Move block on a route set by hand is no flee.
         bool Leaving() { return Alone() || DefFlees() && Fleeing(); }
@@ -1904,7 +1918,7 @@ namespace ScriptingClass
             bool send = _time - _sentT > 0.3 || Vector3D.DistanceSquared(at, _sentAt) > 4;
             if (send) { _sentT = _time; _sentAt = at; }
             string hold = _time - _lock.SeenT > LockBlind ? "cel niewidoczny" : _time - _blockT < LockBlind ? "cos zaslania cel" : "";
-            _aimed = 0;
+            _aimed = _picked = 0;
             bool line = LockLog && _time >= _lineT;
             var all = line ? new int[6] : null;
             var kinds = line ? new Dictionary<string, int[]>() : null;     // the same counts, then azimuth and elevation of one turret of the kind, degrees
@@ -1913,7 +1927,9 @@ namespace ScriptingClass
                 var t = _turrets[i];
                 double since;
                 bool driven = _driven.TryGetValue(t, out since);
-                if (!Mine(t)) { if (driven) Release(t); continue; }
+                if (!Mine(t) || !Picked(t)) { if (driven) Release(t); continue; }
+                _picked++;
+                double far = Reach(t);
                 bool works = t.IsWorking, other = false;
                 if (works && t.HasTarget)
                 {
@@ -1929,13 +1945,13 @@ namespace ScriptingClass
                 bool aims = works && !other && t.IsAimed;
                 if (aims) _aimed++;
                 double d = Vector3D.Distance(at, t.GetPosition());
-                bool fire = hold == "" && _time - Math.Max(since, _pickT) >= LockWait && MayShoot(aims, d, t.Range);
+                bool fire = hold == "" && _time - Math.Max(since, _pickT) >= LockWait && MayShoot(aims, d, far);
                 if (LockShoot && t.Shoot != fire) t.Shoot = fire;
                 if (!line || !works) continue;
-                string kind = t.BlockDefinition + "; Range " + Dot(t.Range);     // the subtype alone is empty for some
+                string kind = t.BlockDefinition + "; Range " + Dot(t.Range) + "; strzal " + Dot(far);     // the subtype alone is empty for some
                 int[] n;
                 if (!kinds.TryGetValue(kind, out n)) kinds[kind] = n = new int[8];
-                var yes = new[] { true, d <= t.Range, t.HasTarget, aims, t.Shoot, t.IsShooting };
+                var yes = new[] { true, d <= far, t.HasTarget, aims, t.Shoot, t.IsShooting };
                 for (int k = 0; k < 6; k++) if (yes[k]) { all[k]++; n[k]++; }
                 n[6] = (int)MathHelper.ToDegrees(t.Azimuth);
                 n[7] = (int)MathHelper.ToDegrees(t.Elevation);
@@ -1978,7 +1994,7 @@ namespace ScriptingClass
             foreach (var t in _turrets)
             {
                 bool mine = _driven.ContainsKey(t);
-                if (ignored && _other || !mine) try { mine = !Skipped(t); } catch { }
+                if (ignored && _other || !mine) try { mine = Picked(t); } catch { }
                 if (mine) _driven[t] = 0;
                 else if (ignored)
                 {

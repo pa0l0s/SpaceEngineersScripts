@@ -391,7 +391,7 @@ public partial class Chosen18
         Assert.Equal(resets + 1, Resets(gun));
         Assert.Equal(0, left.Writes + Resets(left) + tracked[left].Count);
         // Without Ignore again: the next target is for it too.
-        gun.V["CustomName"] = "moja";
+        gun.V["CustomName"] = "moja [Cel]";
         gun.V["Shoot"] = false;
         w.Tick("cel");
         w.Sec(2);
@@ -552,7 +552,7 @@ public partial class Chosen18
         Assert.DoesNotContain("duzy statek", Combat);
         Assert.Contains("CEL: Handel, Spolka 1200 m, duzy statek, neutralny", Panel);
         w.Sec(7);
-        Assert.Contains("CEL: Handel, Spolka 1200 m (wycelowane 0)", Combat);
+        Assert.Contains("CEL: Handel, Spolka 1200 m (wycelowane 0/18)", Combat);
         var friend = Put(600, 300, 603, MyRelationsBetweenPlayerAndBlock.Friends);
         ahead = friend;
         w.Tick("cel");
@@ -895,8 +895,8 @@ public partial class Chosen18
         ship.Artillery[2].V["IsWorking"] = false;
         Choose();
         w.Sec(8);
-        Assert.Contains("CEL: Handlarz 1200 m (wycelowane 2)", Panel);
-        Assert.Contains("CEL: Handlarz 1200 m (wycelowane 2)", Combat);
+        Assert.Contains("CEL: Handlarz 1200 m (wycelowane 2/18)", Panel);
+        Assert.Contains("CEL: Handlarz 1200 m (wycelowane 2/18)", Combat);
     }
 
     [Fact(DisplayName = "t18 cel neutralny nie ustawia _foeT, nie wzywa dronow, nie zmienia swiatel")]

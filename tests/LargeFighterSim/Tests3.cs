@@ -126,6 +126,7 @@ public class Setup3
     [Fact(DisplayName = "t3 wiezyczki: Artillery Top 1, Artillery Top 2, Artillery Bottom; Gatling Left 1, Left 2")]
     public void Turrets()
     {
+        foreach (var t in ship.Turrets) t.V["CustomName"] = t.Get<string>("CustomName").Replace(" [Cel]", "");      // the mark: Tests21
         Start();
         Assert.Equal(new[] { "LFMK1.Artillery Top 1", "LFMK1.Artillery Top 2", "LFMK1.Artillery Bottom" }, ship.Artillery.Select(Name));
         Assert.Equal(Full("Gatling Right 1", "Gatling Right 2", "Gatling Left 1", "Gatling Left 2", "Gatling Top", "Gatling Bottom"), Sorted(ship.Gatlings));

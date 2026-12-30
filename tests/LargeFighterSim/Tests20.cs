@@ -93,7 +93,7 @@ public partial class Chosen18
     // As the one in the ship, put in after the start of the scripts.
     P NewGun()
     {
-        P like = ship.Artillery[0], gun = w.Add<IMyLargeMissileTurret>("Artillery Turret 9", "Position", new Vector3I(0, 12, 0), "Range", 800f, "MaxRange", 2000f, "IsAimed", true,
+        P like = ship.Artillery[0], gun = w.Add<IMyLargeMissileTurret>("Artillery Turret 9 [Cel]", "Position", new Vector3I(0, 12, 0), "Range", 800f, "MaxRange", 2000f, "IsAimed", true,
             "BlockDefinition", like.V["BlockDefinition"], "DefinitionDisplayNameText", "Artillery Turret");
         gun.F["TrackTarget"] = a => null;
         return gun;

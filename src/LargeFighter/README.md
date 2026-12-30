@@ -127,7 +127,7 @@ Wroga widzą wieżyczki, czujnik (wróg na pokładzie; skrypt sam włącza w nim
 - Drugi czuwa i niczego na statku nie dotyka. Jego opis i ekran pokazują `CZUWA` i `Znak zycia: N s temu` (`brak`, dopóki żadnego nie usłyszał).
 - Przejmuje po 5 s bez znaku życia (główny stanął po błędzie albo jego znak nie dochodzi), a gdy główny jest wyłączony albo zniszczony, w ciągu około 1 s. Po Recompile drugi blok czeka do 5 s na znak życia głównego, zanim sam zacznie pracować.
 - Blok, który przejmuje statek, raz czyta listę bloków od nowa, więc zna też bloki dodane po swoim starcie. Licznik `stracone` zaczyna wtedy od zera.
-- **Wieżyczka z `Ignore`, której sam włączyłeś `Shoot`,** przestaje strzelać raz, gdy drugi blok przejmuje statek, po Recompile albo starcie głównego bloku i gdy główny wraca po przerwie w pracy: nie wiadomo, czy nie strzelała na polecenie skryptu. Włącz `Shoot` jeszcze raz.
+- **Wieżyczka z `Ignore` albo bez `[Cel]`, której sam włączyłeś `Shoot`,** przestaje strzelać raz, gdy drugi blok przejmuje statek, po Recompile albo starcie głównego bloku i gdy główny wraca po przerwie w pracy: nie wiadomo, czy nie strzelała na polecenie skryptu. Włącz `Shoot` jeszcze raz.
 - Gdy główny wróci, drugi znów czuwa i przy tym raz zwalnia Override żyroskopów.
 - Komendę można podać dowolnemu z nich: czuwający przekazuje ją głównemu. Komenda podana czuwającemu w ciągu 5 s po awarii głównego przepada bez komunikatu: podaj ją jeszcze raz.
 - Stan komend `ucieczka`, `poziom`, `skaner` i `drony` bloki przekazują sobie: po powrocie dowolnego z nich obowiązuje ten, w którym komendę podano później (wersją jest czas podania). Komenda podana, gdy drugi blok był wyłączony, nie jest więc cofana jego starym stanem, także po Recompile. Skrypt sprzed tej zmiany nie zna tej wersji: wklej nowy do obu bloków.
@@ -308,16 +308,19 @@ Ustawienia w CONFIG: `ContactKeep`, `TurretFresh`, `ContactStale`, `ScanDim`, `S
 
 Wieżyczki same strzelają tylko do wrogów. Komendą wskazujesz im **jeden** cel, także neutralny; inni neutralni pozostają bezpieczni (`TargetNeutrals` jest cały czas wyłączone).
 
+0. **Oznacz wieżyczki:** dopisz `[Cel]` do nazwy tych, które mają strzelać do wskazanego celu (np. `LFMK1.Artillery Top 1 [Cel]`). Wybierz artylerię i assault, które widzą do przodu: wieżyczka, która celuje przez kadłub, trafia własny statek. Recompile nie jest potrzebny, nazwa jest czytana na bieżąco.
 1. Ustaw na pasku kokpitu przycisk: blok programowalny, Run, argument `cel`. Drugi przycisk: `pusc`.
 2. Skieruj dziób prosto na cel i naciśnij `cel`. Działa z obu kokpitów. Celu zablokowanego w kokpicie gra skryptom nie podaje, dlatego liczy się to, co jest przed dziobem.
-3. Na `WALKA` pojawia się `CEL: nazwa odległość (wycelowane N)`, N to liczba wieżyczek wycelowanych w cel; na skanerze biały pierścień wokół celu.
+3. Na `WALKA` pojawia się `CEL: nazwa odległość (wycelowane N/M)`, N to liczba wieżyczek wycelowanych w cel, M liczba oznaczonych `[Cel]`; `(BRAK WIEZYCZEK [Cel])`: żadna nie jest oznaczona, więc nikt nie strzeli; na skanerze biały pierścień wokół celu.
 4. `pusc`, albo dziób w pustą przestrzeń i `cel`, puszcza cel. `cel` na innym statku zamienia cel.
 
-**Co robią wieżyczki:** wszystkie sprawne wieżyczki bez `Ignore` w nazwie celują w wybrany cel, z poprawką na jego ruch.
+**Co robią wieżyczki:** sprawne wieżyczki z `[Cel]` w nazwie (i bez `Ignore`) celują w wybrany cel, z poprawką na jego ruch. Pozostałych skrypt przy celu nie rusza: same bronią statku przed wrogami i rakietami. Skrypt nadający nazwy zostawia `[Cel]` na końcu nazwy.
+
+**Zasięg strzału:** artyleria 2000 m, assault 1400 m (`LockArtFar`, `LockAssaultFar` w CONFIG; gra nie podaje skryptom zasięgu pocisku, więc po zmianie ustawień serwera popraw je ręcznie). Suwak `Range` wieżyczki to tylko zasięg, w jakim sama szuka celów (800 m), i dla tych dwóch rodzajów nie jest brany pod uwagę. Oznaczona wieżyczka innego rodzaju (gatling, interior) strzela do swojego `Range`.
 
 **`LockShoot = true` (domyślnie):** skrypt sam naciska spust. Próba w grze z 2026-12-30 pokazała, że wieżyczka, której skrypt tylko podaje cel, celuje, ale nie strzela; strzela dopiero z włączonym `Shoot`. Skrypt włącza `Shoot` w wieżyczce tylko wtedy, gdy:
 
-- jest wycelowana, a cel jest w jej zasięgu (suwak `Range`);
+- jest wycelowana, a cel jest w zasięgu jej strzału (wyżej);
 - od wybrania celu minęło 0,5 s (wcześniej gra może jeszcze zgłaszać wycelowanie w poprzedni cel; zamiana celu gasi `Shoot` od razu);
 - ktoś widział cel w ostatnich 1,5 s (`LockBlind`), a ostatni promień kamery nie trafił po drodze w inny statek albo postać: ma oberwać tylko ten jeden. Wieżyczki śledzą wtedy cel dalej i strzelają znów, gdy droga jest wolna;
 - gra nie podaje, że wieżyczka ma inny cel. Gdy podaje, ta wieżyczka milknie, dostaje cel jeszcze raz i strzela dopiero 0,5 s po tym, jak inny cel zniknie.
@@ -476,6 +479,7 @@ Stałe na początku skryptu (wklejonego też: komentarze w blokach CONFIG zostaj
 | `LightControl` | światła |
 | `WelderControl`, `ProjControl`, `StockControl` | spawarki, projektor, dobieranie części |
 | `LockShoot` | wybrany cel: skrypt sam włącza `Shoot`; `false` = wieżyczki tylko celują |
+| `LockTag`, `LockArtFar`, `LockAssaultFar` | wybrany cel: znacznik wieżyczek (`[Cel]`), zasięg strzału artylerii i assault w metrach |
 | `LockLog` | wybrany cel: dziennik w Custom Data ekranu skanera; `false`, gdy wszystko działa |
 | `ScannerMirror` | skaner: zamienia lewo z prawym |
 | `CockpitScreens`, `KitScreen` | ekrany z ikonkami w kokpitach i na survival kicie |
@@ -592,7 +596,8 @@ Najpierw na własnym nieużywanym wraku bez właściciela albo na wrogu, nie na 
 
 - `cel` z dziobem na statku: nazwa i odległość na `WALKA`, biały pierścień na skanerze; to samo z tylnego kokpitu.
 - **Czy `wycelowane` rośnie powyżej 0**, gdy lufy patrzą na cel w zasięgu, i czy wtedy wieżyczki strzelają. Celują, ale liczba stoi na 0: gra nie zgłasza `IsAimed`. W każdym wypadku prześlij dziennik z Custom Data ekranu skanera.
-- Strzelają tylko wycelowane i w zasięgu; po `pusc` od razu przestają, `Shoot` w terminalu wyłączone.
+- Strzelają tylko wieżyczki z `[Cel]`, wycelowane i w zasięgu; po `pusc` od razu przestają, `Shoot` w terminalu wyłączone.
+- **Cel dalej niż 800 m (poza `Range`):** czy artyleria celuje i strzela już od 2000 m, assault od 1400 m. Jeśli lufy się nie ruszają albo `wycelowane` stoi na 0 powyżej 800 m, gra nie śledzi celu spoza `Range`: prześlij dziennik (w liniach rodzajów jest `Range` i `strzal`).
 - Drugi neutralny statek obok celu: nietknięty (poza chybionymi pociskami). Gdy przelatuje między statkiem a celem, ogień ustaje i wraca, a w dzienniku jest `ogien wstrzymany`.
 - Ogień nie rwie się bez powodu przy widocznym celu (rwie się, a dziennik pisze `cel niewidoczny`: kamery nie nadążają, zwiększ `LockBlind`).
 - **Obok celu jest wróg, którego wieżyczki same biorą:** po `cel` przestają go trzymać i strzelają do wybranego celu. Jeśli milczą, dopóki ten wróg jest w zasięgu, gra nie odbiera im własnego celu: prześlij dziennik.

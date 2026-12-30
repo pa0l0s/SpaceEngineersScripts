@@ -177,6 +177,8 @@ public class Ship
 
         Pit.V["IsUnderControl"] = true;
         // m, the end of the range slider: what Pawel saw in the game for artillery and assault turrets.
+        // All marked for the target of "cel": the tests of it are about every kind. Tests21 takes the mark away.
+        foreach (var p in Turrets) p.V["CustomName"] = p.Get<string>("CustomName") + " [Cel]";
         foreach (var p in Artillery) p.V["MaxRange"] = 2000f;
         foreach (var p in Assault) p.V["MaxRange"] = 1400f;
         // The screens in the files of the game (ScreenAreas, TextureResolution, ScreenWidth : ScreenHeight): Top Center 13:9, Top Left and Top Right 4:3,
