@@ -52,6 +52,7 @@ namespace ScriptingClass
         public bool TestAttached { get { return Attached; } }
         public bool TestNearBase() { return NearBase(); }
         public double TestDockAge { get { return DockAge; } }
+        public const double TestHomeForget = HomeForget;
         public static string TestShort(string name) { return Short(name); }
     }
 }

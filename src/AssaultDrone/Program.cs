@@ -73,6 +73,7 @@ namespace ScriptingClass
                                                      // may be attacked in that time, also after a collision. 0 = the script leaves the setting alone
         static readonly bool Discreet = true;        // the script sets the range of the antenna: short in a fight and on the way home, as far as the base
                                                      // on patrol, and for a second as far as the base when it calls the others. false = the range stays as you set it
+        const double HomeForget = 30;                // s without an answer, standing still or in a port, after which any base of the channel may be its base (it was moved)
         const double SeekWait = 120;                 // s of silence at the place where the base should be before it starts to look for her
         static readonly double[] SeekRanges = { 2000, 10000, 20000, 30000, 50000, 100000 };     // m: then it asks at these ranges one after
         const double SeekSec = 30;                   // the other, each for 3 s, SeekSec apart (the antenna gives what it can)
@@ -505,6 +506,9 @@ namespace ScriptingClass
             if (!string.IsNullOrWhiteSpace(argument)) Command(argument.Trim().ToLower());
             // The radio first: what Step decides, the warhead too, rests on the newest place of the base. The flags are those of the run before.
             bool lane = _st == St.Dock || _st == St.Leave && !Attached;
+            // Moved to another base (by hand, by a blueprint): the old one is remembered, and a base does not answer a ship that names another.
+            // The radio forgets her only on the way into a port, so here too: silent that long while it stands or sits in a port.
+            if (_dpHome != 0 && (_st == St.Idle || Attached) && Math.Min(DockAge, _t) > HomeForget) _dpHome = 0;
             DockRadioTick(_wantOut || lane || _st == St.Leave || _st == St.Home && _nearPort && _tries < MaxTries || _lost, lane, !Attached && _seatPort != 0 && _dpPort == _seatPort);
             // The time and the place of the answer itself: the same answer read again a second later is not newer.
             if (DockHasPort) { _ball = _dpMsg.Item4; _ballV = _dpMsg.Item2 + _dpMsg.Item3.Cross(_dpMsg.Item4 - _dpMsg.Item1.Translation); _ballR = _dpMsg.Item5; _ballT = _t - DockAge; _ballKnown = true; NoteBase(); }
@@ -1717,7 +1721,7 @@ namespace ScriptingClass
             if (_near > 0 && (_st == St.Home || _st == St.Back || _st == St.Patrol)) _sb.Append("Ustepuje: ").Append(_near).Append(" maly statek obok\n");
             if (!Attached && _callTxt.Length > 0) _sb.Append(_callTxt).Append('\n');
             if (_t < _neutT) _sb.Append("Neutralni tez celem: jeszcze ").Append((_neutT - _t).ToString("0")).Append(" s\n");
-            _sb.Append(DockRadioText()).Append('\n');
+            _sb.Append(DockRadioText()).Append("  [kanal ").Append(_dpCh).Append("]\n");
             if (_st == St.Dock && _dbg.Length > 0) _sb.Append(_dbg).Append('\n');
             string miss = (_rc == null ? "Remote Control, " : "") + (_con == null ? "connector, " : "") + (_offs.Count == 0 ? "AI Offensive, " : "") + (_moves.Count == 0 ? "AI Flight, " : "")
                 + (_guns.Count == 0 ? "dzialko, " : "") + (_heads.Count == 0 ? "warhead, " : "") + (_ants.Count == 0 ? "antena, " : "");

@@ -111,7 +111,7 @@ public class Base
     readonly World _w;
     public readonly P Grid, Port, Store, Assembler;
     public readonly Cargo Stock;
-    public readonly long Id = 900001;       // the programmable block of the base
+    public long Id = 900001;       // the programmable block of the base
     public Vector3D Centre;
     public double Radius = 100;             // m, the sphere round the base in her answers
 
@@ -135,13 +135,13 @@ public class Base
     public MatrixD Face { get { var m = World.Matrix(Port); m.Translation += m.Forward * 1.25; return m; } }
 
     /// <summary>One answer to the drone, as on PaoloDock.port. port = false: the base has no free port (TrafficControl.NoPort).</summary>
-    public void Answer(Drone to, bool go = true, bool works = true, bool port = true)
+    public void Answer(Drone to, bool go = true, bool works = true, bool port = true, string channel = null)
     {
         var data = port
             ? new MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>(Face, Vector3D.Zero, Vector3D.Zero, Centre, Radius,
                 new MyTuple<bool, bool, long, long, long, Vector3D>(go, works, PortId, 0, Id, new Vector3D(0, -1, 0)))
             : new MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>(MatrixD.Identity, Vector3D.Zero, Vector3D.Zero, Vector3D.Zero, 0,
                 new MyTuple<bool, bool, long, long, long, Vector3D>(false, false, 0, 0, Id, new Vector3D(1e9, -1e9, 0)));
-        _w.Send(Id, to.Pb.Get<long>("EntityId"), ScriptingClass.Program.TestDockChannel + ".port", data);
+        _w.Send(Id, to.Pb.Get<long>("EntityId"), (channel ?? ScriptingClass.Program.TestDockChannel) + ".port", data);
     }
 }
