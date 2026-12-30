@@ -85,6 +85,10 @@ namespace ScriptingClass
         const double StandOff = 30;                  // m in front of the port, at least; always outside the sphere around the base
         const double Clearance = 10;                 // m kept from the sphere around the base
         const double PastFace = 1.5;                 // m behind the face of the port it goes on, slowly, looking for the magnet of the port; contact stops it earlier
+        const string BaseKey = "Baza";               // the line of Custom Data where the drone keeps the place of the base: Baza=x;y;z;radius. Written
+                                                     // whenever the base answers from a new place; you may write it yourself (metres, the centre of the base)
+        const string ReportChannel = "PaoloDrone.lost";      // before the warhead goes off it tells the base: name, place, why
+        const double ReportRange = 50000;            // m, for 3 s (the antenna gives what it can)
         static readonly bool StatusLights = true;    // interior lights show the state: red blinking = fight, orange blinking = broken or doomed,
                                                      // yellow blinking = warning (charging, no ammunition, waits), blue = patrol, green = fine
                                                      // (blinking slowly in flight). false = the script leaves the lights alone. "Ignore" in the name: not that light
@@ -187,6 +191,7 @@ namespace ScriptingClass
         {
             Scan();
             St saved = Load();
+            ReadBase();
             Setup();
             Cells();
             Neutrals();        // before the AI may come on: with the time it had left
@@ -209,6 +214,57 @@ namespace ScriptingClass
                 + "|" + (_hold ? 1 : 0) + "|" + (_resume ? 1 : 0) + "|" + (_spotOk ? 1 : 0) + "|" + Math.Round(_spot.X) + "|" + Math.Round(_spot.Y) + "|" + Math.Round(_spot.Z)
                 + "|" + (_alarm ? 1 : 0) + "|" + _callFrom + "|" + ant
                 + "|" + (_ballKnown ? Math.Round(BallNow().X) + "|" + Math.Round(BallNow().Y) + "|" + Math.Round(BallNow().Z) + "|" + Math.Round(_ballR) : "|||") + "|" + Math.Round(Math.Max(0, _neutT - _t)) + "@" + Me.EntityId;
+        }
+
+        Vector3D _noted;       // the place of the base as it stands in Custom Data
+        bool _notedOk;
+        double _noteT;
+        int _reportN;
+        double _reportT;
+
+        // Custom Data knows the base: newer than Storage, which the game writes only when it saves.
+        void ReadBase()
+        {
+            foreach (var line in Me.CustomData.Split('\n'))
+            {
+                var t = line.Trim();
+                if (!t.StartsWith(BaseKey + "=")) continue;
+                var f = t.Substring(BaseKey.Length + 1).Split(';');
+                double x, y, z, r = 0;
+                // A line that cannot be read: the next one may. Numbers with a point, whatever the language of the server.
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                var any = System.Globalization.NumberStyles.Float;
+                if (f.Length < 3 || !double.TryParse(f[0], any, inv, out x) || !double.TryParse(f[1], any, inv, out y) || !double.TryParse(f[2], any, inv, out z)) continue;
+                if (f.Length > 3) double.TryParse(f[3], any, inv, out r);
+                _noted = new Vector3D(x, y, z); _notedOk = true;
+                _ball = _noted; _ballV = Vector3D.Zero; _ballT = -1e9; _ballKnown = true;
+                if (r > 0) _ballR = r; else if (_ballR <= 0) _ballR = 100;
+                return;
+            }
+        }
+
+        // The base answered: her place into Custom Data, when it is new by 200 m and not more often than every 30 s.
+        void NoteBase()
+        {
+            if (_t < _noteT || _notedOk && Vector3D.DistanceSquared(_ball, _noted) < 200 * 200) return;
+            _noteT = _t + 30; _noted = _ball; _notedOk = true;
+            string mine = BaseKey + "=" + Math.Round(_ball.X).ToString("0") + ";" + Math.Round(_ball.Y).ToString("0") + ";" + Math.Round(_ball.Z).ToString("0") + ";" + Math.Round(_ballR).ToString("0");
+            var lines = new List<string>(Me.CustomData.Split('\n'));
+            bool put = false;
+            for (int i = 0; i < lines.Count; i++)
+                if (lines[i].Trim().StartsWith(BaseKey + "=")) { lines[i] = mine; put = true; break; }
+            if (!put) { if (lines.Count == 1 && lines[0].Trim().Length == 0) lines[0] = mine; else lines.Add(mine); }
+            Me.CustomData = string.Join("\n", lines);
+        }
+
+        // Before the warhead: name, place and reason to whoever listens, twice, far.
+        void Report(string why)
+        {
+            if (_reportN >= 2 || _t < _reportT) return;
+            _reportN++; _reportT = _t + 2;
+            _loudR = ReportRange; _loudT = _t + 3;
+            Antenna();
+            IGC.SendBroadcastMessage(ReportChannel, new MyTuple<string, Vector3D, string>(Me.CubeGrid.CustomName, _p, why));
         }
 
         St Load()
@@ -451,7 +507,13 @@ namespace ScriptingClass
             bool lane = _st == St.Dock || _st == St.Leave && !Attached;
             DockRadioTick(_wantOut || lane || _st == St.Leave || _st == St.Home && _nearPort && _tries < MaxTries || _lost, lane, !Attached && _seatPort != 0 && _dpPort == _seatPort);
             // The time and the place of the answer itself: the same answer read again a second later is not newer.
-            if (DockHasPort) { _ball = _dpMsg.Item4; _ballV = _dpMsg.Item2 + _dpMsg.Item3.Cross(_dpMsg.Item4 - _dpMsg.Item1.Translation); _ballR = _dpMsg.Item5; _ballT = _t - DockAge; _ballKnown = true; }
+            if (DockHasPort) { _ball = _dpMsg.Item4; _ballV = _dpMsg.Item2 + _dpMsg.Item3.Cross(_dpMsg.Item4 - _dpMsg.Item1.Translation); _ballR = _dpMsg.Item5; _ballT = _t - DockAge; _ballKnown = true; NoteBase(); }
+            else if (Attached && Ok(_con) && _con.OtherConnector != null)
+            {
+                // In her port and her radio is silent: the ship it is locked to is the base, and it moves as she does.
+                var hull = _con.OtherConnector.CubeGrid.WorldVolume;
+                _ball = hull.Center; _ballV = _v; _ballR = hull.Radius; _ballT = _t; _ballKnown = true; NoteBase();
+            }
             PinTake();
             Neutrals();        // every run: the time may have run out since the last second
             Calls();
@@ -1056,6 +1118,7 @@ namespace ScriptingClass
             // A new flight begins in the port: who was told of before may be told of again.
             if (s == St.Docked) { _callTxt = ""; _told.Clear(); _pend.Clear(); _order.Clear(); _reps.Clear(); _sent = 0; }
             if (s != St.Doomed) _lost = false;
+            _reportN = 0; _reportT = 0;
             _lostT = -1; _seekN = 0;
             _st = s; _stT = _t; _back = false; _missT = 0; _magT = -1; _stallT = 0; _offT = 0; _bestD = 1e9; _lined = false; _nearPort = false; _cantT = -1;
             if (s != St.Docked) _wantOut = false;
@@ -1330,6 +1393,7 @@ namespace ScriptingClass
                         }
                         Drive(-_v);
                         _why = "nie znalazlem bazy: autodestrukcja";
+                        Report(_why);
                         for (int i = 0; i < _heads.Count; i++)
                         {
                             var w = _heads[i];
@@ -1359,6 +1423,7 @@ namespace ScriptingClass
                         _stT = _t;
                         break;
                     }
+                    Report(_why.Length > 0 ? _why : "nie moge wrocic");
                     for (int i = 0; i < _heads.Count; i++)
                     {
                         var w = _heads[i];
