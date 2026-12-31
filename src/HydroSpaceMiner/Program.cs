@@ -68,6 +68,7 @@ namespace ScriptingClass
         const double DepositMinKg = 100;        // less ore than this makes no bookmark
         const double DepositMergeM = 150;       // the same ore nearer than this is the same bookmark
         const int DepositMax = 60;
+        static readonly bool DepositsToSeat = true;   // the list is kept in the Custom Data of the seat too, section [ZLOZA GPS]: easy to copy from
         // "lec 3" flies to bookmark 3 with the autopilot of a Remote Control block, "lec baza" to the place where the
         // base was heard last. "lec" or "stop" ends the flight. The pilot flies the last stretch.
         static readonly bool FlyTo = true;
@@ -153,7 +154,15 @@ namespace ScriptingClass
         readonly HashSet<long> _invIds = new HashSet<long>();
         bool _oreBase, _depDirty;
         double _digT = -1e9;                        // last time ore came in
-        readonly int[] _near = new int[4];          // the nearest bookmarks
+        readonly int[] _near = new int[4];          // the bookmarks of the page that is shown
+        readonly List<int> _order = new List<int>();          // all of them, the nearest first
+        readonly List<double> _orderM = new List<double>();   // m to each, by its number
+        int _depPage;
+        string _gpsMsg = "";                        // what "gps" did, shown for 30 s
+        double _gpsMsgT;
+        string _gpsErr = "";                        // what went wrong with the list in the seat, "" = nothing
+        bool _gpsDue = true;
+        double _gpsT;
         readonly double[] _nearM = new double[4];
         int _nearN;
 
@@ -338,7 +347,7 @@ namespace ScriptingClass
             if (DockAsk) DockAskTick();
             if (_flyKey != null) { string key = _flyKey; _flyKey = null; Fly(key); }
             FlyTick();
-            if (sec) { Measure(); CountCargo(); DepositTick(); GenTick(); EngineTick(); DrillStop(); }
+            if (sec) { Measure(); CountCargo(); DepositTick(); GenTick(); EngineTick(); DrillStop(); GpsSync(); }
             if (_docked) DockTick(sec);
             StoneTick(sec);
             RepairTick();
@@ -356,6 +365,7 @@ namespace ScriptingClass
             else if (arg == "lec" || arg.StartsWith("lec ")) _flyKey = arg.Substring(3).Trim();   // decided after Dock(), with the port as it is now
             else if (arg == "refresh") { Refresh(); _status = "bloki odswiezone"; }
             else if (arg == "gps") GpsOut();
+            else if (arg == "zloza") { _depPage++; Nearest(); _status = _deps.Count == 0 ? "zloza: nie ma zakladek" : "zloza: strona " + (_depPage + 1) + "/" + DepPages; }
             else if (arg == "dok") { if (DockAsk) _dkKey = true; else _status = "dok: wylaczone (DockAsk)"; }   // docked or not is read first
             else if (arg.StartsWith("usun"))
             {
@@ -363,7 +373,7 @@ namespace ScriptingClass
                 if (int.TryParse(arg.Substring(4).Trim(), out n) && n >= 1 && n <= _deps.Count)
                 {
                     _status = "usunieta zakladka #" + n + ": " + _deps[n - 1].Ore;
-                    _deps.RemoveAt(n - 1); Save(); Nearest();
+                    _deps.RemoveAt(n - 1); Save(); Nearest(); _gpsDue = true;
                 }
                 else _status = _deps.Count == 0 ? "usun: nie ma zakladek" : "usun: podaj numer 1-" + _deps.Count;
             }
@@ -769,63 +779,102 @@ namespace ScriptingClass
             if (g.Kg < DepositMinKg) return;
             _gain.Remove(ore);
             if (_deps.Count >= DepositMax) { _status = "zakladki pelne (" + DepositMax + "): usun <nr>"; return; }
-            _deps.Add(new Dep { Ore = ore, Pos = g.Pos, Kg = g.Kg });
+            _deps.Add(new Dep { Ore = ore, Pos = g.Pos, Kg = g.Kg }); _gpsDue = true;
             _status = "zakladka #" + _deps.Count + ": " + ore;
             Save();
         }
 
+        // Four bookmarks of the page that is shown, the nearest first. "zloza" turns the page.
         void Nearest()
         {
             Vector3D me = Here;
-            for (_nearN = 0; _nearN < 4 && _nearN < _deps.Count; _nearN++)
+            _order.Clear(); _orderM.Clear();
+            for (int i = 0; i < _deps.Count; i++) { _order.Add(i); _orderM.Add(Vector3D.Distance(_deps[i].Pos, me)); }
+            _order.Sort((a, b) => _orderM[a].CompareTo(_orderM[b]));   // the lambda in place: the game forbids Comparison<int> as a named type
+            if (_depPage >= DepPages) _depPage = 0;
+            for (_nearN = 0; _nearN < 4 && _depPage * 4 + _nearN < _order.Count; _nearN++)
             {
-                int pick = -1; double bd = double.MaxValue;
-                for (int i = 0; i < _deps.Count; i++)
-                {
-                    bool used = false;
-                    for (int k = 0; k < _nearN; k++) if (_near[k] == i) used = true;
-                    double d = Vector3D.Distance(_deps[i].Pos, me);
-                    if (!used && d < bd) { bd = d; pick = i; }
-                }
-                _near[_nearN] = pick; _nearM[_nearN] = bd;
+                int pick = _order[_depPage * 4 + _nearN];
+                _near[_nearN] = pick; _nearM[_nearN] = _orderM[pick];
             }
         }
 
-        // All the bookmarks as GPS lines into the Custom Data of this block, in a section of their own.
-        void GpsOut()
+        int DepPages { get { return Math.Max(1, (_deps.Count + 3) / 4); } }
+
+        // All the bookmarks as GPS lines, in a section of their own.
+        string GpsText()
         {
-            const string B = "[ZLOZA GPS]", E = "[/ZLOZA GPS]";
             var b = new StringBuilder();
-            b.Append(B).Append('\n');
+            b.Append(GpsB).Append('\n');
             if (_dkLastOk) b.Append("GPS:Baza (ostatnio):").Append(Whole(_dkLast.X)).Append(':').Append(Whole(_dkLast.Y)).Append(':').Append(Whole(_dkLast.Z)).Append(":#FFF1C875:\n");
             for (int i = 0; i < _deps.Count; i++)
                 b.Append("GPS:").Append(_deps[i].Ore).Append(" #").Append(i + 1).Append(' ').Append(Whole(_deps[i].Kg / 1000)).Append("t:")
                     .Append(Whole(_deps[i].Pos.X)).Append(':').Append(Whole(_deps[i].Pos.Y)).Append(':').Append(Whole(_deps[i].Pos.Z)).Append(":#FF75C9F1:\n");
-            b.Append(E);
+            return b.Append(GpsE).ToString();
+        }
+
+        const string GpsB = "[ZLOZA GPS]", GpsE = "[/ZLOZA GPS]";
+
+        const string GpsNone = "brak danych";   // not an error: nothing to write and no section to empty
+
+        // The section into the Custom Data of a block; the rest of it stays. "" = done, GpsNone, else what is wrong.
+        // fresh = false: a block without the section gets none (nothing to write yet).
+        string GpsPut(IMyTerminalBlock t, string body, bool fresh)
+        {
             // The marks count only as whole lines, one pair of them. Anything else is left for the player to mend.
-            string d = Me.CustomData ?? "", res;
+            string d = t.CustomData ?? "", res;
             string[] line = d.Split('\n');
             int x = -1, y = -1, nb = 0, ne = 0;
             for (int i = 0; i < line.Length; i++)
             {
-                string t = line[i].Trim();
-                if (t == B) { nb++; x = i; } else if (t == E) { ne++; y = i; }
+                string l = line[i].Trim();
+                if (l == GpsB) { nb++; x = i; } else if (l == GpsE) { ne++; y = i; }
             }
-            if (nb == 0 && ne == 0) res = d + (d.Length > 0 && !d.EndsWith("\n") ? "\n" : "") + b;
+            if (nb == 0 && ne == 0) { if (!fresh) return GpsNone; res = d + (d.Length > 0 && !d.EndsWith("\n") ? "\n" : "") + body; }
             else if (nb == 1 && ne == 1 && y > x)
             {
                 var r = new StringBuilder();
                 for (int i = 0; i < x; i++) r.Append(line[i]).Append('\n');
-                r.Append(b);
+                r.Append(body);
                 for (int i = y + 1; i < line.Length; i++) r.Append('\n').Append(line[i]);
                 res = r.ToString();
             }
-            else { _status = "gps: popraw sekcje [ZLOZA GPS] w Custom Data"; return; }
+            else return "popraw sekcje [ZLOZA GPS] w Custom Data";
             // The game cuts Custom Data at 64000 characters without a word.
-            if (res.Length > 64000) { _status = "gps: Custom Data za pelne, nic nie zapisane"; return; }
-            Me.CustomData = res;
-            _status = "gps: " + _deps.Count + " zloz" + (_dkLastOk ? " i baza" : "") + " w Custom Data PB";
+            if (res.Length > 64000) return "Custom Data za pelne, nic nie zapisane";
+            if (res != d) t.CustomData = res;
+            return "";
         }
+
+        // A real seat: a Remote Control that stands in for a lost one is not the place for the list.
+        IMyTerminalBlock GpsSeat { get { return DepositsToSeat && _seat != null && Ours(_seat) && !Ignored(_seat) && !(_seat is IMyRemoteControl) ? _seat : null; } }   // as it is now, not as Refresh saw it
+
+        // "gps": into this block and into the seat, each on its own: a section that is broken in one keeps only that one unwritten.
+        void GpsOut()
+        {
+            string body = GpsText(), err = GpsPut(Me, body, true);
+            // A line of its own on the panel: the common one may be overwritten before it is shown.
+            _gpsMsg = "gps: " + _deps.Count + " zloz" + (_dkLastOk ? " i baza" : "") + ", PB: " + (err.Length > 0 ? err : "zapisane"); _gpsMsgT = _time;
+            var seat = GpsSeat;
+            if (seat == null) return;
+            err = GpsPut(seat, body, _deps.Count > 0 || _dkLastOk); _gpsDue = false; _gpsT = _time;
+            _gpsErr = err == GpsNone ? "" : err;
+            // What is wrong with the seat has its own line too, and that one goes away when it is mended.
+            if (_gpsErr.Length == 0) _gpsMsg += ", fotel: " + (err == GpsNone ? GpsNone : "zapisane");
+        }
+
+        // The seat always holds the list as it is: easier to copy from there. Looked at when the script starts, when a bookmark
+        // comes or goes, and every 30 s; written only when the text there differs, so a section the pilot mended or deleted comes back.
+        void GpsSync()
+        {
+            var seat = GpsSeat;
+            if (seat == null) { _gpsErr = ""; return; }
+            if (!_gpsDue && _time - _gpsT < 30) return;
+            _gpsDue = false; _gpsT = _time;
+            string err = GpsPut(seat, GpsText(), _deps.Count > 0 || _dkLastOk);
+            _gpsErr = err == GpsNone ? "" : err;
+        }
+
 
         // =====================================================================
         // Generators, hydrogen engines, drills
@@ -1351,6 +1400,8 @@ namespace ScriptingClass
             _sb.Append("HydroSpaceMiner: ").Append(Title).Append('\n');
             if (warn.Length > 0) _sb.Append(warn).Append('\n');
             if (_status.Length > 0) _sb.Append(_status).Append('\n');
+            if (_gpsMsg.Length > 0 && _time - _gpsMsgT < 30) _sb.Append(_gpsMsg).Append('\n');
+            if (_gpsErr.Length > 0) _sb.Append("Zloza w fotelu: ").Append(_gpsErr).Append('\n');
             if (_fly && _flyRc != null && !_flyRc.Closed) _sb.Append("Autopilot: ").Append(_flyName).Append(", jeszcze ").Append(Whole(Vector3D.Distance(_flyRc.GetPosition(), _flyAt))).Append(" m (stop albo lec przerywa)\n");
             if (_fixText.Length > 0) _sb.Append(_fixText).Append('\n');   // near the top: the screen of the block cuts the end off
             if (_docked) _sb.Append(DockLine).Append('\n');
@@ -1361,7 +1412,7 @@ namespace ScriptingClass
             _sb.Append("Masa ").Append(Tons(_mass)).Append(", ").Append(_speed.ToString("0")).Append(" m/s");
             if (_speed >= 0.5) _sb.Append(", stop ").Append(_stopM < 0 ? "-" : _stopM.ToString("0") + " m");
             _sb.Append('\n');
-            if (_nearN > 0) _sb.Append("Zloza ").Append(_deps.Count).Append(":\n");
+            if (_nearN > 0) _sb.Append("Zloza ").Append(_deps.Count).Append(DepPages > 1 ? ", strona " + (_depPage + 1) + "/" + DepPages + " (argument zloza)" : "").Append(":\n");
             for (int i = 0; i < _nearN; i++)
                 _sb.Append(" #").Append(_near[i] + 1).Append(' ').Append(_deps[_near[i]].Ore).Append(' ').Append(Far(_nearM[i])).Append(", ").Append(Tons(_deps[_near[i]].Kg)).Append('\n');
             string text = _sb.ToString();
@@ -1448,7 +1499,7 @@ namespace ScriptingClass
         void HudDeposits(IMyTextSurface s)
         {
             RectangleF v; float h;
-            var f = Frame(s, "ZLOZA " + _deps.Count, CSteel, 4, out v, out h);
+            var f = Frame(s, "ZLOZA " + _deps.Count + (DepPages > 1 ? " " + (_depPage + 1) + "/" + DepPages : ""), CSteel, 4, out v, out h);
             float pad = v.Width * 0.03f, ic = h * 0.8f, x = v.X + pad + ic / 2, y = v.Y + h / 2, tx = v.X + pad * 3 + ic * 2, w = v.Right - pad - tx;
             Vector3D me = Here;
             for (int i = 0; i < _nearN; i++, y += h)

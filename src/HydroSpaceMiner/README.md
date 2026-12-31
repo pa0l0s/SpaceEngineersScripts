@@ -19,7 +19,8 @@ Nie potrzebuje żadnych dodatkowych bloków: ekrany są na fotelu, kamień wycho
 | `stop` | Wyłącza wiertła (te włączone przez On/Off) i wyrzut kamienia; wyrzut wraca po 60 s. Przerywa też lot autopilota |
 | `setup` | Ustawia bloki od nowa (patrz niżej), wyłącza wiertła |
 | `refresh` | Szuka bloków od nowa. Samo dzieje się też co minutę |
-| `gps` | Zapisuje wszystkie zakładki złóż jako linie GPS w Custom Data tego PB |
+| `gps` | Zapisuje wszystkie zakładki złóż jako linie GPS w Custom Data tego PB i fotela |
+| `zloza` | Następna strona listy złóż na ekranie (po cztery, od najbliższych); po ostatniej wraca do pierwszej |
 | `usun 3` | Usuwa zakładkę numer 3; następne przesuwają się o jeden numer |
 | `lec 3` | Leci autopilotem do zakładki numer 3 i staje 150 m przed nią. `lec baza`: do miejsca, gdzie ostatnio było słychać bazę (staje 500 m przed). Samo `lec` przerywa lot |
 | `dok` | Prosi bazę (PB ze skryptem `TrafficControl`) o wolny port, a w porcie o zgodę na odlot. Drugi raz: odwołuje prośbę |
@@ -28,7 +29,7 @@ Nie potrzebuje żadnych dodatkowych bloków: ekrany są na fotelu, kamień wycho
 
 Potrzebny jeden blok Remote Control na siatce z PB. Leci autopilot gry, skrypt podaje mu cel i pilnuje końca.
 
-1. Numer złoża odczytaj z ekranu ładunku albo z `gps`.
+1. Numer złoża odczytaj z ekranu ładunku (`zloza` przewija listę) albo z Custom Data fotela.
 2. Uruchom PB z argumentem `lec 3`. Stan zmienia się na `AUTOPILOT`, panel PB pokazuje, ile metrów zostało.
 3. Statek staje 150 m przed zakładką (`FlyStopM`), bo zakładka leży w środku asteroidy. Ostatni odcinek lecisz sam.
 4. Przerwanie: `lec` bez numeru, `stop` albo wyłączenie autopilota w bloku Remote Control.
@@ -83,7 +84,7 @@ Koparka sama sprawdza integralność swoich bloków i prosi o naprawę drona spa
 | Ekran | Co pokazuje |
 |---|---|
 | Góra środek | Stan (STOI / LECI / KOPIE / WYRZUCA KAMIEN / PODLACZONY / ROZLADOWUJE), ostrzeżenie, zapełnienie ładowni, tryb kamienia, prędkość i droga hamowania |
-| Góra lewo | Ładunek: zapełnienie i cztery najcięższe rodzaje. Gdy nie kopiesz i masz zakładki: cztery najbliższe złoża. Po `dok`: droga do portu |
+| Góra lewo | Ładunek: zapełnienie i cztery najcięższe rodzaje. Gdy nie kopiesz i masz zakładki: cztery złoża, od najbliższych (`zloza` zmienia stronę). Po `dok`: droga do portu |
 | Góra prawo | Paliwo: wodór, bateria, lód, pracujące generatory, silniki H2 |
 | Klawiatura | Sześć lampek: KAMIEN, ROZLADUJ, GEN, SILNIK H2, WIERTLA, PORT |
 | Dół lewo | Wodór w procentach |
@@ -117,7 +118,9 @@ PB nie umie czytać detektora rudy, więc skrypt patrzy na ładownię: gdy poza 
 - Ekran ładunku pokazuje zakładki, gdy wiertła stoją i od 15 s nic nie wpadło do ładowni: ikona rudy, kierunek względem fotela, numer, odległość, ile ton już stąd wyszło. Zielona kropka znaczy "prosto przed dziobem", strzałka pokazuje, w którą stronę obrócić statek, pomarańczowa znaczy "za plecami".
 - Pozycja to środek statku w chwili kopania, nie samo złoże.
 - Zakładek jest najwyżej 60. Siedzą w pamięci PB, więc przeżywają rekompilację i wczytanie świata; giną, gdy wkleisz skrypt do nowego PB.
-- `gps` zapisuje je do Custom Data PB w sekcji `[ZLOZA GPS]`, razem z ostatnią znaną pozycją bazy, jeśli skrypt ją zna. Skopiuj linie `GPS:...` i w grze użyj zakładki GPS -> New from clipboard. Gra bierze najwyżej 20 punktów naraz, więc przy większej liczbie kopiuj partiami po 20 linii. Jeśli sekcja w Custom Data jest uszkodzona albo Custom Data przekroczyłoby 64 000 znaków, skrypt nic nie zapisuje i mówi o tym.
+- Przy więcej niż czterech zakładkach nagłówek pokazuje stronę, np. `ZLOZA 13 2/4`. Argument `zloza` przechodzi do następnej; wygodnie podpiąć go pod przycisk na pasku fotela.
+- Lista jest zawsze w Custom Data fotela, w sekcji `[ZLOZA GPS]`: skrypt wpisuje ją po Recompile, po znalezieniu albo usunięciu złoża, a zmienione liczby ton najwyżej co 30 s. Reszty Custom Data fotela nie rusza. Usuniętą albo poprawioną sekcję odtwarza w ciągu 30 s. Pisze tylko do prawdziwego fotela, nie do Remote Control. Wyłącznik: `DepositsToSeat`.
+- `gps` zapisuje je także do Custom Data PB w sekcji `[ZLOZA GPS]`, razem z ostatnią znaną pozycją bazy, jeśli skrypt ją zna. Skopiuj linie `GPS:...` i w grze użyj zakładki GPS -> New from clipboard. Gra bierze najwyżej 20 punktów naraz, więc przy większej liczbie kopiuj partiami po 20 linii. Jeśli sekcja w Custom Data bloku jest uszkodzona albo jego Custom Data przekroczyłoby 64 000 znaków, skrypt tego bloku nie zapisuje i mówi o tym; drugi blok (PB albo fotel) zapisuje normalnie. Błąd listy w fotelu stoi na panelu PB (`Zloza w fotelu: ...`), dopóki go nie poprawisz.
 
 Pomysł uczenia się złóż z ładowni pochodzi z Minerka (Zbig281, github.com/Zbig281/SEAI); kod jest napisany tutaj od zera.
 
@@ -141,7 +144,7 @@ Raport z setupu (z wartościami odczytanymi z bloków) jest w panelu informacji 
 
 ## Konfiguracja
 
-Blok `CONFIG` na górze skryptu: zasięgi, progi generatorów (`GenOnPct`, `GenOffPct`) i silników (`EngOnPct`, `EngOffPct`, `EngMinH2`), próg ładowni (`MaxFill`), kamień (`DumpStone`, `DumpMinKg`), port (`AutoUnload`, `UnloadStone`, `IceKeepKg`, `DockCharge`, `DockRearm`, `DockQuiet`, `DockAsk`), zakładki złóż (`DepositMarks`, `DepositMinKg`, `DepositMergeM`, `DepositMax`), autopilot (`FlyTo`, `FlyStopM`, `FlyBaseStopM`, `FlySpeed`), ostrzeżenia (`LowH2`, `LowBat`), numery ekranów (`ScreenNo`, `-1` wyłącza ekran).
+Blok `CONFIG` na górze skryptu: zasięgi, progi generatorów (`GenOnPct`, `GenOffPct`) i silników (`EngOnPct`, `EngOffPct`, `EngMinH2`), próg ładowni (`MaxFill`), kamień (`DumpStone`, `DumpMinKg`), port (`AutoUnload`, `UnloadStone`, `IceKeepKg`, `DockCharge`, `DockRearm`, `DockQuiet`, `DockAsk`), zakładki złóż (`DepositMarks`, `DepositMinKg`, `DepositMergeM`, `DepositMax`, `DepositsToSeat`), autopilot (`FlyTo`, `FlyStopM`, `FlyBaseStopM`, `FlySpeed`), ostrzeżenia (`LowH2`, `LowBat`), numery ekranów (`ScreenNo`, `-1` wyłącza ekran).
 
 `GenControl = false` i `EngineControl = false` oddają generatory i silniki H2 w Twoje ręce.
 
