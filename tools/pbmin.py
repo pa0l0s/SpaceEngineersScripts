@@ -24,6 +24,7 @@ START, END = "/// Copy code from here", "//Copy to here"
 CFG_START, CFG_END = "// ------- CONFIG -------", "// ----------------------"
 LIMIT = 100000      # characters, of the programmable block
 LINE = 160          # a line is broken at the first chance after so many
+LONG_LINE = 1000    # the same for a script that would not fit otherwise: clip makes two characters of every line break
 
 
 def strip_code(src):
@@ -281,7 +282,7 @@ def glue(a, b):
     return True
 
 
-def squeeze(src):
+def squeeze(src, line=LINE):
     """Drop the spaces and line breaks that C# does not need. No comments may be left in src."""
     out, width = [], 0
     last, gap = "", False       # last character written; a space or line break was left out after it
@@ -294,7 +295,7 @@ def squeeze(src):
 
     def join(c):
         nonlocal gap
-        if last and width > LINE and (gap or last in ";{}"):
+        if last and width > line and (gap or last in ";{}"):
             put("\n")
         elif gap and last and last != "\n" and not glue(last, c):
             put(" ")
@@ -351,27 +352,36 @@ def modules(path):
     return found
 
 
+def pasted(text):
+    """Characters the game gets from the clipboard: clip makes CR LF of every line break, and C# counts UTF-16 units."""
+    return len(text.encode("utf-16-le")) // 2 + text.count("\n")
+
+
 def main(path, rename=True, clip=True):
     extra = modules(path)
     bodies = [body_of(p) for p in [path] + extra]
     if bodies[0] is None:
         sys.exit("pbmin: no copy markers in " + path)
-    cfg = "\n".join(b[1] for b in bodies if b[1])
-    parts = [squeeze(strip_code("\n".join(b[0] for b in bodies)))]
-    if cfg:
-        parts.append(CFG_START + "\n" + cfg + "\n" + CFG_END)
-    parts.append(squeeze(strip_code("\n".join(b[2] for b in bodies))))
-    result = "\n".join(p for p in parts if p) + "\n"
-    if rename:
-        result = rename_fields(result)
+    # What does not fit gets longer lines, then CONFIG blocks of the modules without comments: those of the script itself stay.
+    for line, bare in ((LINE, False), (LONG_LINE, False), (LONG_LINE, True)):
+        cfg = "\n".join(strip_code(b[1]) if bare and i else b[1] for i, b in enumerate(bodies) if b[1])
+        parts = [squeeze(strip_code("\n".join(b[0] for b in bodies)), line)]
+        if cfg:
+            parts.append(CFG_START + "\n" + cfg + "\n" + CFG_END)
+        parts.append(squeeze(strip_code("\n".join(b[2] for b in bodies)), line))
+        result = "\n".join(p for p in parts if p) + "\n"
+        if rename:
+            result = rename_fields(result)
+        if pasted(result) <= LIMIT:
+            break
     dst = os.path.splitext(path)[0] + ".min.cs"
     open(dst, "w", encoding="utf-8", newline="\n").write(result)
     before = sum(len(x) for b in bodies for x in b)
     print("%s: %d -> %d chars (%d%%), saved %s" % (path, before, len(result), 100 * len(result) // before, dst))
     for f in extra:
         print("  with module " + os.path.relpath(f))
-    if len(result) > LIMIT:
-        sys.exit("pbmin: TOO LONG for the programmable block, %d characters over %d; not copied" % (len(result) - LIMIT, LIMIT))
+    if pasted(result) > LIMIT:
+        sys.exit("pbmin: TOO LONG for the programmable block, %d characters over %d; not copied" % (pasted(result) - LIMIT, LIMIT))
     if clip and os.name == "nt":
         subprocess.run(["clip"], input=result.encode("utf-16-le"), check=True)
         print("copied to clipboard")

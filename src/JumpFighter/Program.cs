@@ -70,13 +70,16 @@ namespace ScriptingClass
         const double EngOnPct = 0.20, EngOffPct = 0.40; // battery: hydrogen engine on below, off above
         const double H2Fill = 0.90, O2Fill = 0.90;   // the generators run below this
         const double IceMin = 1;                     // kg that count as "there is ice"
-        // Taken in the port, up to so much. The script writes these as lines into Custom Data of the block (Uran=20, Lod=500,
-        // Zapas LargeCalibreAmmo=20) where they are missing; then the lines count, not these numbers. 0 = none
-        const double UranDefault = 20;               // each reactor
-        const double IceDefault = 500;               // each O2/H2 generator
-        const double AmmoDefault = 20;               // each gun, and of each kind in the container
-        const string Parts = "SteelPlate=600,Construction=400,InteriorPlate=100,MetalGrid=100,LargeTube=40,SmallTube=100,Motor=40,Computer=60,Thrust=80"; // for repairs, in the container
-        const string AmmoTag = "[Ammo]";             // that container; none: the one nearest to the middle
+        // Taken in the port, up to so much. The script writes the amounts into Custom Data of each block (Uran kg=100);
+        // then those lines count, not these numbers. 0 = none
+        const double UranDefault = 100;              // kg, each reactor
+        const double IceDefault = 2500;              // kg, each O2/H2 generator
+        const double GunDefault = 1000;              // magazines in each gun, or as many as fit: full
+        const double BoxDefault = 70;                // of its kind in the container under each gun
+        const double AmmoDefault = 50;               // of every kind in each [Ammo]
+        const string Parts = "SteelPlate=150,Construction=120,InteriorPlate=30,MetalGrid=30,LargeTube=12,SmallTube=30,Motor=12,Computer=20,Thrust=25"; // each [Czesci]
+        const string GunTag = "[Dzialko]", AmmoTag = "[Ammo]", PartTag = "[Czesci]"; // in the names of those containers
+        const int AmmoBoxes = 2, PartBoxes = 3;      // so many get the tag by themselves, more with the tag count too
         const double SupplySec = 10;                 // s until it asks again
         // Blocks and screens. "Ignore" in the name: block left alone
         static readonly bool NameBlocks = true;      // ship, what it is, side
@@ -505,7 +508,7 @@ namespace ScriptingClass
         string Called(IMyTerminalBlock b, string now)
         {
             string mark = "";
-            foreach (string t in new[] { ScanTag, DockTag, AmmoTag, IgnoreTag }) if (now.Contains(t)) { mark += " " + t; now = now.Replace(t, "").Trim(); }
+            foreach (string t in new[] { ScanTag, DockTag, GunTag, AmmoTag, PartTag, IgnoreTag }) if (now.Contains(t)) { mark += " " + t; now = now.Replace(t, "").Trim(); }
             // A number that the game gave goes.
             int k, sp = now.LastIndexOf(' ');
             if (sp > 0 && int.TryParse(now.Substring(sp + 1), out k)) now = now.Substring(0, sp);
@@ -540,7 +543,7 @@ namespace ScriptingClass
             _cellsDue = true;                  // blocks more or less are no hit
             DockRadioStart(_con, false);
             Charging();
-            if (_st == St.Docked) Release(false);
+            if (_st == St.Docked) Park();
             Measure();                         // the thrusters of the new list
         }
 
@@ -596,8 +599,9 @@ namespace ScriptingClass
         // Once a second. Without a working sensor nobody knows who is aboard, so no flee begins. One that is shot off does not stop a flee that is under way.
         void Aboard()
         {
-            _sits = Seated();
-            bool here = _sits;
+            bool here = Seated(), other = here != _sits;
+            _sits = here;
+            if (other && _st == St.Docked) Park();
             _sensOk = false;
             for (int i = 0; i < _sens.Count; i++)
             {
@@ -1171,6 +1175,7 @@ namespace ScriptingClass
         void Power()
         {
             Gas();
+            if (_st == St.Docked) Batteries();
             // Just compiled between the two levels: an engine that is running was started for a reason and goes on.
             if (!_engSeen && _charge <= EngOffPct && _charge >= EngOnPct)
                 for (int i = 0; i < _engs.Count; i++) if (Ok(_engs[i]) && _engs[i].Enabled) _engOn = true;
@@ -1209,38 +1214,108 @@ namespace ScriptingClass
         bool _storeOld;                        // something was not in them: look again
         double _storeT, _aimT;
 
+        static bool Has(IMyTerminalBlock b, string tag) { return b.CustomName.IndexOf(tag, StringComparison.OrdinalIgnoreCase) >= 0; }
+
         // Who is to be filled with what, and the lines that are missing. When the blocks were looked for.
         void Wants()
         {
             _wants.Clear();
-            for (int i = 0; i < _reacs.Count; i++) if (!_reacs[i].CustomName.Contains(IgnoreTag)) Wish(_reacs[i], 0, "Uran", MyItemType.MakeIngot("Uranium"), UranDefault);
-            for (int i = 0; i < _gens.Count; i++) Wish(_gens[i], 1, "Lod", MyItemType.MakeOre("Ice"), IceDefault);
-            // The guns before the spare magazines. One that takes several kinds gets the first.
-            for (int i = 0; i < _guns.Count; i++) foreach (string k in _shells[i]) { Wish(_guns[i], 2, "Zapas " + k, MyItemType.MakeAmmo(k), AmmoDefault); break; }
-            IMyTerminalBlock box = null;
-            bool tag = false;
-            double near = 0;
-            Vector3D mid = Me.CubeGrid.WorldVolume.Center;
-            for (int i = 0; !tag && i < _tmp.Count; i++)
-            {
-                var b = _tmp[i];
-                if (!(b is IMyCargoContainer) || b.CustomName.Contains(IgnoreTag)) continue;
-                tag = b.CustomName.IndexOf(AmmoTag, StringComparison.OrdinalIgnoreCase) >= 0;
-                double d = Vector3D.DistanceSquared(b.GetPosition(), mid);
-                if (tag || box == null || d < near) { box = b; near = d; }
-            }
-            if (box != null)
-            {
-                if (!tag && NameBlocks) box.CustomName += " " + AmmoTag;
-                var kinds = new HashSet<string>();
-                foreach (var gun in _shells) foreach (string k in gun) if (kinds.Add(k)) Wish(box, 2, "Zapas " + k, MyItemType.MakeAmmo(k), AmmoDefault);
+            Renew();
+            for (int i = 0; i < _reacs.Count; i++) if (!_reacs[i].CustomName.Contains(IgnoreTag)) Wish(_reacs[i], 0, "Uran kg", MyItemType.MakeIngot("Uranium"), UranDefault);
+            for (int i = 0; i < _gens.Count; i++) Wish(_gens[i], 1, "Lod kg", MyItemType.MakeOre("Ice"), IceDefault);
+            // Each gun and the container it stands on. A gun that takes several kinds gets the first.
+            var used = new HashSet<IMyTerminalBlock>();
+            var kinds = new HashSet<string>();
+            for (int i = 0; i < _guns.Count; i++)
+                foreach (string k in _shells[i])
+                {
+                    kinds.Add(k);
+                    Shells(_guns[i], k, GunDefault);
+                    var box = Under(_guns[i]);
+                    if (box != null)
+                    {
+                        used.Add(box);
+                        // One role for each container: the gun goes first.
+                        if (NameBlocks)
+                        {
+                            string name = box.CustomName;
+                            foreach (string t in new[] { AmmoTag, PartTag }) { int at = name.IndexOf(t, StringComparison.OrdinalIgnoreCase); if (at >= 0) name = name.Remove(at, t.Length).Replace("  ", " ").Trim(); }
+                            if (!Has(box, GunTag)) name += " " + GunTag;
+                            if (name != box.CustomName) box.CustomName = name;
+                        }
+                        Shells(box, k, BoxDefault);
+                    }
+                    break;
+                }
+            foreach (var box in Boxes(AmmoTag, AmmoBoxes, used)) foreach (string k in kinds) Shells(box, k, AmmoDefault);
+            foreach (var box in Boxes(PartTag, PartBoxes, used))
                 foreach (string part in Parts.Split(','))
                 {
                     string name = part.Split('=')[0].Trim();
-                    Wish(box, 3, "Zapas " + name, MyItemType.MakeComponent(name), Math.Max(0, Line(part, name)));
+                    Wish(box, 3, "Czesci " + name, MyItemType.MakeComponent(name), Math.Max(0, Line(part, name)));
                 }
-            }
             Aims();
+        }
+
+        const int Amounts = 4;                 // one more whenever the amounts of CONFIG change for ships that have their lines already
+        // The amounts of an older version of this script go, once: a line in Custom Data of the PB tells that it was done. Only lines it wrote, and only where it wrote them.
+        void Renew()
+        {
+            if (Line(Me.CustomData, "Ilosci") == Amounts) return;
+            var box = new List<string>();
+            foreach (var set in _shells) foreach (string k in set) { box.Add("Zapas " + k); box.Add("Amunicja " + k); }
+            foreach (string part in Parts.Split(',')) { string name = part.Split('=')[0].Trim(); box.Add("Zapas " + name); box.Add("Czesci " + name); }
+            foreach (var b in _tmp)
+            {
+                if (b.CustomName.Contains(IgnoreTag)) continue;
+                if (b is IMyReactor) Cut(b, "Uran", "Uran kg");
+                else if (b is IMyGasGenerator) Cut(b, "Lod", "Lod kg");
+                else if (b is IMyCargoContainer) Cut(b, box.ToArray());
+            }
+            for (int i = 0; i < _guns.Count; i++) if (!_guns[i].CustomName.Contains(IgnoreTag)) foreach (string k in _shells[i]) Cut(_guns[i], "Zapas " + k, "Amunicja " + k);
+            Cut(Me, "Ilosci");
+            string d = Me.CustomData;
+            Me.CustomData = d + (d.Length == 0 || d.EndsWith("\n") ? "" : "\n") + "Ilosci=" + Amounts;
+        }
+
+        // The lines with these keys go, each key read as Line reads it.
+        static void Cut(IMyTerminalBlock b, params string[] keys)
+        {
+            var gone = new HashSet<string>(keys, StringComparer.OrdinalIgnoreCase);
+            var l = new List<string>(b.CustomData.Split('\n'));
+            if (l.RemoveAll(x => x.IndexOf('=') >= 0 && gone.Contains(x.Split('=')[0].Trim())) > 0) b.CustomData = string.Join("\n", l);
+        }
+
+        void Shells(IMyTerminalBlock b, string kind, double most) { Wish(b, 2, "Amunicja " + kind, MyItemType.MakeAmmo(kind), most); }
+
+        // The container a gun stands on: the first block below its middle that is not the gun. null = something else is there.
+        IMyTerminalBlock Under(IMyTerminalBlock gun)
+        {
+            for (int k = 1; k < 4; k++)
+            {
+                var s = gun.CubeGrid.GetCubeBlock(gun.Position - Base6Directions.GetIntVector(gun.Orientation.Up) * k);
+                var b = s != null ? s.FatBlock as IMyTerminalBlock : null;
+                if (b != gun) return b is IMyCargoContainer && !b.CustomName.Contains(IgnoreTag) ? b : null;
+            }
+            return null;
+        }
+
+        // All containers with the tag that have no other role yet. Fewer than n: the free ones nearest to the middle of the ship get it.
+        List<IMyTerminalBlock> Boxes(string tag, int n, HashSet<IMyTerminalBlock> used)
+        {
+            var free = _tmp.FindAll(b => b is IMyCargoContainer && !b.CustomName.Contains(IgnoreTag) && !used.Contains(b));
+            var l = free.FindAll(b => Has(b, tag));
+            free.RemoveAll(b => Has(b, GunTag) || Has(b, AmmoTag) || Has(b, PartTag));
+            Vector3D mid = Me.CubeGrid.WorldVolume.Center;
+            free.Sort((a, b) => Vector3D.DistanceSquared(a.GetPosition(), mid).CompareTo(Vector3D.DistanceSquared(b.GetPosition(), mid)));
+            foreach (var b in free)
+            {
+                if (l.Count >= n) break;
+                if (NameBlocks) b.CustomName += " " + tag;
+                l.Add(b);
+            }
+            used.UnionWith(l);
+            return l;
         }
 
         void Wish(IMyTerminalBlock b, int kind, string key, MyItemType type, double most)
@@ -1492,11 +1567,12 @@ namespace ScriptingClass
             _st = s; _stT = _time; _halt = _back = _tail = _lined = _nearPort = false; _missT = 0; _magT = -1; _stallT = 0; _offT = 0; _bestD = 1e9; _cantT = -1;
             if (s != St.Dock) { _pin = 0; DockRadioKeep(0); }
             if (s == St.Home) Choose(); else if (s != St.Dock) Pick(true);
-            Release(s != St.Docked, s == St.Idle && FixOn);
+            if (s == St.Docked) Park(); else Release(true, s == St.Idle && FixOn);
             if (_rc != null) _rc.SetAutoPilotEnabled(false);       // a course somebody set by hand would fly against the script
             // The script flies with the dampeners off; a pilot and a parked ship want them on.
             var helm = Helm;
             if (helm != null) helm.DampenersOverride = !on;
+            if (s == St.Docked) _keep = null;      // the fullest of now, not the one of the last port
             Charging();
             if (s == St.Docked)
             {
@@ -1512,12 +1588,34 @@ namespace ScriptingClass
         // In the port the base fills batteries and hydrogen tanks. In flight a tank on Stockpile would give nothing to the thrusters.
         void Charging()
         {
-            bool port = _st == St.Docked;
-            for (int i = 0; i < _bats.Count; i++) if (Ok(_bats[i])) _bats[i].ChargeMode = port ? ChargeMode.Recharge : ChargeMode.Auto;
-            for (int i = 0; i < _tanks.Count; i++) if (Ok(_tanks[i]) && !_tanks[i].CustomName.Contains(IgnoreTag)) _tanks[i].Stockpile = port && Hydrogen(_tanks[i]);
+            Batteries();
+            for (int i = 0; i < _tanks.Count; i++) if (Ok(_tanks[i]) && !_tanks[i].CustomName.Contains(IgnoreTag)) _tanks[i].Stockpile = _st == St.Docked && Hydrogen(_tanks[i]);
         }
 
-        // Overrides off. on: the ship flies or hangs in space; otherwise it is parked in the port, where running thrusters and gyros would push the base.
+        IMyBatteryBlock _keep;                 // the battery that gives power in the port
+        // One battery always gives power: with all on Recharge and no uranium the ship would be dark the moment it leaves, and this script with it.
+        // In the port once a second, whatever somebody switches. Another one only when it is off or broken, or the base has drawn it half empty.
+        void Batteries()
+        {
+            IMyBatteryBlock best = null;
+            // One that is on goes first, unless it is as good as empty.
+            foreach (var b in _bats) if (Ok(b) && (best == null || (Gives(b) == Gives(best) ? b.CurrentStoredPower > best.CurrentStoredPower : Gives(b)))) best = b;
+            if (best != null && (!Ok(_keep) || !_keep.Enabled || _keep.CurrentStoredPower < best.CurrentStoredPower / 2)) _keep = best;
+            foreach (var b in _bats)
+            {
+                if (!Ok(b)) continue;
+                if (b == _keep && !b.Enabled) b.Enabled = true;
+                var mode = _st == St.Docked && b != _keep ? ChargeMode.Recharge : ChargeMode.Auto;
+                if (b.ChargeMode != mode) b.ChargeMode = mode;
+            }
+        }
+
+        static bool Gives(IMyBatteryBlock b) { return b.Enabled && b.CurrentStoredPower > b.MaxStoredPower * 0.05; }
+
+        // In the port: thrusters and gyros off, but on while somebody is seated, so that he can leave at once.
+        void Park() { Release(_sits, _sits && FixOn); }
+
+        // Overrides off. on: the ship flies or hangs in space, or a pilot is seated; otherwise it is parked in the port, where running thrusters and gyros would push the base.
         // On the way to the port without _boost the hydrogen thrusters are off: the dampeners and the keys would use them against the script.
         // dark: a thruster that is off for the drone in its nozzle stays so, FixFlame switches it on.
         void Release(bool on, bool dark = false)

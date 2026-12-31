@@ -87,9 +87,9 @@ public class TestsSetup
         Assert.All(d.BigGuns, t => { Assert.Equal(1400f, t.Get<float>("Range")); Assert.True(t.Get<bool>("TargetLargeGrids")); Assert.False(t.Get<bool>("TargetNeutrals")); });
         Assert.All(d.Gatlings, t => { Assert.Equal(800f, t.Get<float>("Range")); Assert.True(t.Get<bool>("TargetMissiles")); });
         foreach (string s in new[] { "Left", "Right", "Top", "Bottom", "Front", "Back" }) Assert.InRange(d.Sensor.Get<float>(s + "Extend"), 1f, 50f);
-        Assert.Contains("Uran=20", d.Reactors[0].Get<string>("CustomData"));
-        Assert.Contains("Lod=500", d.Gens[0].Get<string>("CustomData"));
-        Assert.Contains(d.Boxes, b => b.Get<string>("CustomData").Contains("Zapas LargeCalibreAmmo=20") && d.Name(b).Contains("[Ammo]"));
+        Assert.Contains("Uran kg=100", d.Reactors[0].Get<string>("CustomData"));
+        Assert.Contains("Lod kg=2500", d.Gens[0].Get<string>("CustomData"));
+        Assert.Contains(d.Boxes, b => b.Get<string>("CustomData").Contains("Amunicja LargeCalibreAmmo=50") && d.Name(b).Contains("[Ammo]"));
     }
 
     [Fact]
@@ -212,8 +212,14 @@ public class TestsDock
         r.Fly(600, () => { fast = Math.Max(fast, w.Vel.Length()); if (!d.Prog.TestAttached) near = Math.Min(near, Vector3D.Distance(w.Pos, r.B.Centre)); });
         Assert.True(d.State == "Docked", d.State + "\n" + d.Panel);
         Assert.True(fast < 110, "too fast: " + fast);
-        Assert.All(d.IonThr.Concat(d.H2Thr), t => { Assert.False(t.Get<bool>("Enabled")); Assert.Equal(0f, t.Get<float>("ThrustOverridePercentage")); });
-        Assert.All(d.Batteries, b => Assert.Equal(ChargeMode.Recharge, b.Get<ChargeMode>("ChargeMode")));
+        // Somebody is seated: ready to fly. Nobody: off.
+        Assert.All(d.IonThr.Concat(d.H2Thr), t => { Assert.True(t.Get<bool>("Enabled")); Assert.Equal(0f, t.Get<float>("ThrustOverridePercentage")); });
+        Assert.All(d.Gyros, g => { Assert.True(g.Get<bool>("Enabled")); Assert.False(g.Get<bool>("GyroOverride")); });
+        d.Sit(false); w.Sec(3); Assert.All(d.IonThr.Concat(d.H2Thr).Concat(d.Gyros), t => Assert.False(t.Get<bool>("Enabled")));
+        w.Tick("odswiez"); w.Sec(3); Assert.All(d.IonThr.Concat(d.H2Thr).Concat(d.Gyros), t => Assert.False(t.Get<bool>("Enabled")));
+        d.Sit(); w.Sec(3); Assert.All(d.IonThr.Concat(d.H2Thr).Concat(d.Gyros), t => Assert.True(t.Get<bool>("Enabled")));
+        w.Tick("odswiez"); w.Sec(3); Assert.All(d.IonThr.Concat(d.H2Thr).Concat(d.Gyros), t => Assert.True(t.Get<bool>("Enabled")));
+        Assert.Single(d.Batteries, b => b.Get<ChargeMode>("ChargeMode") == ChargeMode.Auto); Assert.Equal(d.Batteries.Count - 1, d.Batteries.Count(b => b.Get<ChargeMode>("ChargeMode") == ChargeMode.Recharge));
         Assert.All(d.H2, t => Assert.True(t.Get<bool>("Stockpile")));
         Assert.False(d.O2.Get<bool>("Stockpile"));
         // The pilot lets go: everything burns again in the next run.
@@ -464,10 +470,9 @@ public class TestsHouse
         b.Stock.Add("Ingot", "Uranium", 1000); b.Stock.Add("Ore", "Ice", 100000);
         foreach (string k in new[] { "LargeCalibreAmmo", "MediumCalibreAmmo", "NATO_25x184mm" }) b.Stock.Add("AmmoMagazine", k, 1000);
         d.SitIn(b.Port); d.Boot(); w.Sec(240);
-        Assert.All(d.Reactors, r => Assert.Equal(20.0, w.CargoOf(r).Amount("Uranium"), 1));
-        Assert.All(d.Gens, g => Assert.True(w.CargoOf(g).Amount("Ice") >= 499));
-        var box = d.Boxes.Single(x => d.Name(x).Contains("[Ammo]"));
-        Assert.Equal(20.0, w.CargoOf(box).Amount("LargeCalibreAmmo"), 1);
+        Assert.All(d.Reactors, r => Assert.Equal(100.0, w.CargoOf(r).Amount("Uranium"), 1));
+        Assert.All(d.Gens, g => Assert.True(w.CargoOf(g).Amount("Ice") >= 2499));
+        Assert.All(d.Boxes.Where(x => d.Name(x).Contains("[Ammo]")), x => Assert.Equal(50.0, w.CargoOf(x).Amount("LargeCalibreAmmo"), 1));
     }
 
     [Fact]

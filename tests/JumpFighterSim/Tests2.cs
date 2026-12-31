@@ -465,69 +465,216 @@ public class TestsNeutral
         Blow(w, d.Gyros[0]); w.Sec(2); World.Lock(d.Con, null); w.Sec(4); Blow(w, d.Gyros[0]); w.Sec(3); Assert.False(On(d));
     }
 
-    [Fact]
-    public void A_gun_without_a_conveyor_way_does_not_hold_up_the_others()
-    {
-        var w = new World(); var d = new Drone(w); var b = Rich(w); w.CargoOf(d.Gatlings[0]).Linked = false; d.SitIn(b.Port); d.Boot(); w.Sec(120);
-        Assert.Equal(5.0, w.CargoOf(d.Gatlings[0]).Amount("NATO_25x184mm"));
-        Assert.All(d.Gatlings.Skip(1), g => Assert.Equal(20.0, w.CargoOf(g).Amount("NATO_25x184mm")));
-        Assert.Equal(20.0, Box(w, d).Amount("NATO_25x184mm"));
-        Assert.Contains("brak dostawy", d.Panel); Assert.DoesNotContain("w bazie", d.Panel);
-    }
-
     static readonly string[] Shells = { "LargeCalibreAmmo", "MediumCalibreAmmo", "NATO_25x184mm" };
-    static readonly string[] Parts = { "SteelPlate=600", "Construction=400", "InteriorPlate=100", "MetalGrid=100", "LargeTube=40", "SmallTube=100", "Motor=40", "Computer=60", "Thrust=80" };
+    static readonly string[] Parts = { "SteelPlate=150", "Construction=120", "InteriorPlate=30", "MetalGrid=30", "LargeTube=12", "SmallTube=30", "Motor=12", "Computer=20", "Thrust=25" };
+    // A gun of the simulator holds 1 m3: fewer magazines than its line says, and full is enough.
+    static readonly Dictionary<string, double> Fits = new Dictionary<string, double> { { "LargeCalibreAmmo", 10 }, { "MediumCalibreAmmo", 33 }, { "NATO_25x184mm", 62 } };
 
     static Base Rich(World w)
     {
         var b = new Base(w, new Vector3D(1000, 0, 0));
         b.Stock.Add("Ingot", "Uranium", 1000); b.Stock.Add("Ore", "Ice", 100000);
         foreach (string k in Shells) b.Stock.Add("AmmoMagazine", k, 1000);
-        foreach (string p in Parts) b.Stock.Add("Component", p.Split('=')[0], 5000);
+        foreach (string p in Parts) b.Stock.Add("Component", p.Split('=')[0], 9000);
         return b;
     }
-    static Cargo Box(World w, Drone d) { return w.CargoOf(d.Boxes.Single(x => d.Name(x).Contains("[Ammo]"))); }
-
-    [Fact]
-    public void Port_fills_the_guns_and_the_box_with_magazines_and_parts()
+    static List<P> Tagged(Drone d, string tag) { return d.Boxes.Where(x => d.Name(x).Contains(tag)).ToList(); }
+    static string Kind(World w, P gun) { return w.CargoOf(gun).Accepts[0].SubtypeId; }
+    static IEnumerable<P> Guns(Drone d) { return d.Gatlings.Concat(d.BigGuns); }
+    // The container that touches the gun, looked for another way than the script does.
+    static P Below(Drone d, P gun)
     {
-        var w = new World(); var d = new Drone(w); var b = Rich(w); d.SitIn(b.Port); d.Boot(); w.Sec(120);
-        Assert.All(d.Gatlings, g => Assert.Equal(20.0, w.CargoOf(g).Amount("NATO_25x184mm")));
-        // A gun of the simulator holds 1 m3: ten shells of the artillery (0.1 m3 each), and full is enough.
-        Assert.All(d.BigGuns, g => Assert.Equal(w.CargoOf(g).Amount("LargeCalibreAmmo") > 0 ? 10.0 : 20.0, w.CargoOf(g).Items.Sum(x => (double)x.Amount)));
-        Assert.DoesNotContain("brak miejsca", d.Panel);
-        var box = Box(w, d);
-        Assert.All(Shells, k => Assert.Equal(20.0, box.Amount(k)));
-        Assert.All(Parts, p => Assert.Equal(double.Parse(p.Split('=')[1]), box.Amount(p.Split('=')[0])));
-        Assert.Contains("czesci 1520/1520", d.Panel);
-        // Shot away and used up: filled again.
-        w.CargoOf(d.Gatlings[1]).Items.Clear(); w.CargoOf(d.Gatlings[1]).Add("AmmoMagazine", "NATO_25x184mm", 5); box.Items.RemoveAll(i => i.Type.SubtypeId == "SteelPlate"); box.Add("Component", "SteelPlate", 350); w.Sec(30);
-        Assert.Equal(20.0, w.CargoOf(d.Gatlings[1]).Amount("NATO_25x184mm")); Assert.Equal(600.0, box.Amount("SteelPlate"));
+        Vector3I lo = gun.Get<Vector3I>("Min"), hi = gun.Get<Vector3I>("Max");
+        return d.Boxes.Single(x => { var p = x.Get<Vector3I>("Position"); var c = Vector3I.Clamp(p, lo, hi); return (p - c).RectangularLength() == 1; });
+    }
+
+    /// <summary>The volumes of the game with the inventory multiplier 10 of the server: every turret full.</summary>
+    [Fact]
+    public void Turrets_are_filled_up_with_the_volumes_of_the_server()
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w); b.Stock.Add("AmmoMagazine", "NATO_25x184mm", 2000);
+        var m3 = new Dictionary<string, double> { { "NATO_25x184mm", 3.84 }, { "MediumCalibreAmmo", 1.8 }, { "LargeCalibreAmmo", 6 } };
+        var full = new Dictionary<string, double> { { "NATO_25x184mm", 240 }, { "MediumCalibreAmmo", 60 }, { "LargeCalibreAmmo", 60 } };
+        foreach (var g in Guns(d)) w.CargoOf(g).Inv.V["MaxVolume"] = (VRage.MyFixedPoint)m3[Kind(w, g)];
+        d.SitIn(b.Port); d.Boot(); w.Sec(200);
+        Assert.All(Guns(d), g => Assert.Equal(full[Kind(w, g)], w.CargoOf(g).Amount(Kind(w, g))));
+        Assert.DoesNotContain("brak", d.Panel);
     }
 
     [Fact]
-    public void Lines_of_the_player_count_and_nothing_is_written_twice()
+    public void Port_fills_guns_the_boxes_below_them_and_magazines_and_parts_apart()
     {
-        var w = new World(); var d = new Drone(w); var b = Rich(w);
-        d.Boxes[0].V["CustomName"] = "Skrzynia [Ammo]"; d.Boxes[0].V["CustomData"] = "Zapas SteelPlate=50\nZapas Thrust=0"; d.Gatlings[0].V["CustomData"] = "Zapas NATO_25x184mm=8";
-        d.SitIn(b.Port); d.Boot(); w.Sec(120); d.Boot(); w.Sec(20);
-        Assert.Equal(50.0, w.CargoOf(d.Boxes[0]).Amount("SteelPlate")); Assert.Equal(0.0, w.CargoOf(d.Boxes[0]).Amount("Thrust")); Assert.Equal(8.0, w.CargoOf(d.Gatlings[0]).Amount("NATO_25x184mm"));
-        Assert.Single(d.Boxes[0].Get<string>("CustomData").Split('\n'), l => l.StartsWith("Zapas SteelPlate"));
-        Assert.Single(d.Boxes[0].Get<string>("CustomData").Split('\n'), l => l.StartsWith("Zapas Motor"));
+        var w = new World(); var d = new Drone(w); var b = Rich(w); d.SitIn(b.Port); d.Boot(); w.Sec(200);
+        Assert.All(Guns(d), g => Assert.Equal(Fits[Kind(w, g)], w.CargoOf(g).Amount(Kind(w, g))));
+        var below = Guns(d).Select(g => Below(d, g)).ToList();
+        Assert.Equal(7, below.Distinct().Count()); Assert.Equal(7, Tagged(d, "[Dzialko]").Count);
+        Assert.All(Guns(d), g => { var c = w.CargoOf(Below(d, g)); Assert.Contains("[Dzialko]", d.Name(Below(d, g))); Assert.Equal(70.0, c.Amount(Kind(w, g))); Assert.Single(c.Items); });      // only what the gun takes
+        Assert.Equal(2, Tagged(d, "[Ammo]").Count); Assert.Equal(3, Tagged(d, "[Czesci]").Count);
+        Assert.All(Tagged(d, "[Ammo]"), x => { Assert.Equal(3, w.CargoOf(x).Items.Count); Assert.All(Shells, k => Assert.Equal(50.0, w.CargoOf(x).Amount(k))); });
+        Assert.All(Tagged(d, "[Czesci]"), x => { Assert.Equal(9, w.CargoOf(x).Items.Count); Assert.All(Parts, p => Assert.Equal(double.Parse(p.Split('=')[1]), w.CargoOf(x).Amount(p.Split('=')[0]))); });
+        Assert.All(d.Boxes, x => Assert.True(new[] { "[Dzialko]", "[Ammo]", "[Czesci]" }.Count(t => d.Name(x).Contains(t)) < 2));
+        Assert.Contains("czesci 1287/1287", d.Panel); Assert.DoesNotContain("brak miejsca", d.Panel); Assert.DoesNotContain("brak dostawy", d.Panel);
+        // Shot away and used up: filled again.
+        var gun = d.Gatlings[1]; var box = w.CargoOf(Tagged(d, "[Czesci]")[0]);
+        w.CargoOf(gun).Items.Clear(); w.CargoOf(gun).Add("AmmoMagazine", "NATO_25x184mm", 5); box.Items.RemoveAll(i => i.Type.SubtypeId == "SteelPlate"); box.Add("Component", "SteelPlate", 35); w.Sec(30);
+        Assert.Equal(62.0, w.CargoOf(gun).Amount("NATO_25x184mm")); Assert.Equal(150.0, box.Amount("SteelPlate"));
+        // Recompile and odswiez: the same containers.
+        var names = d.Boxes.Select(d.Name).ToList(); d.Boot(); w.Sec(3); w.Tick("odswiez"); w.Sec(3); Assert.Equal(names, d.Boxes.Select(d.Name));
+    }
+
+    [Fact]
+    public void The_version_before_is_taken_over()
+    {
+        var w = new World(); var d = new Drone(w); var old = d.Boxes[1];
+        old.V["CustomName"] = "JFS.Small Cargo Container 2 [Ammo]"; old.V["CustomData"] = "moje\nZapas NATO_25x184mm=20\nZapas LargeCalibreAmmo=20\r\nZapas SteelPlate=600\nZapas Thrust=80";
+        d.Gens[1].V["CustomData"] = "Uran=12\nZapas Wlasny=inne\nLod=500"; d.Boxes[3].V["CustomData"] = "Lod=7\nZapas Wlasny=1";      // not written by the script there
+        d.Reactors[0].V["CustomData"] = "Uran=20"; d.Gens[0].V["CustomData"] = "Lod=500\nnotatka"; d.Gatlings[0].V["CustomData"] = "Zapas NATO_25x184mm=20";
+        d.Boxes[2].V["CustomName"] = "X Ignore"; d.Boxes[2].V["CustomData"] = "Zapas SteelPlate=1";
+        d.Boot(); w.Sec(3);
+        Assert.Equal("Uran=12\nZapas Wlasny=inne\nLod kg=2500", d.Gens[1].Get<string>("CustomData")); Assert.StartsWith("Lod=7\nZapas Wlasny=1", d.Boxes[3].Get<string>("CustomData"));
+        foreach (var b in d.All.Where(b => b != d.Boxes[2] && b != d.Gens[1] && b != d.Boxes[3] && b.V.ContainsKey("CustomData"))) Assert.DoesNotMatch(@"(?m)^(Uran|Lod|Zapas \w+)=", b.Get<string>("CustomData"));
+        Assert.StartsWith("moje\nAmunicja ", old.Get<string>("CustomData")); Assert.DoesNotContain("SteelPlate", old.Get<string>("CustomData")); Assert.Contains("[Ammo]", d.Name(old));
+        Assert.Equal("Uran kg=100", d.Reactors[0].Get<string>("CustomData")); Assert.Equal("notatka\nLod kg=2500", d.Gens[0].Get<string>("CustomData").Replace("\r", ""));
+        Assert.Equal("Amunicja NATO_25x184mm=1000", d.Gatlings[0].Get<string>("CustomData"));
+        Assert.Equal("Zapas SteelPlate=1", d.Boxes[2].Get<string>("CustomData")); Assert.Equal("JFS.X Ignore", d.Name(d.Boxes[2]));
+        Assert.Equal(2, Tagged(d, "[Ammo]").Count);
+    }
+
+    /// <summary>The version that carried 110 t of parts wrote its amounts into the blocks: the new ones replace them once, later changes of the player stay.</summary>
+    [Fact]
+    public void New_amounts_replace_those_of_the_version_before_once()
+    {
+        var w = new World(); var d = new Drone(w); d.Pb.V["CustomData"] = "Baza=1;2;3;100"; var x = Below(d, d.Gatlings[0]); var p = d.Boxes.First(b => !Guns(d).Any(g => Below(d, g) == b));
+        x.V["CustomName"] = "JFS.A [Dzialko]"; x.V["CustomData"] = "Amunicja NATO_25x184mm=50"; p.V["CustomName"] = "JFS.B [Czesci]"; p.V["CustomData"] = "Czesci SteelPlate=1000\nCzesci Thrust=140\nCzesci Wlasne=1";
+        d.Boot(); w.Sec(3);
+        Assert.Equal("Amunicja NATO_25x184mm=70", x.Get<string>("CustomData")); Assert.StartsWith("Czesci Wlasne=1\nCzesci SteelPlate=150\n", p.Get<string>("CustomData")); Assert.DoesNotContain("=1000", p.Get<string>("CustomData"));
+        Assert.Contains("Baza=1;2;3;100", d.Pb.Get<string>("CustomData")); Assert.Contains("Ilosci=4", d.Pb.Get<string>("CustomData"));
+        x.V["CustomData"] = "Amunicja NATO_25x184mm=50"; w.Tick("odswiez"); w.Sec(3); d.Boot(); w.Sec(3); Assert.Equal("Amunicja NATO_25x184mm=50", x.Get<string>("CustomData"));
+        Assert.Single(d.Pb.Get<string>("CustomData").Split('\n'), l => l.StartsWith("Ilosci="));
+    }
+
+    /// <summary>The amounts are read with spaces and any letter case, so the old lines go the same way; the line that counts the renewals too, or every odswiez would do it again.</summary>
+    [Fact]
+    public void Old_lines_go_however_they_are_written_and_only_those_of_the_block()
+    {
+        var w = new World(); var d = new Drone(w); d.Pb.V["CustomData"] = "Baza=1;2;3;100\n ilosci = 2"; var x = Below(d, d.Gatlings[0]); var p = d.Boxes.First(b => !Guns(d).Any(g => Below(d, g) == b));
+        p.V["CustomName"] = "JFS.B [Czesci]"; p.V["CustomData"] = "czesci SteelPlate = 1000\r\nCzesci NATO_25x184mm=5\nAmunicja SteelPlate=6\nnotatka";
+        string his = "Czesci SteelPlate=123\nZapas Thrust=4\nZapas LargeCalibreAmmo=12"; d.Gatlings[0].V["CustomData"] = his + "\nzapas NATO_25x184mm = 20";
+        d.Boot(); w.Sec(3);
+        Assert.StartsWith("Czesci NATO_25x184mm=5\nAmunicja SteelPlate=6\nnotatka\nCzesci SteelPlate=150\n", p.Get<string>("CustomData"));
+        Assert.Equal(his + "\nAmunicja NATO_25x184mm=1000", d.Gatlings[0].Get<string>("CustomData"));
+        Assert.Equal("Baza=1;2;3;100\nIlosci=4", d.Pb.Get<string>("CustomData"));
+        x.V["CustomData"] = "Amunicja NATO_25x184mm=7"; w.Tick("odswiez"); w.Sec(3); Assert.Equal("Amunicja NATO_25x184mm=7", x.Get<string>("CustomData"));
+    }
+
+    /// <summary>An empty battery that is on gives nothing: the charged one that is off is switched on.</summary>
+    [Fact]
+    public void In_the_port_a_charged_battery_goes_before_an_empty_one_that_is_on()
+    {
+        var w = new World(); var d = new Drone(w); var b = new Base(w, new Vector3D(1000, 0, 0));
+        foreach (var x in d.Batteries) x.V["CurrentStoredPower"] = 0f;
+        d.Batteries[1].V["CurrentStoredPower"] = 1.6f; d.SitIn(b.Port); d.Boot(); w.Sec(5);
+        d.Batteries[1].V["Enabled"] = false; w.Sec(3);
+        Assert.Equal(ChargeMode.Auto, d.Batteries[1].Get<ChargeMode>("ChargeMode")); Assert.True(d.Batteries[1].Get<bool>("Enabled"));
+        Assert.Single(d.Batteries, x => x.Get<ChargeMode>("ChargeMode") == ChargeMode.Auto);
+        // Another one that is on has power: the one he switched off stays off.
+        d.Batteries[0].V["CurrentStoredPower"] = 1f; d.Batteries[1].V["Enabled"] = false; w.Sec(3);
+        Assert.Equal(ChargeMode.Auto, d.Batteries[0].Get<ChargeMode>("ChargeMode")); Assert.False(d.Batteries[1].Get<bool>("Enabled"));
+    }
+
+    /// <summary>The battery remembered from before does not count at the arrival: the fullest of now.</summary>
+    [Fact]
+    public void At_the_arrival_the_fullest_battery_is_chosen_anew()
+    {
+        var w = new World(); var d = new Drone(w); var b = new Base(w, new Vector3D(1000, 0, 0));
+        d.Batteries[0].V["CurrentStoredPower"] = 3f; for (int i = 1; i < d.Batteries.Count; i++) d.Batteries[i].V["CurrentStoredPower"] = 2f;
+        d.SitIn(b.Port); d.Boot(); w.Sec(3); Assert.Equal(ChargeMode.Auto, d.Batteries[0].Get<ChargeMode>("ChargeMode"));
+        World.Lock(d.Con, null); w.Sec(3); Assert.NotEqual("Docked", d.State);
+        d.Batteries[0].V["CurrentStoredPower"] = 1.6f; for (int i = 1; i < d.Batteries.Count; i++) d.Batteries[i].V["CurrentStoredPower"] = 3f;
+        World.Lock(d.Con, b.Port); w.Sec(3); Assert.Equal("Docked", d.State);
+        Assert.Equal(ChargeMode.Recharge, d.Batteries[0].Get<ChargeMode>("ChargeMode")); Assert.Single(d.Batteries, x => x.Get<ChargeMode>("ChargeMode") == ChargeMode.Auto);
+    }
+
+    [Fact]
+    public void A_box_has_one_role_and_the_gun_above_it_goes_first()
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w); var x = Below(d, d.Gatlings[0]); var y = Below(d, d.Gatlings[1]);
+        x.V["CustomName"] = "JFS.Skrzynia [Ammo] 5"; y.V["CustomName"] = "JFS.Druga [czesci]";
+        d.SitIn(b.Port); d.Boot(); w.Sec(200);
+        foreach (var k in new[] { x, y }) { Assert.Single(w.CargoOf(k).Items); Assert.Equal(70.0, w.CargoOf(k).Amount("NATO_25x184mm")); }
+        Assert.Equal("JFS.Skrzynia 5 [Dzialko]", d.Name(x)); Assert.Equal("JFS.Druga [Dzialko]", d.Name(y));
+        Assert.Equal(2, Tagged(d, "[Ammo]").Count); Assert.Equal(3, Tagged(d, "[Czesci]").Count);
+        // The gun is lost: its box does not become a store for something else.
+        var ammo = Tagged(d, "[Ammo]"); w.Destroy(d.Gatlings[0]); foreach (var k in ammo) w.Destroy(k);
+        w.Tick("odswiez"); w.Sec(3); Assert.Equal("JFS.Skrzynia 5 [Dzialko]", d.Name(x));
+    }
+
+    [Fact]
+    public void Lines_and_tags_of_the_player_count_and_nothing_is_written_twice()
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w); var far = d.Boxes.Where(x => !Guns(d).Any(g => Below(d, g) == x)).Take(4).ToList();
+        foreach (var x in far) x.V["CustomName"] = "Moja [czesci]";
+        d.Pb.V["CustomData"] = "Ilosci=4";                                          // these lines are his, not of an older version
+        far[0].V["CustomData"] = "Czesci SteelPlate=50\nCzesci Thrust=0"; d.Gatlings[0].V["CustomData"] = "Amunicja NATO_25x184mm=8";
+        d.SitIn(b.Port); d.Boot(); w.Sec(200); d.Boot(); w.Sec(20);
+        Assert.Empty(Tagged(d, "[Czesci]"));                                        // four with the tag: no other one gets it
+        Assert.All(far, x => Assert.Equal(120.0, w.CargoOf(x).Amount("Construction")));
+        Assert.Equal(50.0, w.CargoOf(far[0]).Amount("SteelPlate")); Assert.Equal(0.0, w.CargoOf(far[0]).Amount("Thrust")); Assert.Equal(8.0, w.CargoOf(d.Gatlings[0]).Amount("NATO_25x184mm"));
+        Assert.Single(far[0].Get<string>("CustomData").Split('\n'), l => l.StartsWith("Czesci SteelPlate"));
+        Assert.Single(far[0].Get<string>("CustomData").Split('\n'), l => l.StartsWith("Czesci Motor"));
+    }
+
+    /// <summary>Without uranium the batteries are all the power there is. All on Recharge, the ship is dark the moment it leaves the port, and so is the script that would switch them back.</summary>
+    [Fact]
+    public void In_the_port_one_battery_always_gives_power()
+    {
+        var w = new World(); var d = new Drone(w); var b = new Base(w, new Vector3D(1000, 0, 0));
+        Func<P> auto = () => d.Batteries.Single(x => x.Get<ChargeMode>("ChargeMode") == ChargeMode.Auto);
+        for (int i = 0; i < d.Batteries.Count; i++) d.Batteries[i].V["CurrentStoredPower"] = i == 2 ? 1.5f : 0.3f;
+        d.SitIn(b.Port); d.Boot(); w.Sec(5); Assert.Same(d.Batteries[2], auto());        // the fullest
+        d.Batteries[0].V["CurrentStoredPower"] = 2.9f; w.Sec(5); Assert.Same(d.Batteries[2], auto());      // no change for little
+        d.Batteries[2].V["CurrentStoredPower"] = 1.4f; w.Sec(5); Assert.Same(d.Batteries[0], auto());      // the base draws it empty
+        d.Batteries[0].V["IsFunctional"] = false; w.Sec(5); Assert.Equal(ChargeMode.Auto, d.Batteries[2].Get<ChargeMode>("ChargeMode"));
+        d.Batteries[0].V["IsFunctional"] = true; w.Sec(3); Assert.Same(d.Batteries[0], auto());            // repaired, the fullest again: not two of them
+        // Whatever a player switches in the terminal: one that is on gives power.
+        auto().V["Enabled"] = false; w.Sec(3); Assert.True(auto().Get<bool>("Enabled"));
+        auto().V["ChargeMode"] = ChargeMode.Recharge; w.Sec(3); Assert.True(auto().Get<bool>("Enabled"));
+        foreach (var x in d.Batteries) x.V["Enabled"] = false; w.Sec(3); Assert.True(auto().Get<bool>("Enabled"));
+        World.Lock(d.Con, null); w.Sec(3);
+        Assert.All(d.Batteries, x => Assert.Equal(ChargeMode.Auto, x.Get<ChargeMode>("ChargeMode"))); Assert.All(d.IonThr, t => Assert.True(t.Get<bool>("Enabled")));
     }
 
     [Fact]
     public void Parts_only_from_containers_of_the_owner()
     {
         var w = new World(); var d = new Drone(w); var b = Rich(w); b.Store.V["OwnerId"] = 777L; d.SitIn(b.Port); d.Boot(); w.Sec(120);
-        Assert.Equal(0.0, Box(w, d).Amount("SteelPlate")); Assert.Equal(20.0, Box(w, d).Amount("LargeCalibreAmmo"));
-        Assert.Contains("czesci 0/1520 brak dostawy", d.Panel);
+        Assert.All(Tagged(d, "[Czesci]"), x => Assert.Empty(w.CargoOf(x).Items)); Assert.All(Tagged(d, "[Ammo]"), x => Assert.Equal(50.0, w.CargoOf(x).Amount("LargeCalibreAmmo")));
+        Assert.Contains("czesci 0/1287 brak dostawy", d.Panel);
     }
 
     [Fact]
     public void A_full_gun_does_not_hold_up_the_others()
     {
-        var w = new World(); var d = new Drone(w); var b = Rich(w); w.CargoOf(d.Gatlings[0]).Room = 7; d.SitIn(b.Port); d.Boot(); w.Sec(120);
-        Assert.Equal(7.0, w.CargoOf(d.Gatlings[0]).Amount("NATO_25x184mm")); Assert.Equal(600.0, Box(w, d).Amount("SteelPlate"));
+        var w = new World(); var d = new Drone(w); var b = Rich(w); w.CargoOf(d.Gatlings[0]).Room = 7; d.SitIn(b.Port); d.Boot(); w.Sec(200);
+        Assert.Equal(7.0, w.CargoOf(d.Gatlings[0]).Amount("NATO_25x184mm")); Assert.All(Tagged(d, "[Czesci]"), x => Assert.Equal(150.0, w.CargoOf(x).Amount("SteelPlate")));
+    }
+
+    [Fact]
+    public void A_gun_without_a_conveyor_way_does_not_hold_up_the_others()
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w); w.CargoOf(d.Gatlings[0]).Linked = false; d.SitIn(b.Port); d.Boot(); w.Sec(200);
+        Assert.Equal(5.0, w.CargoOf(d.Gatlings[0]).Amount("NATO_25x184mm"));
+        Assert.All(d.Gatlings.Skip(1), g => Assert.Equal(62.0, w.CargoOf(g).Amount("NATO_25x184mm")));
+        Assert.All(Tagged(d, "[Ammo]"), x => Assert.Equal(50.0, w.CargoOf(x).Amount("NATO_25x184mm")));
+        Assert.Contains("brak dostawy", d.Panel); Assert.DoesNotContain("w bazie", d.Panel);
+    }
+
+    [Fact]
+    public void A_gun_on_something_else_and_a_ship_with_few_boxes_do_not_throw()
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w); var gone = Below(d, d.Gatlings[0]);
+        foreach (var x in d.Boxes) if (x == gone || !Guns(d).Any(g => Below(d, g) == x)) w.Destroy(x);
+        d.SitIn(b.Port); d.Boot(); w.Sec(120); w.Tick("odswiez"); w.Sec(5);
+        Assert.Equal(6, Tagged(d, "[Dzialko]").Count(x => x != gone)); Assert.Empty(Tagged(d, "[Ammo]")); Assert.Equal(62.0, w.CargoOf(d.Gatlings[0]).Amount("NATO_25x184mm"));
     }
 }

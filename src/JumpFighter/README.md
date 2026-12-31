@@ -25,7 +25,7 @@ Baza potrzebuje `TrafficControl` w swoim PB, tego samego właściciela albo frak
 | `skaner` | włącza / wyłącza ekran skanera |
 | `odswiez` | szuka bloków od nowa, nazywa je i ustawia. Podaj po przebudowie |
 
-Z portu wylatujesz sam: odłącz connector. Silniki i żyroskopy, wyłączone w porcie, zapalą się same.
+Z portu wylatujesz sam: usiądź w fotelu, silniki i żyroskopy włączą się w ciągu 2 s, potem odłącz connector.
 
 ## Co robi sam
 
@@ -37,6 +37,8 @@ Z portu wylatujesz sam: odłącz connector. Silniki i żyroskopy, wyłączone w 
 **Dokowanie.** Leci na silnikach jonowych. Wodorowe dokłada, gdy z ładunkiem same jonowe są za słabe (`BoostAcc`). Po 5 nieudanych próbach albo awarii oddaje stery i pisze dlaczego. Odmawia:
 - w grawitacji powyżej około 0,05 g: tam dokuj ręcznie;
 - dalej niż 20 km od bazy (`DockMaxKm`): najpierw skocz bliżej.
+
+**Silniki w porcie.** Gdy ktoś siedzi w fotelu, silniki i żyroskopy są włączone i statek jest gotowy do odlotu. Gdy nikt nie siedzi, w porcie są wyłączone. Uwaga: w porcie na ruchomym statku klawisze ruchu pchają wtedy oba statki.
 
 Dolny connector jest dla Ciebie. Port złapany nim też liczy się jako port. Mały statek podpięty do któregoś connectora nie wyłącza silników.
 
@@ -70,16 +72,21 @@ Dolny connector jest dla Ciebie. Port złapany nim też liczy się jako port. Ma
 
 | Co | Dokąd | Ile | Linia w Custom Data tego bloku |
 |---|---|---|---|
-| prąd, wodór | baterie, zbiorniki | do pełna | - |
-| uran | każdy reaktor | 20 kg | `Uran=20` |
-| lód | każdy generator O2/H2 | 500 kg | `Lod=500` |
-| amunicja | każde działko | 20 sztuk albo tyle, ile wejdzie | `Zapas NATO_25x184mm=20` |
-| zapasowa amunicja | skrzynia `[Ammo]` | 20 sztuk każdego rodzaju | `Zapas LargeCalibreAmmo=20` |
-| części do naprawy | skrzynia `[Ammo]` | lista `Parts` w CONFIG, około 23 t | `Zapas SteelPlate=600` |
+| prąd, wodór | baterie (jedna zostaje na Auto, żeby statek po odpięciu miał prąd), zbiorniki | do pełna | - |
+| uran | każdy reaktor | 100 kg | `Uran kg=100` |
+| lód | każdy generator O2/H2 | 2500 kg | `Lod kg=2500` |
+| amunicja | każde działko | do pełna (przy ekwipunku 10x gatling 240 sztuk, assault i artyleria po 60) | `Amunicja NATO_25x184mm=1000` |
+| amunicja tego działka | skrzynia pod nim, `[Dzialko]` | 70 sztuk | `Amunicja NATO_25x184mm=70` |
+| zapasowa amunicja | 2 skrzynie `[Ammo]` | w każdej 50 sztuk każdego rodzaju | `Amunicja LargeCalibreAmmo=50` |
+| części do naprawy | 3 skrzynie `[Czesci]` | w każdej cała lista `Parts` z CONFIG, około 6 t | `Czesci SteelPlate=150` |
 
 - Skrypt sam dopisuje brakujące linie. Potem liczy się linia, nie CONFIG: zmień liczbę w bloku, 0 = nie bierz.
 - Części bierze tylko z kontenerów Twojego właściciela, nie sojusznika. Amunicję, uran i lód także z bazy sojusznika.
-- Panel PB pokazuje `Zapas: ... czesci 900/1520`, a przy kłopocie `brak dostawy` (baza tego nie ma albo nie ma drogi przenośnikami) lub `brak miejsca`.
+- **Skrzynie wybiera skrypt.** Pod działkiem: ta, na której działko stoi. `[Ammo]` i `[Czesci]`: wolne skrzynie najbliżej środka statku. Żeby wybrać inne, przenieś znacznik w nazwie i podaj `odswiez`. Znacznik na większej liczbie skrzyń też działa, na mniejszej skrypt dobierze brakujące (`AmmoBoxes`, `PartBoxes`). Każda skrzynia ma jedną rolę: spod działka skrypt zdejmuje `[Ammo]` i `[Czesci]`.
+- **Masa:** pełny zapas z lodem i amunicją w działkach to najwyżej 120 t, przy domyślnych ilościach i bez nadwyżek w skrzyniach (amunicja do 92 t, części 18 t), około 15% masy pustego statku. Przyspiesza i hamuje wtedy słabiej.
+- Ilości z poprzedniej wersji skrypt podmienia na nowe, raz. Zapamiętuje to linią `Ilosci=4` w Custom Data PB. Twoje późniejsze zmiany zostają. Towaru, który już leży w skrzyni, nie przekłada ani nie wyładowuje.
+- **Po aktualizacji z `Ilosci=3`:** jeśli skrzynie `[Dzialko]` były pełne, wyjmij z każdej ręcznie 30 magazynków (100 -> 70). Inaczej na pokładzie zostaje około 11 t ponad 120 t, a panel tej nadwyżki nie pokazuje.
+- Panel PB pokazuje `Zapas: ... czesci 900/1287`, a przy kłopocie `brak dostawy` (baza tego nie ma albo nie ma drogi przenośnikami) lub `brak miejsca`.
 - Dron spawacz przywozi własne komponenty z bazy. Zapas na statku jest dla Ciebie, do ręcznej naprawy w polu.
 - Skrzynia i działka muszą mieć połączenie przenośnikami z connectorem.
 
@@ -105,7 +112,9 @@ Gdy blok nie da się ustawić, panel PB to napisze.
 |---|---|
 | `[Dok]` | connector dla autopilota (bez znacznika: ten, który patrzy do tyłu) |
 | `[Skaner]` | panel skanera |
-| `[Ammo]` | skrzynia na zapas amunicji i części |
+| `[Dzialko]` | skrzynia pod działkiem, tylko jego amunicja |
+| `[Ammo]` | skrzynia na zapas amunicji każdego rodzaju |
+| `[Czesci]` | skrzynia na części do naprawy |
 | `Ignore` | skrypt nie rusza ustawień tego bloku (także HUD, zbiorniki, jump drive, AI). Wyjątek: silniki, żyroskopy, baterie i connectory skrypt mimo to włącza i używa |
 
 ## Do sprawdzenia w grze
@@ -114,6 +123,6 @@ Gdy blok nie da się ustawić, panel PB to napisze.
 2. `dok` z około 500 m w pustej przestrzeni, z ręką na `stop`. Potem `stop` w połowie drogi.
 3. Wylot z portu: silniki zapalają się od razu.
 4. Ucieczka: wysiądź obok statku, poczekaj 15 s (panel: `Ucieczka: gotowa`), wsiądź. AI Move musi zgasnąć. Z prawdziwym wrogiem dopiero potem.
-5. Port z pełnymi kontenerami: po około minucie w panelu pełne `amunicja` i `czesci`, w działkach są magazynki.
+5. Port z pełnymi kontenerami: po około 2 minutach w panelu pełne `amunicja` i `czesci`, w działkach są magazynki.
 6. Ostrzał neutralnych: kolega z neutralnej frakcji strzela seriami. Po kilku sekundach `WALKA: NEUTRALNI`, minutę po ostatnim trafieniu napis znika, a `Target neutrals` jest odznaczone.
 7. Skok dalej niż 20 km od bazy i powrót: laser rozłącza się i wraca.
