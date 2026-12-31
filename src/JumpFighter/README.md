@@ -40,7 +40,23 @@ Z portu wylatujesz sam: odłącz connector. Silniki i żyroskopy, wyłączone w 
 
 Dolny connector jest dla Ciebie. Port złapany nim też liczy się jako port. Mały statek podpięty do któregoś connectora nie wyłącza silników.
 
+**Neutralni, którzy strzelają.** Zwykle wieżyczki nie ruszają neutralnych. Gdy statek obrywa raz za razem, a wroga nie widać, skrypt włącza wieżyczkom `Target neutrals`:
+- Potrzebne są co najmniej dwa osobne uderzenia, najwyżej 20 s od siebie, i 5 s bez wroga. Jedna stłuczka nie wystarczy.
+- Trwa do 60 s po ostatnim trafieniu (`NeutralKeep`) i kończy się od razu po zadokowaniu. Kokpit pokazuje `WALKA: NEUTRALNI`, światła migają na czerwono.
+- W porcie się nie włącza. Bez pilota działa tak samo.
+- **Uwaga:** wieżyczki strzelają wtedy do **każdego** neutralnego w zasięgu. Skrypt nie wie, kto trafił. Tarcie o skałę dłuższe niż 2 s i szlifowanie własnego statku też wyglądają jak ostrzał. Wyłącznik: `NeutralOnHit = false`.
+- Napastnik spoza zasięgu wieżyczek (około 800 m) dalej jest bezkarny.
+
 **Drony bojowe.** Dopóki widać wroga, co 5 s wzywa drony (`AssaultDrone`). Antena rośnie wtedy do 5000 m, chyba że działa laser. **Każdy w tym zasięgu widzi statek**; `AutoCall = false` zostawia tylko komendę `drony`. Drony lecą w podane miejsce, nie eskortują i nie da się ich odwołać stąd.
+
+**Log wrogów.** Każdy wróg, którego widział skaner, ma linię GPS w Custom Data kokpitu, najnowszy na górze, najwyżej 20 (`FoeLog`):
+
+`GPS:Wrog duzy 987654242 31.12 14.05:-548806:-778271:-374492:#FFFF0000:`
+
+- Skopiuj całość i na karcie GPS kliknij "New from clipboard". `duzy` / `maly` to rozmiar statku, `osoba` to gracz, liczba to końcówka id, dalej data i czas serwera.
+- Ten sam wróg ma jedną linię z ostatnim miejscem, odświeżaną najwyżej co 15 s. Twoje własne linie zostają.
+- Wróg, którego widzi tylko AI Defensive, nie trafia do logu: ten blok nie podaje miejsca.
+- `Ignore` w nazwie kokpitu wyłącza log.
 
 **Naprawa.** Po 60 s bez wroga i bez trafienia stojący statek wzywa drona spawacza. Zniszczone bloki odbuduje, gdy masz projektor i listę z `tools/bplist.py` w Custom Data PB. Blueprint `_1` nie ma projektora.
 
@@ -49,13 +65,29 @@ Dolny connector jest dla Ciebie. Port złapany nim też liczy się jako port. Ma
 **Gaz i prąd.**
 - Generatory O2/H2 pracują, gdy H2 albo O2 spadnie poniżej 90% i jest lód.
 - Silnik wodorowy rusza poniżej 20% baterii, gdy reaktory nie wystarczają, i gaśnie powyżej 40%.
-- W porcie ładuje baterie i zbiorniki H2, bierze uran, lód i amunicję z kontenerów bazy. Ilości zmienisz w Custom Data bloków: `Uran=20`, `Lod=500`, `Zapas LargeCalibreAmmo=20`.
+
+**Uzupełnianie w porcie.** Samo, od razu po zadokowaniu, z kontenerów bazy. Jeden transfer na sekundę albo dwie:
+
+| Co | Dokąd | Ile | Linia w Custom Data tego bloku |
+|---|---|---|---|
+| prąd, wodór | baterie, zbiorniki | do pełna | - |
+| uran | każdy reaktor | 20 kg | `Uran=20` |
+| lód | każdy generator O2/H2 | 500 kg | `Lod=500` |
+| amunicja | każde działko | 20 sztuk albo tyle, ile wejdzie | `Zapas NATO_25x184mm=20` |
+| zapasowa amunicja | skrzynia `[Ammo]` | 20 sztuk każdego rodzaju | `Zapas LargeCalibreAmmo=20` |
+| części do naprawy | skrzynia `[Ammo]` | lista `Parts` w CONFIG, około 23 t | `Zapas SteelPlate=600` |
+
+- Skrypt sam dopisuje brakujące linie. Potem liczy się linia, nie CONFIG: zmień liczbę w bloku, 0 = nie bierz.
+- Części bierze tylko z kontenerów Twojego właściciela, nie sojusznika. Amunicję, uran i lód także z bazy sojusznika.
+- Panel PB pokazuje `Zapas: ... czesci 900/1520`, a przy kłopocie `brak dostawy` (baza tego nie ma albo nie ma drogi przenośnikami) lub `brak miejsca`.
+- Dron spawacz przywozi własne komponenty z bazy. Zapas na statku jest dla Ciebie, do ręcznej naprawy w polu.
+- Skrzynia i działka muszą mieć połączenie przenośnikami z connectorem.
 
 ## Co ustawia przy starcie i na `odswiez`
 
 - **AI Defensive:** flee trigger Always, tryb "away from target", 2500 m, uniki, bez neutralnych, AI Behavior włączone.
 - **AI Move:** omijanie kolizji, wyłączony do czasu ucieczki.
-- **Wieżyczki:** pełny zasięg, bez neutralnych. Artyleria i assault: statki i stacje. Gatlingi: małe statki, rakiety, ludzie.
+- **Wieżyczki:** pełny zasięg, bez neutralnych (wyjątek: ostrzał, wyżej). Artyleria i assault: statki i stacje. Gatlingi: małe statki, rakiety, ludzie.
 - **Czujnik:** cały kadłub i 1 m wokół. Kamery: raycast. Jump drive: ładowanie. Żyroskopy: 100%.
 - **Nazwy:** `JFS.Thruster Ion Front 1`, `JFS.Connector Back` i tak dalej. Własna nazwa, która zaczyna się od `JFS.`, zostaje.
 
@@ -73,7 +105,7 @@ Gdy blok nie da się ustawić, panel PB to napisze.
 |---|---|
 | `[Dok]` | connector dla autopilota (bez znacznika: ten, który patrzy do tyłu) |
 | `[Skaner]` | panel skanera |
-| `[Ammo]` | skrzynia na zapas amunicji |
+| `[Ammo]` | skrzynia na zapas amunicji i części |
 | `Ignore` | skrypt nie rusza ustawień tego bloku (także HUD, zbiorniki, jump drive, AI). Wyjątek: silniki, żyroskopy, baterie i connectory skrypt mimo to włącza i używa |
 
 ## Do sprawdzenia w grze
@@ -82,4 +114,6 @@ Gdy blok nie da się ustawić, panel PB to napisze.
 2. `dok` z około 500 m w pustej przestrzeni, z ręką na `stop`. Potem `stop` w połowie drogi.
 3. Wylot z portu: silniki zapalają się od razu.
 4. Ucieczka: wysiądź obok statku, poczekaj 15 s (panel: `Ucieczka: gotowa`), wsiądź. AI Move musi zgasnąć. Z prawdziwym wrogiem dopiero potem.
-5. Skok dalej niż 20 km od bazy i powrót: laser rozłącza się i wraca.
+5. Port z pełnymi kontenerami: po około minucie w panelu pełne `amunicja` i `czesci`, w działkach są magazynki.
+6. Ostrzał neutralnych: kolega z neutralnej frakcji strzela seriami. Po kilku sekundach `WALKA: NEUTRALNI`, minutę po ostatnim trafieniu napis znika, a `Target neutrals` jest odznaczone.
+7. Skok dalej niż 20 km od bazy i powrót: laser rozłącza się i wraca.

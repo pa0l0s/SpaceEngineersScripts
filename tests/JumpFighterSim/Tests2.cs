@@ -247,4 +247,287 @@ public class TestsReview
         double most = 0; r.Fly(30, () => most = Math.Max(most, w.Vel.Length()));
         Assert.True(most < 0.5, "v " + most + "\n" + d.Panel);
     }
+
+    static string[] Log(Drone d) { return d.Pit.Get<string>("CustomData").Split('\n'); }
+
+    [Fact]
+    public void Enemies_are_logged_as_gps_lines_in_the_cockpit()
+    {
+        var w = new World(); var d = new Drone(w); d.Sit();
+        d.Pit.V["CustomData"] = "moje\nGPS:Baza (ostatnio):-548806:-778271:-374492:#FFF1C875:\n";
+        d.Boot(); w.Sec(3); Assert.Equal(3, Log(d).Length);
+        d.Target(new Vector3D(700.4, -20, 30), 987654242); w.Sec(3);
+        var l = Log(d);
+        Assert.Equal("moje", l[0]); Assert.Equal("GPS:Baza (ostatnio):-548806:-778271:-374492:#FFF1C875:", l[1]);
+        // The expression of the game itself (Sandbox.Game.dll).
+        var m = System.Text.RegularExpressions.Regex.Match(l[2], @"^GPS:([^:]{0,32}):([\d\.-]*):([\d\.-]*):([\d\.-]*):(#[A-Fa-f0-9]{6}(?:[A-Fa-f0-9]{2})?):$");
+        Assert.True(m.Success, l[2]); Assert.StartsWith("Wrog duzy 987654242 ", m.Groups[1].Value);
+        Assert.Equal("700 -20 30", m.Groups[2].Value + " " + m.Groups[3].Value + " " + m.Groups[4].Value);
+        // It moves: the same line, not at once. Another one comes first.
+        d.Target(new Vector3D(900, 0, 0), 987654242); w.Sec(3); Assert.Contains(":700:", Log(d)[2]);
+        w.Sec(15); Assert.Contains(":900:0:0:", Log(d)[2]); Assert.Equal(4, Log(d).Length);
+        d.Target(new Vector3D(0, 800, 0), 11); w.Sec(17);
+        Assert.Contains("duzy 000000011 ", Log(d)[2]); Assert.Contains("duzy 987654242 ", Log(d)[3]); Assert.Equal(5, Log(d).Length);
+        // Recompile: no second line of the same one.
+        d.Boot(); w.Sec(3); Assert.Equal(5, Log(d).Length);
+    }
+
+    [Fact]
+    public void The_enemy_log_drops_the_oldest_and_leaves_an_ignored_cockpit_alone()
+    {
+        var w = new World(); var d = new Drone(w); d.Sit();
+        d.Pit.V["CustomData"] = string.Join("\n", Enumerable.Range(1, 20).Select(i => "GPS:Wrog maly " + i.ToString("000000000") + " 01.01 10.00:1:2:3:#FFFF0000:")) + "\nkoniec";
+        d.Boot(); d.Target(new Vector3D(700, 0, 0)); w.Sec(3);
+        var l = Log(d);
+        Assert.Equal(21, l.Length); Assert.Contains("duzy 000004242 ", l[0]); Assert.Contains("maly 000000019 ", l[19]); Assert.Equal("koniec", l[20]);
+
+        w = new World(); d = new Drone(w); d.Sit(); d.Pit.V["CustomName"] = "Fotel Ignore"; d.Pit.V["CustomData"] = "x";
+        d.Boot(); d.Target(new Vector3D(700, 0, 0)); w.Sec(3);
+        Assert.Equal("x", d.Pit.Get<string>("CustomData"));
+    }
+
+    static Drone Logs(World w, string data) { var d = new Drone(w); d.Sit(); d.Pit.V["CustomData"] = data; d.Boot(); return d; }
+
+    [Fact]
+    public void The_enemy_log_may_be_all_there_is_without_a_line_end()
+    {
+        var w = new World(); var d = Logs(w, ""); d.Target(new Vector3D(700, 0, 0), 11); w.Sec(3);
+        d.Pit.V["CustomData"] = Log(d)[0]; d.Boot(); w.Sec(3);
+        Assert.Single(Log(d)); Assert.Contains("duzy 000000011 ", Log(d)[0]);
+    }
+
+    [Fact]
+    public void Gps_lines_of_the_pilot_are_not_taken_for_the_log()
+    {
+        string mine = "GPS:Wrog duzy 000000011 baza:1:2:3:#FFF1C875:\nGPS:Wrog duzy 00011 baza:1:2:3:#FFF1C875:"
+            + "\nGPS:Wrog duzy 000000011 31.12 12.01:1:2:3:#FFF1C875:\nGPS:Wrog duzy 000000011 31.12 12.01: tu stal\nGPS:Wrog duzy 000000011 31.12 12.01:1:2:3:#FFFF0000: tu stal"
+            + "\nGPS:Wrog duzy 0000000110 31.12 12.01:1:2:3:#FFFF0000:";
+        for (int i = 0; i < 25; i++) mine += "\nGPS:Wrog baza " + i + ":1:2:3:#FFFF0000:";
+        var w = new World(); var d = Logs(w, mine); d.Target(new Vector3D(700, 0, 0), 11); w.Sec(3);
+        Assert.StartsWith(mine + "\nGPS:Wrog duzy 000000011 ", d.Pit.Get<string>("CustomData")); Assert.Equal(32, Log(d).Length);
+    }
+
+    [Fact]
+    public void Enemies_with_the_same_end_of_the_number_have_lines_of_their_own()
+    {
+        var w = new World(); var d = Logs(w, ""); d.Target(new Vector3D(700, 0, 0), 11); w.Sec(3); d.Target(new Vector3D(800, 0, 0), 100011); w.Sec(17);
+        Assert.Equal(2, Log(d).Count(x => x.StartsWith("GPS:Wrog duzy ")));
+    }
+
+    [Fact]
+    public void The_one_seen_last_comes_first()
+    {
+        var w = new World(); var d = Logs(w, ""); d.Target(new Vector3D(700, 0, 0), 11); w.Sec(3);
+        d.Target(new Vector3D(800, 0, 0), 22); w.Sec(4); d.Target(new Vector3D(700, 0, 0), 11); w.Sec(12);
+        Assert.Contains("000000011 ", Log(d)[0]); Assert.Contains("000000022 ", Log(d)[1]);
+    }
+}
+
+/// <summary>Neutrals that shoot, and what the ship takes in the port (2026-12-31).</summary>
+public class TestsNeutral
+{
+    static readonly Vector3D Bad = new Vector3D(600, 0, 0);
+    static void Blow(World w, P b) { var s = w.Slim(b); s.V["CurrentDamage"] = s.Get<float>("CurrentDamage") + 20f; }
+    static bool On(Drone d) { var all = d.Gatlings.Concat(d.BigGuns).Select(t => t.Get<bool>("TargetNeutrals")).Distinct().ToList(); Assert.Single(all); return all[0]; }
+    static Drone Start(World w) { var d = new Drone(w); d.Boot(); w.Sec(10); Assert.False(On(d)); return d; }
+    static void Volley(World w, Drone d, int n = 3, double every = 4) { for (int i = 0; i < n; i++) { Blow(w, d.Gyros[0]); w.Sec(every); } }
+
+    [Fact]
+    public void Hit_again_and_again_without_an_enemy_the_turrets_take_neutrals_for_a_minute()
+    {
+        var w = new World(); var d = Start(w);
+        Volley(w, d); Assert.True(On(d)); Assert.Contains("neutralni", d.Panel);
+        w.Sec(50); Assert.True(On(d));
+        w.Sec(12); Assert.False(On(d)); Assert.DoesNotContain("neutralni", d.Panel);
+    }
+
+    [Fact]
+    public void One_blow_is_not_enough_nor_two_far_apart()
+    {
+        var w = new World(); var d = Start(w);
+        foreach (var b in d.IonThr) Blow(w, b);
+        w.Sec(1); foreach (var b in d.H2Thr) Blow(w, b);      // the rest of the same crash
+        w.Sec(25); Assert.False(On(d));
+        Blow(w, d.Gyros[0]); w.Sec(5); Assert.False(On(d));
+    }
+
+    [Fact]
+    public void With_an_enemy_in_sight_the_hits_are_his()
+    {
+        var w = new World(); var d = Start(w);
+        d.Target(Bad); w.Sec(2); Volley(w, d, 5); Assert.False(On(d));
+        d.NoTarget(); w.Sec(40); Assert.False(On(d));
+        Volley(w, d); Assert.True(On(d));
+    }
+
+    [Fact]
+    public void Welding_elsewhere_hides_no_hit()
+    {
+        var w = new World(); var d = new Drone(w); w.Slim(d.Gear).V["CurrentDamage"] = 900f; d.Boot(); w.Sec(10);
+        for (int i = 0; i < 24; i++) { var s = w.Slim(d.Gear); s.V["CurrentDamage"] = s.Get<float>("CurrentDamage") - 36f; if (i % 6 == 0) Blow(w, d.Gyros[0]); w.Sec(0.5); }
+        Assert.True(On(d));
+    }
+
+    [Fact]
+    public void Not_in_the_port_and_docking_ends_it()
+    {
+        var w = new World(); var d = new Drone(w); var b = new Base(w, new Vector3D(1000, 0, 0));
+        d.SitIn(b.Port); d.Boot(); w.Sec(10);
+        Volley(w, d, 5); Assert.False(On(d));
+        w = new World(); d = new Drone(w); b = new Base(w, new Vector3D(1000, 0, 0)); d.Boot(); w.Sec(10);
+        Volley(w, d); Assert.True(On(d));
+        d.SitIn(b.Port); w.Sec(5); Assert.False(On(d));
+    }
+
+    [Fact]
+    public void Refresh_keeps_it_and_recompile_ends_it_and_an_ignored_turret_stays_out()
+    {
+        var w = new World(); var d = new Drone(w); d.Gatlings[3].V["CustomName"] = "Moja Ignore"; d.Gatlings[3].V["TargetNeutrals"] = false; d.Boot(); w.Sec(10);
+        Volley(w, d); Assert.True(d.Gatlings[0].Get<bool>("TargetNeutrals")); Assert.False(d.Gatlings[3].Get<bool>("TargetNeutrals"));
+        w.Tick("odswiez"); w.Sec(2); Assert.True(d.Gatlings[0].Get<bool>("TargetNeutrals"));
+        d.Boot(); w.Sec(3); Assert.False(d.Gatlings[0].Get<bool>("TargetNeutrals"));
+    }
+
+    [Fact]
+    public void A_turret_that_fails_does_not_leave_the_others_on_neutrals()
+    {
+        var w = new World(); var d = Start(w); var bad = d.Gatlings[1];
+        bad.F["set_TargetNeutrals"] = a => { throw new Exception("test"); };
+        Volley(w, d); Assert.True(d.Gatlings[0].Get<bool>("TargetNeutrals")); Assert.True(d.BigGuns[0].Get<bool>("TargetNeutrals"));
+        w.Sec(65); Assert.All(d.Gatlings.Concat(d.BigGuns).Where(t => t != bad), t => Assert.False(t.Get<bool>("TargetNeutrals")));
+        // What failed is tried again.
+        bad.F.Remove("set_TargetNeutrals"); Volley(w, d); Assert.True(On(d));
+        bad.F["set_TargetNeutrals"] = a => { throw new Exception("test"); }; w.Sec(65); Assert.True(bad.Get<bool>("TargetNeutrals"));
+        bad.F.Remove("set_TargetNeutrals"); w.Sec(2); Assert.False(On(d));
+    }
+
+    [Fact]
+    public void Leaving_the_port_does_not_bring_it_back()
+    {
+        var w = new World(); var d = new Drone(w); var b = new Base(w, new Vector3D(1000, 0, 0)); d.Boot(); w.Sec(10);
+        Volley(w, d); Assert.True(On(d));
+        d.SitIn(b.Port); w.Sec(5); Assert.False(On(d));
+        World.Lock(d.Con, null); w.Sec(5); Assert.False(On(d));
+        Blow(w, d.Gyros[0]); w.Sec(3); Assert.False(On(d));                      // the first of a new series
+    }
+
+    [Fact]
+    public void A_short_stop_in_the_port_ends_it_too()
+    {
+        var w = new World(); var d = new Drone(w); d.Sit(); var b = new Base(w, new Vector3D(1000, 0, 0)); d.Boot(); w.Sec(10);
+        for (int k = 0; k < 6; k++)                                              // at any moment between two looks
+        {
+            Volley(w, d); Assert.True(On(d));
+            for (int i = 0; i < k; i++) w.Tick();
+            d.SitIn(b.Port); w.Tick(); w.Sec(0.5); Assert.False(On(d));
+            World.Lock(d.Con, null); w.Sec(4); Assert.False(On(d)); w.Sec(25);
+        }
+    }
+
+    [Fact]
+    public void The_autopilot_ends_it_in_the_run_that_locks_the_port()
+    {
+        var w = new World(); var d = new Drone(w); var at = new Vector3D(-101.25, 0, 0); d.Pb.V["CustomData"] = "Baza=-101.25;0;0;100";
+        var r = new Radio(w, d, new Base(w, at)); w.Pos = new Vector3D(110, 0, 0); d.Boot(); w.Sec(2);
+        w.Tick("dok"); bool before = false; bool? after = null;
+        // Hit on and on until the port has it; nobody aboard: in the port the next run comes seconds later.
+        r.Fly(400, () =>
+        {
+            if (after.HasValue) return;
+            if (d.State != "Docked") { before = On(d); d.Set("_neutT", d.F<double>("_time")); }
+            else { after = On(d); World.Lock(d.Con, null); }
+        });
+        Assert.True(before); Assert.True(after.HasValue, d.State + d.Panel); Assert.False(after.Value); Assert.False(On(d));
+    }
+
+    [Fact]
+    public void Damage_from_the_end_of_the_stay_is_no_hit_in_flight()
+    {
+        for (int k = 0; k < 6; k++)
+        {
+            var w = new World(); var d = new Drone(w); d.Sit(); var b = new Base(w, new Vector3D(1000, 0, 0)); d.SitIn(b.Port); d.Boot(); w.Sec(10);
+            for (int i = 0; i < k; i++) w.Tick();
+            Blow(w, d.Gyros[0]); w.Sec(0.5); World.Lock(d.Con, null); w.Sec(5);
+            Blow(w, d.Gyros[0]); w.Sec(3); Assert.False(On(d));
+        }
+    }
+
+    [Fact]
+    public void A_hit_by_an_enemy_or_in_the_port_does_not_begin_a_series()
+    {
+        var w = new World(); var d = Start(w);
+        d.Target(Bad); w.Sec(2); Blow(w, d.Gyros[0]); w.Sec(1); d.NoTarget(); w.Sec(8);
+        Blow(w, d.Gyros[0]); w.Sec(3); Assert.False(On(d));
+        w = new World(); d = Start(w);
+        Blow(w, d.Gyros[0]); w.Sec(1); d.Target(Bad); w.Sec(2); d.NoTarget(); w.Sec(8);      // an enemy between the two
+        Blow(w, d.Gyros[0]); w.Sec(3); Assert.False(On(d));
+        w = new World(); d = new Drone(w); var b = new Base(w, new Vector3D(1000, 0, 0)); d.SitIn(b.Port); d.Boot(); w.Sec(10);
+        Blow(w, d.Gyros[0]); w.Sec(2); World.Lock(d.Con, null); w.Sec(4); Blow(w, d.Gyros[0]); w.Sec(3); Assert.False(On(d));
+    }
+
+    [Fact]
+    public void A_gun_without_a_conveyor_way_does_not_hold_up_the_others()
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w); w.CargoOf(d.Gatlings[0]).Linked = false; d.SitIn(b.Port); d.Boot(); w.Sec(120);
+        Assert.Equal(5.0, w.CargoOf(d.Gatlings[0]).Amount("NATO_25x184mm"));
+        Assert.All(d.Gatlings.Skip(1), g => Assert.Equal(20.0, w.CargoOf(g).Amount("NATO_25x184mm")));
+        Assert.Equal(20.0, Box(w, d).Amount("NATO_25x184mm"));
+        Assert.Contains("brak dostawy", d.Panel); Assert.DoesNotContain("w bazie", d.Panel);
+    }
+
+    static readonly string[] Shells = { "LargeCalibreAmmo", "MediumCalibreAmmo", "NATO_25x184mm" };
+    static readonly string[] Parts = { "SteelPlate=600", "Construction=400", "InteriorPlate=100", "MetalGrid=100", "LargeTube=40", "SmallTube=100", "Motor=40", "Computer=60", "Thrust=80" };
+
+    static Base Rich(World w)
+    {
+        var b = new Base(w, new Vector3D(1000, 0, 0));
+        b.Stock.Add("Ingot", "Uranium", 1000); b.Stock.Add("Ore", "Ice", 100000);
+        foreach (string k in Shells) b.Stock.Add("AmmoMagazine", k, 1000);
+        foreach (string p in Parts) b.Stock.Add("Component", p.Split('=')[0], 5000);
+        return b;
+    }
+    static Cargo Box(World w, Drone d) { return w.CargoOf(d.Boxes.Single(x => d.Name(x).Contains("[Ammo]"))); }
+
+    [Fact]
+    public void Port_fills_the_guns_and_the_box_with_magazines_and_parts()
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w); d.SitIn(b.Port); d.Boot(); w.Sec(120);
+        Assert.All(d.Gatlings, g => Assert.Equal(20.0, w.CargoOf(g).Amount("NATO_25x184mm")));
+        // A gun of the simulator holds 1 m3: ten shells of the artillery (0.1 m3 each), and full is enough.
+        Assert.All(d.BigGuns, g => Assert.Equal(w.CargoOf(g).Amount("LargeCalibreAmmo") > 0 ? 10.0 : 20.0, w.CargoOf(g).Items.Sum(x => (double)x.Amount)));
+        Assert.DoesNotContain("brak miejsca", d.Panel);
+        var box = Box(w, d);
+        Assert.All(Shells, k => Assert.Equal(20.0, box.Amount(k)));
+        Assert.All(Parts, p => Assert.Equal(double.Parse(p.Split('=')[1]), box.Amount(p.Split('=')[0])));
+        Assert.Contains("czesci 1520/1520", d.Panel);
+        // Shot away and used up: filled again.
+        w.CargoOf(d.Gatlings[1]).Items.Clear(); w.CargoOf(d.Gatlings[1]).Add("AmmoMagazine", "NATO_25x184mm", 5); box.Items.RemoveAll(i => i.Type.SubtypeId == "SteelPlate"); box.Add("Component", "SteelPlate", 350); w.Sec(30);
+        Assert.Equal(20.0, w.CargoOf(d.Gatlings[1]).Amount("NATO_25x184mm")); Assert.Equal(600.0, box.Amount("SteelPlate"));
+    }
+
+    [Fact]
+    public void Lines_of_the_player_count_and_nothing_is_written_twice()
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w);
+        d.Boxes[0].V["CustomName"] = "Skrzynia [Ammo]"; d.Boxes[0].V["CustomData"] = "Zapas SteelPlate=50\nZapas Thrust=0"; d.Gatlings[0].V["CustomData"] = "Zapas NATO_25x184mm=8";
+        d.SitIn(b.Port); d.Boot(); w.Sec(120); d.Boot(); w.Sec(20);
+        Assert.Equal(50.0, w.CargoOf(d.Boxes[0]).Amount("SteelPlate")); Assert.Equal(0.0, w.CargoOf(d.Boxes[0]).Amount("Thrust")); Assert.Equal(8.0, w.CargoOf(d.Gatlings[0]).Amount("NATO_25x184mm"));
+        Assert.Single(d.Boxes[0].Get<string>("CustomData").Split('\n'), l => l.StartsWith("Zapas SteelPlate"));
+        Assert.Single(d.Boxes[0].Get<string>("CustomData").Split('\n'), l => l.StartsWith("Zapas Motor"));
+    }
+
+    [Fact]
+    public void Parts_only_from_containers_of_the_owner()
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w); b.Store.V["OwnerId"] = 777L; d.SitIn(b.Port); d.Boot(); w.Sec(120);
+        Assert.Equal(0.0, Box(w, d).Amount("SteelPlate")); Assert.Equal(20.0, Box(w, d).Amount("LargeCalibreAmmo"));
+        Assert.Contains("czesci 0/1520 brak dostawy", d.Panel);
+    }
+
+    [Fact]
+    public void A_full_gun_does_not_hold_up_the_others()
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w); w.CargoOf(d.Gatlings[0]).Room = 7; d.SitIn(b.Port); d.Boot(); w.Sec(120);
+        Assert.Equal(7.0, w.CargoOf(d.Gatlings[0]).Amount("NATO_25x184mm")); Assert.Equal(600.0, Box(w, d).Amount("SteelPlate"));
+    }
 }
