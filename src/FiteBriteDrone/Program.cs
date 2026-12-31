@@ -26,7 +26,8 @@ namespace ScriptingClass
         // With modules: she calls the welder drone when she is damaged and stands still, and keeps a laser link to the base, with the radio short meanwhile.
         // While somebody is seated the screens of the cockpit show flight, power, gas and repairs with icons.
         // The scanner shows on the transparent LCD who is around, for whoever is seated; the base hears of every enemy it sees.
-        // In the port it takes uranium, ice and spare magazines from the containers of the base, up to the amounts in the Custom Data of the blocks they go into; magazines she has not got it orders from her assembler.
+        // In the port it takes uranium, ice and spare magazines from the containers of the base, up to the amounts in the Custom Data of the blocks they go into;
+        // what magazines it lacks it tells her flight control already on the way home (ZAPAS), which has them made.
         // Commands: atak, wroc (dock), stop, auto, odswiez (looks for new blocks), laser (gives the laser link back, and again: takes it), skaner (the picture off, on).
         // =====================================================================
 
@@ -170,6 +171,7 @@ namespace ScriptingClass
             // HelpHear is not added here: Service.cs does it, and twice would answer the drone twice.
             _dpOther = NetHear;
             _netOn += LaserHear;
+            _netOn += m => { if (m.Kind == "ZAPAS" && !m.All) _cant = m.Get("brak"); };
             _gsQuiet = true;                   // the range of the antennas is set by Radio() alone, with Stealth and without
             Find();
             // Nothing saved by this block, in flight: nobody knows who is aboard.
@@ -619,6 +621,7 @@ namespace ScriptingClass
                 if (_st != St.Doomed) Disarm();        // whoever armed it
                 Power();
                 Supply();
+                Ask();
                 Tell();
             }
             // In every run: the game wipes what the last one wrote.
@@ -1005,19 +1008,16 @@ namespace ScriptingClass
             public IMyTerminalBlock Block; public IMyInventory Inv; public MyItemType Type; public string Key; public int Kind;
             public double Aim, Have, T;        // T: not asked for before that
             public bool None, Full;            // the base had none; there was no room
-            public int Try;                    // ammunition: the next number to look for its blueprint under
-            public MyDefinitionId Print; public bool Known, Asked;     // the blueprint; an assembler has it to do
-            public double Sent;                // ordered in this port and not come aboard yet
             public bool Low { get { return Aim - Have >= (Kind == 2 ? 1 : Math.Max(0.001, Aim * 0.05)); } }     // what burns all the time is not taken by the crumb
         }
         readonly List<Want> _wants = new List<Want>();
-        readonly List<IMyTerminalBlock> _store = new List<IMyTerminalBlock>();      // of the base in whose port it stands: what it takes from, containers and assemblers
-        readonly List<IMyAssembler> _asm = new List<IMyAssembler>();      // her assemblers
-        readonly List<MyProductionItem> _queue = new List<MyProductionItem>();
+        readonly List<IMyCargoContainer> _store = new List<IMyCargoContainer>();      // of the base in whose port it stands
         static readonly string[] Goods = { "uran", "lod", "amunicja" };
         long _storeOf;                         // the port they were looked for from
         bool _storeOld;                        // something was not in them: look again
-        double _storeT, _aimT;
+        double _storeT, _aimT, _askT;
+        bool _asked; long _askTo;              // a list of what is short stands in the base; whom it went to
+        string _cant = "";                     // the kinds the base has said she cannot make
 
         // Who is to be filled with what, and the lines that are missing. When the blocks were looked for.
         void Wants()
@@ -1089,8 +1089,8 @@ namespace ScriptingClass
             long port = _st == St.Docked ? Mate() : 0;
             if (port != _storeOf)
             {
-                _storeOf = port; _store.Clear(); _storeOld = true; _storeT = 0; _aimT = 0;
-                foreach (var w in _wants) { w.T = w.Sent = w.Try = 0; w.None = w.Full = false; }
+                _storeOf = port; _store.Clear(); _storeOld = true; _storeT = 0; _aimT = 0; _cant = "";
+                foreach (var w in _wants) { w.T = 0; w.None = w.Full = false; }
             }
             if (port == 0) return;
             if (_time >= _aimT) Aims();
@@ -1105,21 +1105,19 @@ namespace ScriptingClass
             if (next != null) Take(next);
         }
 
-        // From the first container of the base, or output of an assembler, that has it and a conveyor way here. Never from her other blocks, nor from another ship in her ports.
+        // From the first container of the base that has it and a conveyor way here. Never from her other blocks, nor from another ship in her ports.
         void Take(Want w)
         {
             if (_storeOld && _time >= _storeT)
             {
                 _storeOld = false; _storeT = _time + SupplySec;
                 var port = _con.OtherConnector;
-                Func<IMyTerminalBlock, bool> hers = c => c.IsSameConstructAs(port) && !c.CustomName.Contains(IgnoreTag);
-                GridTerminalSystem.GetBlocksOfType(_asm, hers);
-                GridTerminalSystem.GetBlocksOfType(_store, c => (c is IMyCargoContainer || c is IMyAssembler) && hers(c));
+                GridTerminalSystem.GetBlocksOfType(_store, c => c.IsSameConstructAs(port) && !c.CustomName.Contains(IgnoreTag));
             }
             for (int i = 0; i < _store.Count; i++)
             {
                 if (_store[i].Closed) continue;
-                var from = _store[i].GetInventory(_store[i].InventoryCount - 1);       // the last one: of an assembler the output, where the game leaves what it made
+                var from = _store[i].GetInventory();
                 var it = from.FindItem(w.Type);
                 if (!it.HasValue || !from.CanTransferItemTo(w.Inv, w.Type)) continue;
                 double had = w.Have, n = Math.Min(w.Aim - had, (double)it.Value.Amount);
@@ -1127,49 +1125,35 @@ namespace ScriptingClass
                 // The answer of the game does not say whether anything fitted.
                 w.Have = (double)w.Inv.GetItemAmount(w.Type);
                 w.None = false; w.Full = w.Have <= had;
-                w.Sent = Math.Max(0, w.Sent - w.Have + had);
+                if (w.Kind == 2) _askT = 0;    // told at once: she would have made again what has just left her stores
                 // A generator at work is short again at once: what is filled rests, and what is not goes behind the others.
                 w.T = _time + (w.Full || !w.Low ? SupplySec : 0);
                 return;
             }
             _storeOld = true;
-            bool more = w.Kind == 2 && Ask(w);
-            foreach (var x in _wants) if (x.Type == w.Type) { x.None = true; x.T = _time + (more ? 0 : SupplySec); }
+            foreach (var x in _wants) if (x.Type == w.Type) { x.None = true; x.T = _time + SupplySec; }
         }
 
-        const int PrintMax = 300;              // the numbers in the names of the blueprints of ammunition end at 230
-
-        // The base has none of this ammunition: an assembler of hers is to make what is short. true = the blueprint is still looked for, go on in the next run.
-        // The API does not say which blueprint makes a thing. The names of the game: LargeCalibreAmmo is Position0120_LargeCalibreAmmo, some end in Magazine, some have no number.
-        bool Ask(Want w)
+        // Once a second, after Supply(): what spare magazines must lie in the base for this ship, on the way home and in the port. Flight control there
+        // has the rest made. The whole list every time; she forgets it 60 s after the last one. Nobody waits for an answer: it does not end the radio silence.
+        void Ask()
         {
-            w.Asked = false;
-            if (_asm.Count == 0) return false;
-            string k = w.Type.SubtypeId;
-            for (int end = w.Try + 20; !w.Known && w.Try < end; w.Try++)
+            bool on = _st == St.Home || _st == St.Dock || _st == St.Docked;
+            if (on ? _time < _askT : !_asked) return;
+            _askT = _time + SupplySec;
+            string t = "";
+            if (on) foreach (var w in _wants)
             {
-                if (w.Try > PrintMax) return false;
-                for (int n = 0; !w.Known && n < 3; n++)
-                    if (MyDefinitionId.TryParse("MyObjectBuilder_BlueprintDefinition/" + (w.Try > 0 ? "Position" + w.Try.ToString("0000") + "_" : "") + (n == 0 ? k : n == 1 ? k + "Magazine" : k.Replace("_Mag", "Magazine")), out w.Print))
-                        w.Known = _asm.Exists(a => a.CanUseBlueprint(w.Print));
+                double n = w.Kind == 2 && Ok(w.Block) ? Math.Floor(w.Aim - (double)w.Inv.GetItemAmount(w.Type)) : 0;
+                if (n > 0) t += (t.Length > 0 ? "," : "") + "AmmoMagazine/" + w.Type.SubtypeId + ":" + n.ToString("0", NetAny);
             }
-            if (!w.Known) return true;
-            double has = 0;
-            IMyAssembler by = null;
-            foreach (var a in _asm)
-            {
-                if (a.Closed || a.Mode != MyAssemblerMode.Assembly) continue;
-                a.GetQueue(_queue);
-                foreach (var q in _queue) if (q.BlueprintId == w.Print) has += (double)q.Amount;
-                has += (double)a.OutputInventory.GetItemAmount(w.Type);
-                // One that works in a loop would make it for ever.
-                if (by == null && a.IsWorking && !a.Repeating && a.CanUseBlueprint(w.Print) && a.OutputInventory.CanTransferItemTo(w.Inv, w.Type)) by = a;
-            }
-            // What was ordered and went elsewhere is not ordered again in this port: a full assembler puts its goods into any container, another ship may take them, and the base would work for nothing without end.
-            double miss = Math.Floor(w.Aim - w.Have - Math.Max(has, w.Sent));
-            if (by != null && miss > 0) { by.AddQueueItem(w.Print, (MyFixedPoint)miss); w.Sent += miss; has += miss; }
-            w.Asked = has > 0;
-            return false;
+            // Nothing short any more, or it flies off: the list that stands is taken back, once, where it was sent.
+            if (t.Length == 0 && !_asked) return;
+            _asked = t.Length > 0;
+            // The port and the laser are of the same block of hers. One that is gone or out of reach: to everybody.
+            if (_asked) _askTo = _dpHome != 0 ? _dpHome : _llPeer;
+            t = "lista=" + t + ";";
+            if (_askTo == 0 || !NetSend(_askTo, "ZAPAS", t)) { _askTo = 0; NetSend(0, "ZAPAS", t); }
         }
 
         // For the panel, in the port: how much of what it is to have it has.
@@ -1181,7 +1165,7 @@ namespace ScriptingClass
                 double aim = 0, have = 0;
                 bool none = false, full = false, asked = false;
                 foreach (var w in _wants)
-                    if (w.Kind == k && w.Aim > 0 && Ok(w.Block)) { aim += w.Aim; have += Math.Min(w.Aim, w.Have); full |= w.Full; if (w.None) { if (w.Asked) asked = true; else none = true; } }
+                    if (w.Kind == k && w.Aim > 0 && Ok(w.Block)) { aim += w.Aim; have += Math.Min(w.Aim, w.Have); full |= w.Full; if (w.None) { if (k == 2 && !_cant.Contains(w.Type.SubtypeId)) asked = true; else none = true; } }
                 if (aim > 0) t += (t.Length > 0 ? ", " : "") + Goods[k] + " " + Math.Round(have) + "/" + Math.Round(aim) + (asked ? " zlecono" + (none ? ", reszty brak w bazie" : "") : none ? " brak w bazie" : full ? " brak miejsca" : "");
             }
             return t;
