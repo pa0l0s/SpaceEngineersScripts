@@ -12,6 +12,16 @@ namespace ScriptingClass
         public static bool TestClearance { get { return DockCheckClearance; } }
         public static bool TestRepairAsk { get { return RepairAsk; } }
         public const double TestHelpEvery = HelpEvery;
+        public const double TestStockKeep = StockKeep, TestStockEvery = StockEvery, TestStockSaySec = StockSaySec, TestStockMost = StockMost;
+        public static bool TestStockOn { get { return StockOn; } }
+
+        public const double TestCpuMs = CpuMs, TestIdleSec = IdleSec;
+        public const int TestCpuSkipMax = CpuSkipMax;
+        /// <summary>The last run did its work: it was not left out for the load or because nothing goes on.</summary>
+        public bool TestWorked { get { return _fullT == _time; } }
+        public bool TestBusy { get { return _busy; } }
+        public double TestClock { get { return _time; } }
+        public double TestNetClock { get { return _netT; } }
 
         public int TestDocks { get { return _docks.Count; } }
         /// <summary>How many senders of warnings the script still remembers, to count their second word once.</summary>

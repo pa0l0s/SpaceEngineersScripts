@@ -44,6 +44,13 @@ namespace ScriptingClass
         const int LostKeep = 4;                // that many of the last lost drones are shown
         const double LostShowSec = 3600;       // s a lost drone stays on the screen
         const double LostSameSec = 10;         // s: the drone says it twice; the same sender within this time counts once
+        const double CpuMs = 0.15;             // ms that one run may take on the average. After a dear run the next ones are left out until the average
+                                               // is back under it: the script answers later, and the server does not switch the block off for its load.
+                                               // A line CpuMs=0.3 in Custom Data of this block goes before it; 0 = no limit. What the server allows
+                                               // only its admin knows, the game does not tell a script
+        const int CpuSkipMax = 12;             // runs left out in a row at most, however dear the one before was
+        const double IdleSec = 1;              // s between two runs that work while nothing goes on (nobody docks, no repair, no laser link, no order
+                                               // of a ship); a message wakes the script at once. 0 = it works in every run
         // ----------------------
 
         IMyShipController _pit;
@@ -54,7 +61,12 @@ namespace ScriptingClass
         readonly List<IMyTerminalBlock> _tmp = new List<IMyTerminalBlock>();
         readonly StringBuilder _hb = new StringBuilder();
         double _time, _lookT = -1e9;
-        int _run, _phase;
+        int _phase;
+        // The load: _cpuDebt is what the runs took above CpuMs and the runs left out have not paid back yet.
+        double _cpuMs = CpuMs, _cpuDebt, _cpuAvg, _cpuTop, _cpuOut, _lag, _fullT = -1e9;
+        int _cpuRuns;
+        bool _busy = true;
+        string _echo = "";
         double _holdT = -1e9;
         readonly HashSet<long> _ids = new HashSet<long>();
         bool _idsSet;
@@ -67,6 +79,7 @@ namespace ScriptingClass
             Runtime.UpdateFrequency = UpdateFrequency.Update10;
             _nhQuiet = false;   // set here only so that the game's compiler does not warn that nothing sets it
             if (LaserBase) { _netOn += LaserHear; _llBase = true; }
+            if (StockOn) _netOn += StockHear;
             Refresh();
             if (DronePort || DockPort) DroneRadio();
         }
@@ -91,6 +104,8 @@ namespace ScriptingClass
         void Refresh()
         {
             _lookT = _time; _pit = null;
+            double ms;
+            _cpuMs = NetNum(Setting("CpuMs", ""), out ms) && ms >= 0 ? ms : CpuMs;
             string ch = Setting("DockChannel", DockChannel);
             if (ch != _dkCh)
             {
@@ -173,23 +188,37 @@ namespace ScriptingClass
 
         public void Main(string arg, UpdateType u)
         {
-            _run++;
-            _time += Runtime.TimeSinceLastRun.TotalSeconds;
-            if ((arg ?? "").Trim().ToLowerInvariant() == "refresh" || _time - _lookT > RefreshSec && _fxAt < 0) { Refresh(); if (DronePort || DockPort) DroneRadio(); }
-            if (_run % 50 == 0) _phase++;
+            double dt = Runtime.TimeSinceLastRun.TotalSeconds, last = Runtime.LastRunTimeMs;
+            _time += dt;
+            // The first run tells what the compiling took.
+            if (++_cpuRuns > 2) { _cpuAvg += (last - _cpuAvg) * 0.02; if (last > _cpuTop) _cpuTop = last; }
+            _cpuDebt = Math.Min(Math.Max(0, _cpuDebt + last - _cpuMs), _cpuMs * CpuSkipMax);
+            // Left out: the load is paid back first; or nothing goes on and nobody has said anything. A command always runs.
+            bool skip = (arg ?? "").Trim().Length == 0 && (_cpuDebt > 0 || !_busy && _time - _fullT < IdleSec && !Mail());
+            _cpuOut += ((skip ? 1 : 0) - _cpuOut) * 0.02;
+            if (skip) { _lag += dt; Echo(_echo); return; }
+            double lag = _lag;
+            _lag = 0; _fullT = _time;
+            if (FixOn) _netT += lag;                // Service.cs runs the clock of Net.cs by the time of one run
+            bool look = (arg ?? "").Trim().ToLowerInvariant() == "refresh" || _time - _lookT > RefreshSec && _fxAt < 0;
+            if (look) { Refresh(); if (DronePort || DockPort) DroneRadio(); }
+            _phase = (int)(_time / 8);
             _near = DroneStays();
             // The ship script on this grid (StartShip) must not turn the ship now.
             if (_near && _time - _holdT >= 1) { _holdT = _time; IGC.SendBroadcastMessage(HoldChannel, true, TransmissionDistance.CurrentConstruct); }
             if (DronePort || DockPort) DockTick();
             ServiceTick();                          // src/Modules/Service.cs
             // Without repairs nobody else reads the messages and runs the clock of Net.cs: the laser needs both.
-            if (!FixOn && LaserBase) { FixMail(); NetTick(Runtime.TimeSinceLastRun.TotalSeconds); }
+            if (!FixOn && (LaserBase || StockOn)) { FixMail(); NetTick(dt + lag); }
             if (LaserBase) LaserTick(_pit != null && !_pit.Closed ? (Vector3D)_pit.GetShipVelocities().LinearVelocity : Vector3D.Zero);
             string t = "KONTROLA LOTOW";
             if (DockPort || DronePort) t += "\nKanal: " + _dkCh + (_dkCh != DockChannel ? " (Custom Data)" : " (ze skryptu)");
-            if (DronePort || DockPort) { string d = DockText(); if (d.Length > 0) t += "\n" + d; AtcTick(); }
+            // One dear thing in a run: looking for blocks, drawing the screens, counting the stock.
+            if (DronePort || DockPort) { string d = DockText(); if (d.Length > 0) t += "\n" + d; if (!look) AtcTick(); }
+            if (!look && _atcDraw != _time) StockTick(_time);     // src/Modules/Stock.cs
             string fix = FixText(); if (fix.Length > 0) t += "\n" + fix;
             if (LaserBase && _llAnt.Count > 0) t += "\n" + LaserText();
+            string st = StockText(); if (st.Length > 0) t += "\n" + st;
             if (LostChannel.Length > 0) { LostTick(); string lo = LostText(); if (lo.Length > 0) t += "\n" + lo; }
             if (PbScreen && t != _shown && Me.SurfaceCount > 0)
             {
@@ -198,8 +227,16 @@ namespace ScriptingClass
                 s.ContentType = ContentType.TEXT_AND_IMAGE;
                 s.WriteText(t);
             }
-            Echo(t + "\nRuntime " + Runtime.LastRunTimeMs.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount);
+            _busy = _near || _fxJob != null || _fxAlt != null || _fxWho != 0 || _fxList.Count > 0 || _llPeer != 0 || _skWish.Count > 0;
+            _echo = t + "\nCPU: srednio " + _cpuAvg.ToString("0.00") + " ms na cykl, limit " + (_cpuMs > 0 ? _cpuMs.ToString("0.00") : "brak") + ", szczyt " + _cpuTop.ToString("0.00")
+                + " ms, pominiete " + (_cpuOut * 100).ToString("0") + " % cykli" + (_busy ? "" : ", czuwanie")
+                + "\nRuntime " + last.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount;
+            Echo(_echo);
         }
+
+        // Somebody has said something that waits to be read.
+        bool Mail() { return IGC.UnicastListener.HasPendingMessage || Pends(_dkIn) || Pends(_drIn) || Pends(_fxIn) || Pends(_netIn) || Pends(_lostIn); }
+        static bool Pends(IMyBroadcastListener l) { return l != null && l.HasPendingMessage; }
 
         // =====================================================================
         // Ports for other ships: welder drones (src/WelderDrone, on DroneChannel) and any other ones

@@ -23,6 +23,15 @@ Przy starcie i co 30 s skrypt sam znajduje connectory, anteny, anteny laserowe i
 - **Statek, który się obraca** (StartShip): gdy ktoś dokuje, skrypt mówi to StartShip i ten przestaje obracać statek.
 - **Stacja** daje zgodę od razu. **Statek** daje ją tylko ze sprawnym kokpitem na siatce connectora, gdy nikt nie steruje i nie leci blok AI.
 
+## Obciążenie serwera
+
+Serwery z limiterem skryptów wyłączają blok programowalny, który średnio liczy za długo (komunikat "has overheated due to excessive usage"). Skrypt pilnuje tego sam:
+
+- **Limit `CpuMs`** (domyślnie 0.15 ms na cykl): po drogim cyklu następne są pomijane, aż średnia wróci pod limit. Skrypt odpowiada wtedy statkom rzadziej, ale działa dalej. Po jednym bardzo drogim cyklu pomija najwyżej 12 kolejnych (2 s).
+- **Czuwanie:** gdy nic się nie dzieje (nikt nie dokuje, nie ma naprawy, łącza laserowego ani zamówienia statku), skrypt pracuje raz na sekundę zamiast 6 razy. Wiadomość radiowa budzi go od razu. W czuwaniu przegląd uszkodzeń dużej bazy trwa dłużej (15 bloków na sekundę).
+- **Zmiana limitu:** linia `CpuMs=0.3` w Custom Data tego bloku (czytana co 30 s albo po komendzie `refresh`); `CpuMs=0` wyłącza limit. Progu serwera gra nie podaje skryptowi, zna go admin.
+- **Odczyt:** w konsoli bloku jest linia `CPU: srednio ... ms na cykl, limit ..., szczyt ... ms, pominiete ... % cykli`. Jeśli serwer nadal wyłącza blok, zmniejsz `CpuMs`.
+
 ## Porty dronów spawających
 
 Nic nie ustawiasz: baza sama daje każdemu dronowi z `src/WelderDrone` jego własny connector i mówi mu, gdzie on jest.
@@ -84,6 +93,18 @@ Dron stawia od nowa bloki, których już nie ma, także pancerz. Potrzebuje proj
 - Blok zdjęty celowo też wróci. Po przebudowie statku zrób nowy blueprint i nową listę albo ustaw `Rebuild = false`.
 - Projektora i PB dron nie odbuduje, gdy zginą: bez nich nie ma projekcji ani skryptu. Osobnych gridów na rotorach i tłokach też nie.
 - Po Recompile w trakcie spawania pancerza jedna płyta może zostać niedospawana, bo gra nie mówi, czy pancerz jest gotowy.
+
+## Zapas dla statków
+
+W grze jeszcze nie sprawdzone, tylko w symulatorze.
+
+Statek albo dron może przez radio powiedzieć bazie, ile amunicji albo części chce zabrać (wiadomość `ZAPAS`, opis w `docs/net-protocol.md`). Może to zrobić już w drodze powrotnej, więc towar czeka, gdy zadokuje.
+
+- Baza liczy, ile ma w kontenerach, na wyjściach montowni i w kolejkach. Kontener bez przenośnika do portu się nie liczy. Jeden statek dostanie najwyżej `StockMost` (5000) sztuk jednego rodzaju. Zleca montowni tylko to, czego brakuje, i tylko raz.
+- Gotowy towar przekłada z montowni do kontenera.
+- Montownia z `Ignore` w nazwie, w pętli, w trybie współpracy albo rozbiórki i Survival Kit nie dostaje zleceń.
+- Na ekranie PB: `ZAPAS dla statkow: LargeCalibreAmmo 30/100 +70 w kolejce`. `nie zrobie` znaczy, że żadna montownia nie zna receptury. `montownie nie biora zlecen` znaczy, że te, które ją znają, są wyłączone, w pętli albo w trybie współpracy.
+- `StockOn = false` w CONFIG wyłącza to.
 
 ## Porty dla innych statków
 

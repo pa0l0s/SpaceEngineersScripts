@@ -81,6 +81,7 @@
     <Compile Include="..\Modules\Lane.cs" />
     <Compile Include="..\Modules\Service.cs" />
     <Compile Include="..\Modules\LaserLink.cs" />
+    <Compile Include="..\Modules\Stock.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

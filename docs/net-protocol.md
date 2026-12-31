@@ -57,6 +57,27 @@ Dla koparek. Nadaje baza (`src/StartShipBase`), sama z siebie, co 30 s. Sprawdzo
 - Nadawcę (`Item1`) zapamiętaj, gdy koparka obsługuje więcej niż jedną bazę. Pozycji bazy w wiadomości nie ma.
 - Przykład: `prog=0.3;lista=Cobalt:0.12,Ice:0.25,Iron:0.84,Platinum:11.36`
 
+## Zapas: co statek zabierze z bazy
+
+Statek mówi bazie, ile amunicji albo części chce z niej zabrać, także w drodze powrotnej. Montownie bazy robią to, czego brakuje. Strona bazy: `src/Modules/Stock.cs` w `src/TrafficControl`.
+
+| Kto | Rodzaj | Treść | Kiedy |
+|---|---|---|---|
+| statek do bazy | `ZAPAS` | `lista` = `typ:ile,typ:ile,...` | co 10 s, dopóki czegoś potrzebuje |
+| baza do statku | `ZAPAS` | `brak` = `typ,typ,...` | najwyżej co 10 s i tylko wtedy, gdy czegoś nigdy nie zrobi: żadna montownia bazy nie zna receptury. Montownia wyłączona albo w pętli to stan przejściowy, o nim baza nie pisze. Statek może to pominąć |
+
+- **`typ`** to końcówka `TypeId`, ukośnik i `SubtypeId`: `AmmoMagazine/LargeCalibreAmmo`, `Component/SteelPlate`. Baza czyta też pełną nazwę (`MyObjectBuilder_AmmoMagazine/LargeCalibreAmmo`, czyli `MyItemType.ToString()`). Sam `SubtypeId` bez ukośnika oznacza część (`Component`).
+- **`ile`** to liczba sztuk, które mają leżeć w bazie do zabrania dla tego statku, najwyżej 5000 jednego rodzaju (`StockMost` w CONFIG bazy). To nie jest "dorób tyle": powtórzona wiadomość niczego nie zleca drugi raz.
+- **Rachunek bazy:** suma życzeń wszystkich statków, minus zapas w kontenerach bazy i na wyjściach montowni (tylko tych, z których przenośnik prowadzi do któregoś portu), minus to, co już stoi w kolejkach montowni (czyjekolwiek zlecenie). Zleca tylko różnicę.
+- **Nowa lista zastępuje starą** tego samego nadawcy. `lista=;` kasuje życzenie. Bez powtórki życzenie gaśnie po 60 s (`StockKeep`); to, co już jest w kolejce, zostaje.
+- **Adres:** do PB bazy, gdy statek go zna (nadawca odpowiedzi `.port` albo baza łącza laserowego). Wiadomość do wszystkich też działa, ale wtedy zleca każda baza w zasięgu.
+- **Montownie:** baza pomija te z `Ignore` w nazwie, pracujące w pętli, w trybie współpracy, w trybie rozbiórki, wyłączone i Survival Kit. Zlecenie dostaje ta z najkrótszą kolejką.
+- **Receptury:** API nie mówi, która receptura robi daną rzecz. Baza próbuje nazw gry: `SteelPlate`, `ConstructionComponent`, `..._Magazine`, a dla amunicji także `Position0001_` do `Position0300_` przed nazwą.
+- **Wyjście montowni:** baza przekłada zamówione rodzaje z wyjścia montowni do swoich kontenerów, żeby statek znalazł je w jednym miejscu.
+- O braku sztabek baza nie wie: zlecenie wtedy po prostu czeka w kolejce.
+
+W grze jeszcze nie sprawdzone, tylko w symulatorze (`tests/TrafficSim/Tests5.cs`).
+
 ## Łącze laserowe
 
 Rodzaje `LASER` i `WROG`: `docs/laser-protocol.md`.
