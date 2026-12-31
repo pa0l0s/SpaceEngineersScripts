@@ -184,7 +184,7 @@ Gdy w drodze albo w walce straci ciąg w jedną stronę, nie wraca i nie wybucha
 
 Po 5 nieudanych podejściach pisze `nie moge zadokowac, zabierz mnie` i czeka obok.
 
-W porcie: silniki jonowe i żyroskopy wyłączone, baterie się ładują. Po ręcznym odpięciu skrypt włącza je sam. Statek nie odlatuje, dopóki nie zobaczy wroga (tryb automatyczny, stan `STOI`).
+W porcie: silniki jonowe i żyroskopy wyłączone, baterie się ładują (tryb Recharge). Najpełniejsza bateria zostaje na Auto, żeby statek miał prąd w chwili odpięcia także bez uranu. Po ręcznym odpięciu skrypt włącza je sam. Statek nie odlatuje, dopóki nie zobaczy wroga (tryb automatyczny, stan `STOI`).
 
 **Ręczne dokowanie do dowolnego connectora** (także cudzego statku) działa tak samo: silniki jonowe i żyroskopy gasną, baterie idą na `Recharge`, łącze laserowe wraca do bazy. Jeśli port nie daje prądu, statek żyje tylko z reaktorów.
 

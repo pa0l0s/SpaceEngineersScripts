@@ -1333,9 +1333,13 @@ namespace ScriptingClass
             Save();
         }
 
+        // In the port the fullest battery stays on Auto: with all on Recharge and no uranium the ship
+        // would be dark the moment it is unlocked, and this script with it, so nothing would switch them back.
         void Charging()
         {
-            for (int i = 0; i < _bats.Count; i++) if (Ok(_bats[i])) _bats[i].ChargeMode = _st == St.Docked ? ChargeMode.Recharge : ChargeMode.Auto;
+            IMyBatteryBlock k = null;
+            foreach (var b in _bats) if (Ok(b) && b.Enabled && (k == null || b.CurrentStoredPower > k.CurrentStoredPower)) k = b;
+            foreach (var b in _bats) if (Ok(b)) b.ChargeMode = _st == St.Docked && b != k ? ChargeMode.Recharge : ChargeMode.Auto;
         }
 
         // Overrides off. on: the drone flies or hangs in space; otherwise it is parked in the port,

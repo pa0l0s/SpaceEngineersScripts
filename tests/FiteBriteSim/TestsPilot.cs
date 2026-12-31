@@ -835,6 +835,20 @@ public class TestsPilot
     }
 
     [Fact]
+    public void InThePort_TheFullestBatteryStaysOnAuto()
+    {
+        Base b; var w = new World(); var d = InPort(w, out b);
+        var c = w.Add<IMyBatteryBlock>("Full Battery", "Position", new Vector3I(0, 1, 2), "MaxStoredPower", 3f, "CurrentStoredPower", 3f);
+        d.Charge(0.5);
+        w.Tick("odswiez"); d.Run(2);
+        Assert.Equal("Docked", d.State);
+        Assert.Equal(ChargeMode.Auto, c.Get<ChargeMode>("ChargeMode"));
+        int auto = 0;
+        foreach (var x in d.Batteries) if (x.Get<ChargeMode>("ChargeMode") == ChargeMode.Auto) auto++;
+        Assert.Equal(0, auto);
+    }
+
+    [Fact]
     public void Odswiez_InThePort_NewBlocksArePutToRest()
     {
         Base b; var w = new World(); var d = InPort(w, out b);
