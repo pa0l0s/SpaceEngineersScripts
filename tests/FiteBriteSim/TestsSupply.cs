@@ -287,7 +287,7 @@ public class TestsSupply
         r.D.Run(60);
         Assert.Equal(sent, r.Sent);
         Assert.InRange(r.Looked - looked, 5, 5 * 7);             // five kinds, each every 10 s
-        Assert.InRange(r.W.Searches() - searches, 1, 7);
+        Assert.InRange(r.W.Searches() - searches, 2, 2 * 7);      // containers and assemblers, at most every 10 s
         // It comes to the base, in a container that was not there: found.
         r.W.GiveCargo(r.W.Add<IMyCargoContainer>("New", "CubeGrid", r.B.Grid.O, "Position", new Vector3I(3, 3, 3)), 100)[0].Add("Ingot", "Uranium", 100);
         r.D.Run(40);
@@ -510,5 +510,259 @@ public class TestsSupply
         r.D.Run(0.5);
         Assert.NotEqual(inPort, r.D.F<double>("_mass"));
         Assert.Equal(r.W.BaseMass + 30000, r.D.F<double>("_mass"), 0);
+    }
+
+    // ---- the assembler of the base
+
+    // The blueprints of Kinds as Content/Data/Blueprints.sbc names them.
+    static readonly string[] Prints = { "Position0120_LargeCalibreAmmo", "Position0110_MediumCalibreAmmo", "Position0080_NATO_25x184mmMagazine", "Position0075_AntiPersonnelTurretMagazine" };
+
+    static P Asm(Rig r, object grid = null, params string[] makes)
+    {
+        var a = r.W.Add<IMyAssembler>("Assembler", "CubeGrid", grid ?? r.B.Grid.O, "Position", new Vector3I(1, 1, 1));
+        a.V["Makes"] = new HashSet<string>(makes.Length > 0 ? makes : Prints);
+        return a;
+    }
+
+    static double Queued(Rig r, P asm, string print) { return r.W.Queue(asm).Where(q => q.Key.SubtypeName == print).Sum(q => q.Value); }
+
+    // Everything but ammunition is in the base.
+    static Rig NoAmmo() { var r = new Rig(true, false); r.B.Stock.Add("Ingot", "Uranium", 1000); r.B.Stock.Add("Ore", "Ice", 100000); return r; }
+
+    [Fact]
+    public void NoAmmoInBase_OrdersTheMissingAmount()
+    {
+        var r = NoAmmo(); var a = Asm(r);
+        r.W.CargoOf(r.Box[1]).Add(MyItemType.MakeAmmo("LargeCalibreAmmo"), 7);
+        int was = 0;
+        r.D.Boot(); r.D.Run(100, i => { int now = a.Count("AddQueueItem"); Assert.InRange(now - was, 0, 1); was = now; });
+        Assert.Equal(13, Queued(r, a, Prints[0]));
+        for (int i = 1; i < 4; i++) Assert.Equal(20, Queued(r, a, Prints[i]));
+        Assert.Equal(4, r.W.Queue(a).Count);
+    }
+
+    [Fact]
+    public void Blueprint_WithoutANumber_IsFoundToo()
+    {
+        var r = NoAmmo(); var a = Asm(r, null, "LargeCalibreAmmo", "NATO_25x184mmMagazine");
+        r.D.Boot(); r.D.Run(60);
+        Assert.Equal(20, Queued(r, a, "LargeCalibreAmmo"));
+        Assert.Equal(20, Queued(r, a, "NATO_25x184mmMagazine"));
+    }
+
+    [Fact]
+    public void AmmoInBase_NoOrder()
+    {
+        var r = new Rig(); var a = Asm(r);
+        r.D.Boot(); r.D.Run(100);
+        Assert.Empty(r.W.Queue(a));
+        Assert.Equal(20, r.Ammo(1, "LargeCalibreAmmo"));
+    }
+
+    [Fact]
+    public void OrderStands_NoSecondOrder()
+    {
+        var r = NoAmmo(); var a = Asm(r);
+        r.D.Boot(); r.D.Run(400);
+        for (int i = 0; i < 4; i++) Assert.Equal(20, Queued(r, a, Prints[i]));
+        Assert.Equal(4, a.Count("AddQueueItem"));
+    }
+
+    // Finished, and gone where the ship does not get at it (a turret, a container without a way): not made again and again.
+    [Fact]
+    public void MadeButNeverArrived_NotOrderedForEver()
+    {
+        var r = NoAmmo(); var a = Asm(r);
+        r.D.Boot(); r.D.Run(60, i => r.W.Queue(a).Clear());
+        r.D.Run(300, i => r.W.Queue(a).Clear());
+        Assert.Equal(4, a.Count("AddQueueItem"));
+        Assert.Contains("amunicja 0/80 brak w bazie", r.Line);
+    }
+
+    // It does not come to a container: the game leaves it in the output of the assembler.
+    [Fact]
+    public void MadeAndStillInTheAssembler_Counts()
+    {
+        var r = NoAmmo(); var a = Asm(r);
+        var made = r.W.CargoOf(a, 1);
+        made.Add(MyItemType.MakeAmmo("LargeCalibreAmmo"), 15);
+        r.D.Boot(); r.D.Run(100);
+        Assert.Equal(15, r.Ammo(1, "LargeCalibreAmmo"));
+        Assert.Equal(0, made.Amount("LargeCalibreAmmo"));
+        Assert.Equal(5, Queued(r, a, Prints[0]));
+    }
+
+    [Fact]
+    public void MadePieceByPiece_IsTakenFromTheAssembler_NothingOrderedTwice()
+    {
+        var r = NoAmmo(); var a = Asm(r);
+        var made = r.W.CargoOf(a, 1); var q = r.W.Queue(a);
+        r.D.Boot();
+        r.D.Run(400, i =>
+        {
+            if (i % 12 != 0 || q.Count == 0) return;             // one piece in two seconds
+            int kind = Array.IndexOf(Prints, q[0].Key.SubtypeName);
+            made.Add(MyItemType.MakeAmmo(Kinds[kind]), 1);
+            if (q[0].Value > 1) q[0] = new KeyValuePair<VRage.Game.MyDefinitionId, double>(q[0].Key, q[0].Value - 1); else q.RemoveAt(0);
+        });
+        foreach (string k in Kinds) Assert.Equal(20, r.Ammo(1, k));
+        Assert.Empty(q); Assert.Empty(made.Items);
+        Assert.Equal(4, a.Count("AddQueueItem"));
+        Assert.EndsWith("amunicja 80/80", r.Line);
+    }
+
+    [Fact]
+    public void TheInputOfAnAssembler_IsNotTaken()
+    {
+        var r = new Rig(true, false); var a = Asm(r);
+        var input = r.W.CargoOf(a, 0);
+        input.Add("Ingot", "Uranium", 100); input.Add("Ore", "Ice", 1000);
+        r.D.Boot(); r.D.Run(60);
+        Assert.Equal(100, input.Amount("Uranium")); Assert.Equal(1000, input.Amount("Ice"));
+        Assert.Contains("uran 0/40 brak w bazie", r.Line);
+    }
+
+    [Theory]
+    [InlineData("Ignore")]
+    [InlineData("another ship")]
+    public void TheOutputOfAnotherAssembler_IsNotTaken(string how)
+    {
+        var r = NoAmmo();
+        var a = Asm(r, how == "Ignore" ? null : r.W.NewGrid("Other", () => MatrixD.CreateTranslation(new Vector3D(1000, 200, 0))).O);
+        if (how == "Ignore") a.V["CustomName"] = "Assembler Ignore";
+        r.W.CargoOf(a, 1).Add(MyItemType.MakeAmmo("LargeCalibreAmmo"), 15);
+        r.D.Boot(); r.D.Run(60);
+        Assert.Equal(0, r.Ammo(1, "LargeCalibreAmmo"));
+    }
+
+    [Fact]
+    public void PartlyQueued_OrdersOnlyTheDifference()
+    {
+        var r = NoAmmo(); var a = Asm(r); var second = Asm(r);
+        VRage.Game.MyDefinitionId id;
+        Assert.True(VRage.Game.MyDefinitionId.TryParse("MyObjectBuilder_BlueprintDefinition/" + Prints[0], out id));
+        r.W.Queue(second).Add(new KeyValuePair<VRage.Game.MyDefinitionId, double>(id, 8));
+        r.D.Boot(); r.D.Run(100);
+        Assert.Equal(20, Queued(r, a, Prints[0]) + Queued(r, second, Prints[0]));
+        Assert.Equal(8, Queued(r, second, Prints[0]));
+    }
+
+    [Fact]
+    public void AssemblerCannotMake_NoOrder_BrakWBazie()
+    {
+        var r = NoAmmo(); var a = Asm(r, null, "SteelPlate");
+        r.D.Boot(); r.D.Run(200);
+        Assert.Empty(r.W.Queue(a));
+        Assert.Contains("amunicja 0/80 brak w bazie", r.Line);
+        Assert.DoesNotContain("zlecono", r.Line);
+        int asked = a.Count("CanUseBlueprint");
+        r.D.Run(60);
+        Assert.Equal(asked, a.Count("CanUseBlueprint"));         // the names are tried once
+    }
+
+    [Theory]
+    [InlineData("off")]
+    [InlineData("disassembly")]
+    [InlineData("loop")]
+    [InlineData("broken")]
+    [InlineData("Ignore")]
+    [InlineData("no conveyor")]
+    public void AssemblerOff_Or_Disassembly_NoOrder(string how)
+    {
+        var r = NoAmmo(); var a = Asm(r);
+        if (how == "off") a.V["Enabled"] = false;
+        else if (how == "disassembly") a.V["Mode"] = MyAssemblerMode.Disassembly;
+        else if (how == "loop") a.V["Repeating"] = true;
+        else if (how == "broken") a.V["IsFunctional"] = false;
+        else if (how == "Ignore") a.V["CustomName"] = "Assembler Ignore";
+        else r.W.CargoOf(a, 1).Linked = false;
+        r.D.Boot(); r.D.Run(100);
+        Assert.Empty(r.W.Queue(a));
+        Assert.Contains("amunicja 0/80 brak w bazie", r.Line);
+        if (how != "off") return;
+        a.V["Enabled"] = true; r.D.Run(60);                      // switched on later
+        Assert.Equal(20, Queued(r, a, Prints[0]));
+    }
+
+    [Fact]
+    public void AssemblerOfAnotherDockedShip_NotUsed()
+    {
+        var r = NoAmmo();
+        var grid = r.W.NewGrid("Other", () => MatrixD.CreateTranslation(new Vector3D(1000, 200, 0)));
+        var other = Asm(r, grid.O); var own = Asm(r, r.W.Grid.O);
+        r.D.Boot(); r.D.Run(100);
+        Assert.Empty(r.W.Queue(other)); Assert.Empty(r.W.Queue(own));
+        Assert.Contains("brak w bazie", r.Line);
+    }
+
+    [Fact]
+    public void NotDocked_NoOrder()
+    {
+        var r = new Rig(false, false); var a = Asm(r);
+        r.D.Boot(); r.D.Run(100);
+        Assert.Empty(r.W.Queue(a));
+        Assert.Equal(0, a.Count("CanUseBlueprint"));
+    }
+
+    [Fact]
+    public void Target0_NoOrder()
+    {
+        var r = NoAmmo(); var a = Asm(r);
+        r.Box[1].V["CustomData"] = "Zapas LargeCalibreAmmo=0";
+        r.D.Boot(); r.D.Run(100);
+        Assert.Equal(0, Queued(r, a, Prints[0]));
+        Assert.Equal(20, Queued(r, a, Prints[1]));
+    }
+
+    [Fact]
+    public void UraniumAndIce_NeverOrdered()
+    {
+        var r = new Rig(true, false); r.AllZero(r.Reac[0], r.Reac[1], r.Gen);
+        var a = Asm(r, null, "Uranium", "Ice", "UraniumMagazine", "IceMagazine");
+        r.D.Boot(); r.D.Run(100);
+        Assert.Empty(r.W.Queue(a));
+        Assert.Equal(0, a.Count("CanUseBlueprint"));
+    }
+
+    [Fact]
+    public void MadeItemsArrive_AreTaken()
+    {
+        var r = NoAmmo(); var a = Asm(r);
+        r.D.Boot(); r.D.Run(100);
+        r.W.Queue(a).Clear();
+        foreach (string k in Kinds) r.B.Stock.Add(MyItemType.MakeAmmo(k), 20);
+        r.D.Run(60);
+        foreach (string k in Kinds) Assert.Equal(20, r.Ammo(1, k));
+        Assert.Empty(r.W.Queue(a));
+        Assert.EndsWith("amunicja 80/80", r.Line);
+        // Used up in the same port: ordered anew.
+        r.W.CargoOf(r.Box[1]).Add(MyItemType.MakeAmmo("LargeCalibreAmmo"), -12);
+        r.D.Run(60);
+        Assert.Equal(12, Queued(r, a, Prints[0]));
+    }
+
+    [Fact]
+    public void Panel_Zlecono()
+    {
+        var r = NoAmmo(); var a = Asm(r);
+        r.D.Boot(); r.D.Run(100);
+        Assert.EndsWith("amunicja 0/80 zlecono", r.Line);
+        // Only a part of it can be made here.
+        var r2 = NoAmmo(); Asm(r2, null, Prints[0]);
+        r2.D.Boot(); r2.D.Run(100);
+        Assert.EndsWith("amunicja 0/80 zlecono, reszty brak w bazie", r2.Line);
+    }
+
+    [Fact]
+    public void Terminal_ShowsTheChannel()
+    {
+        var r = new Rig();
+        r.D.Boot(); r.D.Run(2);
+        Assert.Contains("\nKanal: PaoloDock\n", r.W.Echo(r.D.Pb));
+        r.D.Pb.V["CustomData"] = "Baza=1000;0;0;100\nDockChannel=Paolo";
+        r.W.Tick("odswiez"); r.D.Run(4);
+        Assert.Contains("\nKanal: Paolo\n", r.W.Echo(r.D.Pb));
+        r.D.Boot(r.D.Storage); r.D.Run(4);
+        Assert.Contains("\nKanal: Paolo\n", r.W.Echo(r.D.Pb));
     }
 }

@@ -26,7 +26,7 @@ namespace ScriptingClass
         // With modules: she calls the welder drone when she is damaged and stands still, and keeps a laser link to the base, with the radio short meanwhile.
         // While somebody is seated the screens of the cockpit show flight, power, gas and repairs with icons.
         // The scanner shows on the transparent LCD who is around, for whoever is seated; the base hears of every enemy it sees.
-        // In the port it takes uranium, ice and spare magazines from the containers of the base, up to the amounts in the Custom Data of the blocks they go into.
+        // In the port it takes uranium, ice and spare magazines from the containers of the base, up to the amounts in the Custom Data of the blocks they go into; magazines she has not got it orders from her assembler.
         // Commands: atak, wroc (dock), stop, auto, odswiez (looks for new blocks), laser (gives the laser link back, and again: takes it), skaner (the picture off, on).
         // =====================================================================
 
@@ -622,7 +622,7 @@ namespace ScriptingClass
                 Tell();
             }
             // In every run: the game wipes what the last one wrote.
-            if (tick) _echo = _panel + "\nCzas " + Runtime.LastRunTimeMs.ToString("0.00") + " ms, instr. " + Runtime.CurrentInstructionCount;
+            if (tick) _echo = _panel + "\nKanal: " + _dpCh + "\nCzas " + Runtime.LastRunTimeMs.ToString("0.00") + " ms, instr. " + Runtime.CurrentInstructionCount;
             Echo(_echo);
             // Close to the port the place of a moving port must not be old.
             // At rest slowly, but not with a drone at work (it gets a frame every 0.3 s), nor while a way to a damaged block is looked for, nor free in space
@@ -1005,10 +1005,15 @@ namespace ScriptingClass
             public IMyTerminalBlock Block; public IMyInventory Inv; public MyItemType Type; public string Key; public int Kind;
             public double Aim, Have, T;        // T: not asked for before that
             public bool None, Full;            // the base had none; there was no room
+            public int Try;                    // ammunition: the next number to look for its blueprint under
+            public MyDefinitionId Print; public bool Known, Asked;     // the blueprint; an assembler has it to do
+            public double Sent;                // ordered in this port and not come aboard yet
             public bool Low { get { return Aim - Have >= (Kind == 2 ? 1 : Math.Max(0.001, Aim * 0.05)); } }     // what burns all the time is not taken by the crumb
         }
         readonly List<Want> _wants = new List<Want>();
-        readonly List<IMyCargoContainer> _store = new List<IMyCargoContainer>();      // of the base in whose port it stands
+        readonly List<IMyTerminalBlock> _store = new List<IMyTerminalBlock>();      // of the base in whose port it stands: what it takes from, containers and assemblers
+        readonly List<IMyAssembler> _asm = new List<IMyAssembler>();      // her assemblers
+        readonly List<MyProductionItem> _queue = new List<MyProductionItem>();
         static readonly string[] Goods = { "uran", "lod", "amunicja" };
         long _storeOf;                         // the port they were looked for from
         bool _storeOld;                        // something was not in them: look again
@@ -1085,7 +1090,7 @@ namespace ScriptingClass
             if (port != _storeOf)
             {
                 _storeOf = port; _store.Clear(); _storeOld = true; _storeT = 0; _aimT = 0;
-                foreach (var w in _wants) { w.T = 0; w.None = w.Full = false; }
+                foreach (var w in _wants) { w.T = w.Sent = w.Try = 0; w.None = w.Full = false; }
             }
             if (port == 0) return;
             if (_time >= _aimT) Aims();
@@ -1100,19 +1105,21 @@ namespace ScriptingClass
             if (next != null) Take(next);
         }
 
-        // From the first container of the base that has it and a conveyor way here. Never from her other blocks, nor from another ship in her ports.
+        // From the first container of the base, or output of an assembler, that has it and a conveyor way here. Never from her other blocks, nor from another ship in her ports.
         void Take(Want w)
         {
             if (_storeOld && _time >= _storeT)
             {
                 _storeOld = false; _storeT = _time + SupplySec;
                 var port = _con.OtherConnector;
-                GridTerminalSystem.GetBlocksOfType(_store, c => c.IsSameConstructAs(port) && !c.CustomName.Contains(IgnoreTag));
+                Func<IMyTerminalBlock, bool> hers = c => c.IsSameConstructAs(port) && !c.CustomName.Contains(IgnoreTag);
+                GridTerminalSystem.GetBlocksOfType(_asm, hers);
+                GridTerminalSystem.GetBlocksOfType(_store, c => (c is IMyCargoContainer || c is IMyAssembler) && hers(c));
             }
             for (int i = 0; i < _store.Count; i++)
             {
                 if (_store[i].Closed) continue;
-                var from = _store[i].GetInventory();
+                var from = _store[i].GetInventory(_store[i].InventoryCount - 1);       // the last one: of an assembler the output, where the game leaves what it made
                 var it = from.FindItem(w.Type);
                 if (!it.HasValue || !from.CanTransferItemTo(w.Inv, w.Type)) continue;
                 double had = w.Have, n = Math.Min(w.Aim - had, (double)it.Value.Amount);
@@ -1120,12 +1127,49 @@ namespace ScriptingClass
                 // The answer of the game does not say whether anything fitted.
                 w.Have = (double)w.Inv.GetItemAmount(w.Type);
                 w.None = false; w.Full = w.Have <= had;
+                w.Sent = Math.Max(0, w.Sent - w.Have + had);
                 // A generator at work is short again at once: what is filled rests, and what is not goes behind the others.
                 w.T = _time + (w.Full || !w.Low ? SupplySec : 0);
                 return;
             }
             _storeOld = true;
-            foreach (var x in _wants) if (x.Type == w.Type) { x.None = true; x.T = _time + SupplySec; }
+            bool more = w.Kind == 2 && Ask(w);
+            foreach (var x in _wants) if (x.Type == w.Type) { x.None = true; x.T = _time + (more ? 0 : SupplySec); }
+        }
+
+        const int PrintMax = 300;              // the numbers in the names of the blueprints of ammunition end at 230
+
+        // The base has none of this ammunition: an assembler of hers is to make what is short. true = the blueprint is still looked for, go on in the next run.
+        // The API does not say which blueprint makes a thing. The names of the game: LargeCalibreAmmo is Position0120_LargeCalibreAmmo, some end in Magazine, some have no number.
+        bool Ask(Want w)
+        {
+            w.Asked = false;
+            if (_asm.Count == 0) return false;
+            string k = w.Type.SubtypeId;
+            for (int end = w.Try + 20; !w.Known && w.Try < end; w.Try++)
+            {
+                if (w.Try > PrintMax) return false;
+                for (int n = 0; !w.Known && n < 3; n++)
+                    if (MyDefinitionId.TryParse("MyObjectBuilder_BlueprintDefinition/" + (w.Try > 0 ? "Position" + w.Try.ToString("0000") + "_" : "") + (n == 0 ? k : n == 1 ? k + "Magazine" : k.Replace("_Mag", "Magazine")), out w.Print))
+                        w.Known = _asm.Exists(a => a.CanUseBlueprint(w.Print));
+            }
+            if (!w.Known) return true;
+            double has = 0;
+            IMyAssembler by = null;
+            foreach (var a in _asm)
+            {
+                if (a.Closed || a.Mode != MyAssemblerMode.Assembly) continue;
+                a.GetQueue(_queue);
+                foreach (var q in _queue) if (q.BlueprintId == w.Print) has += (double)q.Amount;
+                has += (double)a.OutputInventory.GetItemAmount(w.Type);
+                // One that works in a loop would make it for ever.
+                if (by == null && a.IsWorking && !a.Repeating && a.CanUseBlueprint(w.Print) && a.OutputInventory.CanTransferItemTo(w.Inv, w.Type)) by = a;
+            }
+            // What was ordered and went elsewhere is not ordered again in this port: a full assembler puts its goods into any container, another ship may take them, and the base would work for nothing without end.
+            double miss = Math.Floor(w.Aim - w.Have - Math.Max(has, w.Sent));
+            if (by != null && miss > 0) { by.AddQueueItem(w.Print, (MyFixedPoint)miss); w.Sent += miss; has += miss; }
+            w.Asked = has > 0;
+            return false;
         }
 
         // For the panel, in the port: how much of what it is to have it has.
@@ -1135,10 +1179,10 @@ namespace ScriptingClass
             for (int k = 0; _st == St.Docked && k < 3; k++)
             {
                 double aim = 0, have = 0;
-                bool none = false, full = false;
+                bool none = false, full = false, asked = false;
                 foreach (var w in _wants)
-                    if (w.Kind == k && w.Aim > 0 && Ok(w.Block)) { aim += w.Aim; have += Math.Min(w.Aim, w.Have); none |= w.None; full |= w.Full; }
-                if (aim > 0) t += (t.Length > 0 ? ", " : "") + Goods[k] + " " + Math.Round(have) + "/" + Math.Round(aim) + (none ? " brak w bazie" : full ? " brak miejsca" : "");
+                    if (w.Kind == k && w.Aim > 0 && Ok(w.Block)) { aim += w.Aim; have += Math.Min(w.Aim, w.Have); full |= w.Full; if (w.None) { if (w.Asked) asked = true; else none = true; } }
+                if (aim > 0) t += (t.Length > 0 ? ", " : "") + Goods[k] + " " + Math.Round(have) + "/" + Math.Round(aim) + (asked ? " zlecono" + (none ? ", reszty brak w bazie" : "") : none ? " brak w bazie" : full ? " brak miejsca" : "");
             }
             return t;
         }

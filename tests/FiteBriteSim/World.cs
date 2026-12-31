@@ -226,6 +226,7 @@ public class World
         if (typeof(IMyLargeTurretBase).IsAssignableFrom(typeof(T))) Turret(p);
         if (typeof(IMyShipConnector).IsAssignableFrom(typeof(T))) Connector(p);
         if (typeof(IMyWarhead).IsAssignableFrom(typeof(T))) Warhead(p);
+        if (typeof(IMyAssembler).IsAssignableFrom(typeof(T))) Assembler(p);
         if (typeof(IMySensorBlock).IsAssignableFrom(typeof(T))) Sensor(p);
         if (typeof(IMyOffensiveCombatBlock).IsAssignableFrom(typeof(T))) Offensive(p);
         if (typeof(IMyTextSurface).IsAssignableFrom(typeof(T))) Surface(p, new Vector2(512, 512), new Vector2(512, 512));
@@ -266,6 +267,37 @@ public class World
         foreach (string same in new[] { "Position", "BlockDefinition", "CubeGrid", "OwnerId" }) { string n = same; s.F["get_" + n] = a => block.V.ContainsKey(n) ? block.V[n] : null; }
         s.F["get_IsFullIntegrity"] = a => s.Get<float>("BuildIntegrity") >= s.Get<float>("MaxIntegrity") && s.Get<float>("CurrentDamage") <= 0;
         return s;
+    }
+
+    /// <summary>The queue of an assembler: a test may add to it, take from it, or finish it by hand.</summary>
+    public List<KeyValuePair<MyDefinitionId, double>> Queue(P assembler) { return (List<KeyValuePair<MyDefinitionId, double>>)assembler.V["Queue"]; }
+
+    // It can make the blueprints whose subtype is in V["Makes"] (a HashSet of string) and makes nothing by itself. Two inventories: 0 input, 1 output.
+    // In the game (MyAssembler.UpdateAssembleMode) what is made stays in the output: it is pushed out only while that is more than 75 % full.
+    void Assembler(P p)
+    {
+        var queue = new List<KeyValuePair<MyDefinitionId, double>>();
+        p.V["Queue"] = queue;
+        p.V["Makes"] = new HashSet<string>();
+        p.V["Mode"] = MyAssemblerMode.Assembly;
+        var cargo = GiveCargo(p, 4, 2);
+        p.F["get_InputInventory"] = a => cargo[0].Inv.O;
+        p.F["get_OutputInventory"] = a => cargo[1].Inv.O;
+        p.F["CanUseBlueprint"] = a => ((HashSet<string>)p.V["Makes"]).Contains(((MyDefinitionId)a[0]).SubtypeName);
+        p.F["AddQueueItem"] = a =>
+        {
+            var id = (MyDefinitionId)a[0];
+            if (!((HashSet<string>)p.V["Makes"]).Contains(id.SubtypeName)) throw new NullReferenceException("the game does not check the blueprint");
+            queue.Add(new KeyValuePair<MyDefinitionId, double>(id, a[1] is MyFixedPoint ? (double)(MyFixedPoint)a[1] : Convert.ToDouble(a[1])));
+            return null;
+        };
+        p.F["GetQueue"] = a =>
+        {
+            var l = (List<MyProductionItem>)a[0];
+            l.Clear();
+            for (int i = 0; i < queue.Count; i++) l.Add(new MyProductionItem((uint)i + 1, queue[i].Key, (MyFixedPoint)queue[i].Value));
+            return null;
+        };
     }
 
     /// <summary>Gives a block count inventories. "CurrentVolume" of Inv does not follow the items (the API of the game would need its definitions): a test sets it.</summary>

@@ -2,7 +2,7 @@
 
 Skrypt dużego jonowego statku bojowego `Fite Brite Drone_7` (large grid). Jeden blok programowalny.
 
-**Stan:** przechodzi build, kompilator gry i 416 testów w symulatorze. **W grze jeszcze nie latał.** Zacznij od listy [Do sprawdzenia w grze](#do-sprawdzenia-w-grze).
+**Stan:** przechodzi build, kompilator gry i 441 testów w symulatorze. **W grze jeszcze nie latał.** Zacznij od listy [Do sprawdzenia w grze](#do-sprawdzenia-w-grze).
 
 Projekt: `docs/superpowers/specs/2026-12-30-fite-brite-drone-design.md`.
 
@@ -68,7 +68,7 @@ Poza autodestrukcją skrypt co sekundę rozbraja warhead. Ręcznie go nie uzbroi
 2. Ustaw antenie radiowej bazy **co najmniej 3000 m** (`LeashM`). Baza musi mieć wolny pełnowymiarowy port bez `Ignore` i `[SMALL]` w nazwie, z wolnym miejscem przed nim.
 3. Zadokuj statek ręcznie w porcie bazy.
 4. **Na pierwsze loty ustaw `SelfDestruct = false`** w CONFIG w `src/FiteBriteDrone/Program.cs`, zanim uruchomisz `pbmin`.
-5. `python tools/pbmin.py src/FiteBriteDrone/Program.cs` - skrypt jest w schowku. Ma 97 936 znaków ze 100 000, które przyjmuje blok.
+5. `python tools/pbmin.py src/FiteBriteDrone/Program.cs` - skrypt jest w schowku. Ma 99 469 znaków ze 100 000, które przyjmuje blok.
 6. Wklej do bloku programowalnego statku i kliknij Recompile.
 
 Potem ustaw ręcznie jedno: w bloku **AI Offensive** zaznacz działo artyleryjskie na liście broni wzorca "Stay at range". Tego skrypt nie umie.
@@ -254,14 +254,26 @@ Przy `0` skrypt przełącznika nie rusza, więc po zmianie na `0` ustaw go sam.
 
 **Baza:**
 
-- skrypt bierze **tylko ze skrzyń** (cargo container) bazy, w której porcie stoi. Nie rusza jej reaktorów, wieżyczek, rafinerii, skrzyń z `Ignore` ani innych zadokowanych statków;
-- skrzynie muszą być połączone przenośnikami z portem i udostępnione właścicielowi statku (ten sam właściciel albo frakcja).
+- skrypt bierze **tylko ze skrzyń** (cargo container) bazy, w której porcie stoi, **i z gotowych rzeczy w jej assemblerach**. Nie rusza sztabek w assemblerach, jej reaktorów, wieżyczek, rafinerii, bloków z `Ignore` ani innych zadokowanych statków;
+- skrzynie i assemblery muszą być połączone przenośnikami z portem i udostępnione właścicielowi statku (ten sam właściciel albo frakcja).
 
 **Zadokowany ręcznie do innej stacji albo statku** skrypt tak samo bierze z ich skrzyń, jeśli są Ci udostępnione. Żeby tego nie robił: `Ignore` w nazwie tamtej skrzyni albo `0` w liniach na swoim statku.
 
 Skrypt przenosi najwyżej jedną rzecz na sekundę, nigdy ponad liczbę i nigdy niczego nie oddaje. Uran i lód dobiera, gdy brakuje co najmniej 5%. Napełniony blok dostaje następną porcję najwcześniej po 10 s (`SupplySec`), więc pracujący generator może mieć w porcie mniej niż w linii. Na odlot nie czeka: przy wrogu statek leci z tym, co ma.
 
-Panel w porcie: `Zapas: uran 40/40, lod 500/500, amunicja 80/80` (sumy). `brak w bazie`: żadna dostępna skrzynia tego nie ma, następna próba co 10 s (`SupplySec`). `brak miejsca`: nie mieści się.
+Panel w porcie: `Zapas: uran 40/40, lod 500/500, amunicja 80/80` (sumy). `zlecono`: amunicję robi assembler bazy (`zlecono, reszty brak w bazie`: tylko część rodzajów). `brak w bazie`: żadna dostępna skrzynia tego nie ma, następna próba co 10 s (`SupplySec`). `brak miejsca`: nie mieści się.
+
+### Zamawianie amunicji w assemblerze
+
+Gdy skrzynie bazy nie mają jakiegoś rodzaju amunicji, skrypt zleca brakującą liczbę assemblerowi bazy. Uranu i lodu nigdy nie zleca.
+
+- **Który assembler:** pierwszy z tej bazy, który umie to zrobić, jest włączony i ma prąd, stoi w trybie Assembly bez zapętlenia (Repeat) i ma połączenie przenośnikami ze skrzynią `[Ammo]`. `Ignore` w nazwie go wyłącza: skrypt nic mu nie zleca i nic z niego nie bierze. Assemblerów statku i innych zadokowanych statków skrypt nie używa.
+- **Ile:** tyle, ile brakuje do liczby w linii `Zapas ...`, minus to, co assemblery bazy mają już w kolejce albo gotowe w środku.
+- **Baza musi mieć** sztabki i przenośniki od assemblera do portu. Gotową amunicję statek bierze prosto z assemblera, skrzynia po drodze nie jest potrzebna.
+- **Raz na postój.** Jeśli zamówiona amunicja trafi gdzie indziej (wieżyczki bazy, skrzynia bez połączenia, inna skrzynia statku, inny zadokowany statek) albo usuniesz zlecenie z kolejki, skrypt nie zamawia jej drugi raz, żeby baza nie produkowała bez końca. Panel pisze wtedy `brak w bazie`. Ponowne zamówienie: `odswiez` albo następne dokowanie.
+- **`zlecono` nie znika?** Zajrzyj do assemblera: napis zostaje także wtedy, gdy assembler jest wyłączony albo brakuje mu sztabek.
+- Assembler dobudowany albo przełączony na Assembly w czasie postoju skrypt może zauważyć dopiero po `odswiez` albo przy następnym dokowaniu.
+- Pierwsze zamówienie może chwilę potrwać (do około minuty): skrypt szuka nazwy przepisu, bo gra jej nie podaje.
 
 ## Naprawy dronem spawaczem
 
@@ -331,7 +343,7 @@ Ma wszystko tekstem, odświeżany co sekundę:
 - bateria, amunicja, silnik H2, wróg, port, laser, radio;
 - `Podejscie:` w czasie dokowania, `Brak:`, uszkodzone bloki, naprawa.
 
-Czas przebiegu i `instr.` widać w opisie bloku w terminalu.
+Czas przebiegu, `instr.` i `Kanal: ...` widać w opisie bloku w terminalu. `Kanal` to kanał portów, na którym statek pyta bazę: z linii `DockChannel=nazwa` w Custom Data PB, bez niej `PaoloDock`. Musi być taki sam jak `Kanal:` w TrafficControl bazy. Po zmianie linii podaj `odswiez` albo kliknij Recompile.
 
 ## Światła
 
@@ -459,6 +471,7 @@ Kolejność: od tego, co sprawdzić najpierw. Na czas pierwszych prób ustaw `Se
 20. Reaktor bez uranu jest dla gry niesprawny (inaczej silnik H2 nie ruszy w porę).
 21. **Zaopatrzenie:** po zadokowaniu uran, lód i amunicja przechodzą ze skrzyń bazy przez connector, a panel dochodzi do pełnych liczb.
     - W porcie reaktor zostaje przy swojej liczbie, nie ciągnie więcej.
+    - Gdy w bazie nie ma amunicji, zlecenie pojawia się w kolejce assemblera, panel pisze `zlecono`, a gotowa amunicja trafia do skrzyni `[Ammo]`.
     - Po odlocie generator bierze lód, a reaktory uran ze skrzyń statku.
     - Zabudowana skrzynia `[Ammo]` ma połączenie przenośnikami z portem. Bez niego panel pisze `brak w bazie`, choć baza amunicję ma: przenieś wtedy znacznik na inną skrzynię.
     - Znacznik `[Ammo]` ma właściwa skrzynia, a w jej Custom Data są linie dla wszystkich dział.
@@ -473,7 +486,7 @@ Kolejność: od tego, co sprawdzić najpierw. Na czas pierwszych prób ustaw `Se
 
 - Skrypt liczy lot jak w przestrzeni. W grawitacji nie był sprawdzany.
 - Jedna baza, jeden statek na laserze. Drugi czeka na swoją kolej.
-- Nie ma patrolu, wzywania innych dronów bojowych ani wołania bazy o zapasy, których nie ma w jej skrzyniach.
+- Nie ma patrolu, wzywania innych dronów bojowych ani zamawiania uranu i lodu.
 - W trybie automatycznym nic nie wstrzymuje wylotu, gdy ktoś stoi obok albo na statku. Podaj wcześniej `stop`.
 - Kogo od ostatniego pustego postoju w porcie (z działającym czujnikiem) nie widział ani fotel, ani czujnik (wylogowana postać, zepsuty czujnik), ten jest dla warheada nieobecny.
 - Każda zmiana stanu i Recompile poza portem włącza wszystkie silniki jonowe, także wyłączony przez Ciebie.

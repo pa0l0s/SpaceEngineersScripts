@@ -130,6 +130,8 @@ Update10. Lot i dok w każdym przebiegu (jak AssaultDrone). Reszta po jednym ma�
 
 - **Zaopatrzenie w porcie (Paweł):** po zadokowaniu statek dobiera z kontenerów bazy uran do reaktorów, lód do generatora O2/H2 i zapas amunicji do jednego kontenera w środku statku (znacznik `[Ammo]`, bez znacznika najbliższy środka). Ilości są w Custom Data: `Uran=` na reaktorze, `Lod=` na generatorze, `Zapas <rodzaj>=` w kontenerze amunicji; brakujące linie skrypt dopisuje sam (20 uranu, 500 lodu, 20 sztuk na rodzaj - dwie ostatnie liczby to moja decyzja). Przenośnik reaktorów i generatora jest wyłączony w porcie i przy dokowaniu, włączony w locie. Najdłużej czekająca pozycja jest obsługiwana pierwsza.
 
+- **Kanał na terminalu i zlecenia do assemblera (Paweł, 2026-12-31):** terminal bloku programowalnego pokazuje `Kanal: <nazwa>` (kanał portów, którego radio naprawdę używa). Gdy baza nie ma amunicji, statek zleca brakującą ilość assemblerowi bazy i bierze gotową prosto z jego wyjścia; raz na postój, bez dublowania tego, co już stoi w kolejce. Uranu i lodu nie zleca. Nazwę receptury skrypt znajduje sam (`PositionNNNN_...`), bez tabeli nazw.
+
 ## Zostawione budującemu
 
 - Rozkład ikon na ekranach i dokładne progi kolorów (wzór: LargeFighter).
