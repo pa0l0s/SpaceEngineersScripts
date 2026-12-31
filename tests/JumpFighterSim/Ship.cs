@@ -52,7 +52,7 @@ public class Drone
                 case "MyProgrammableBlock": Pb = b; w.GiveScreens(b, 1, new Vector2(512, 512), new Vector2(512, 320)); break;
                 case "RemoteControl": Rc = b; break;
                 case "Cockpit": Pit = b; w.GiveScreens(b, 6, new Vector2(256, 256), new Vector2(256, 192)); break;
-                case "ShipConnector": if (at.Forward == Dir.Backward) Con = b; else Low = b; break;
+                case "ShipConnector": w.GiveCargo(b, 8); if (at.Forward == Dir.Backward) Con = b; else Low = b; break;
                 case "LandingGear": Gear = b; break;
                 case "Beacon": Beacon = b; b.V["Radius"] = 1000f; break;
                 case "DefensiveCombatBlock": Def = b; break;

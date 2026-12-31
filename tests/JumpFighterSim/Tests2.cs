@@ -481,7 +481,8 @@ public class TestsNeutral
         foreach (string p in Parts) b.Stock.Add("Component", p.Split('=')[0], 9000);
         return b;
     }
-    static List<P> Tagged(Drone d, string tag) { return d.Boxes.Where(x => d.Name(x).Contains(tag)).ToList(); }
+    static List<P> Tagged(Drone d, string tag) { return d.Boxes.Where(x => Role(x, tag)).ToList(); }
+    static bool Role(P x, string tag) { return (x.Get<string>("CustomData") ?? "").Split('\n').Contains(tag.Trim('[', ']') + "=1"); }
     static string Kind(World w, P gun) { return w.CargoOf(gun).Accepts[0].SubtypeId; }
     static IEnumerable<P> Guns(Drone d) { return d.Gatlings.Concat(d.BigGuns); }
     // The container that touches the gun, looked for another way than the script does.
@@ -511,11 +512,11 @@ public class TestsNeutral
         Assert.All(Guns(d), g => Assert.Equal(Fits[Kind(w, g)], w.CargoOf(g).Amount(Kind(w, g))));
         var below = Guns(d).Select(g => Below(d, g)).ToList();
         Assert.Equal(7, below.Distinct().Count()); Assert.Equal(7, Tagged(d, "[Dzialko]").Count);
-        Assert.All(Guns(d), g => { var c = w.CargoOf(Below(d, g)); Assert.Contains("[Dzialko]", d.Name(Below(d, g))); Assert.Equal(70.0, c.Amount(Kind(w, g))); Assert.Single(c.Items); });      // only what the gun takes
+        Assert.All(Guns(d), g => { var c = w.CargoOf(Below(d, g)); Assert.True(Role(Below(d, g), "[Dzialko]")); Assert.Equal(70.0, c.Amount(Kind(w, g))); Assert.Single(c.Items); });      // only what the gun takes
         Assert.Equal(2, Tagged(d, "[Ammo]").Count); Assert.Equal(3, Tagged(d, "[Czesci]").Count);
         Assert.All(Tagged(d, "[Ammo]"), x => { Assert.Equal(3, w.CargoOf(x).Items.Count); Assert.All(Shells, k => Assert.Equal(50.0, w.CargoOf(x).Amount(k))); });
         Assert.All(Tagged(d, "[Czesci]"), x => { Assert.Equal(9, w.CargoOf(x).Items.Count); Assert.All(Parts, p => Assert.Equal(double.Parse(p.Split('=')[1]), w.CargoOf(x).Amount(p.Split('=')[0]))); });
-        Assert.All(d.Boxes, x => Assert.True(new[] { "[Dzialko]", "[Ammo]", "[Czesci]" }.Count(t => d.Name(x).Contains(t)) < 2));
+        Assert.All(d.Boxes, x => Assert.True(new[] { "[Dzialko]", "[Ammo]", "[Czesci]" }.Count(t => Role(x, t)) < 2));
         Assert.Contains("czesci 1287/1287", d.Panel); Assert.DoesNotContain("brak miejsca", d.Panel); Assert.DoesNotContain("brak dostawy", d.Panel);
         // Shot away and used up: filled again.
         var gun = d.Gatlings[1]; var box = w.CargoOf(Tagged(d, "[Czesci]")[0]);
@@ -536,7 +537,7 @@ public class TestsNeutral
         d.Boot(); w.Sec(3);
         Assert.Equal("Uran=12\nZapas Wlasny=inne\nLod kg=2500", d.Gens[1].Get<string>("CustomData")); Assert.StartsWith("Lod=7\nZapas Wlasny=1", d.Boxes[3].Get<string>("CustomData"));
         foreach (var b in d.All.Where(b => b != d.Boxes[2] && b != d.Gens[1] && b != d.Boxes[3] && b.V.ContainsKey("CustomData"))) Assert.DoesNotMatch(@"(?m)^(Uran|Lod|Zapas \w+)=", b.Get<string>("CustomData"));
-        Assert.StartsWith("moje\nAmunicja ", old.Get<string>("CustomData")); Assert.DoesNotContain("SteelPlate", old.Get<string>("CustomData")); Assert.Contains("[Ammo]", d.Name(old));
+        Assert.StartsWith("moje\nAmmo=1\nAmunicja ", old.Get<string>("CustomData")); Assert.Equal("JFS.Small Cargo Container 2", d.Name(old)); Assert.DoesNotContain("SteelPlate", old.Get<string>("CustomData")); 
         Assert.Equal("Uran kg=100", d.Reactors[0].Get<string>("CustomData")); Assert.Equal("notatka\nLod kg=2500", d.Gens[0].Get<string>("CustomData").Replace("\r", ""));
         Assert.Equal("Amunicja NATO_25x184mm=1000", d.Gatlings[0].Get<string>("CustomData"));
         Assert.Equal("Zapas SteelPlate=1", d.Boxes[2].Get<string>("CustomData")); Assert.Equal("JFS.X Ignore", d.Name(d.Boxes[2]));
@@ -550,9 +551,9 @@ public class TestsNeutral
         var w = new World(); var d = new Drone(w); d.Pb.V["CustomData"] = "Baza=1;2;3;100"; var x = Below(d, d.Gatlings[0]); var p = d.Boxes.First(b => !Guns(d).Any(g => Below(d, g) == b));
         x.V["CustomName"] = "JFS.A [Dzialko]"; x.V["CustomData"] = "Amunicja NATO_25x184mm=50"; p.V["CustomName"] = "JFS.B [Czesci]"; p.V["CustomData"] = "Czesci SteelPlate=1000\nCzesci Thrust=140\nCzesci Wlasne=1";
         d.Boot(); w.Sec(3);
-        Assert.Equal("Amunicja NATO_25x184mm=70", x.Get<string>("CustomData")); Assert.StartsWith("Czesci Wlasne=1\nCzesci SteelPlate=150\n", p.Get<string>("CustomData")); Assert.DoesNotContain("=1000", p.Get<string>("CustomData"));
+        Assert.Equal("Dzialko=1\nAmunicja NATO_25x184mm=70", x.Get<string>("CustomData")); Assert.StartsWith("Czesci Wlasne=1\nCzesci=1\nCzesci SteelPlate=150\n", p.Get<string>("CustomData")); Assert.DoesNotContain("=1000", p.Get<string>("CustomData"));
         Assert.Contains("Baza=1;2;3;100", d.Pb.Get<string>("CustomData")); Assert.Contains("Ilosci=4", d.Pb.Get<string>("CustomData"));
-        x.V["CustomData"] = "Amunicja NATO_25x184mm=50"; w.Tick("odswiez"); w.Sec(3); d.Boot(); w.Sec(3); Assert.Equal("Amunicja NATO_25x184mm=50", x.Get<string>("CustomData"));
+        x.V["CustomData"] = "Dzialko=1\nAmunicja NATO_25x184mm=50"; w.Tick("odswiez"); w.Sec(3); d.Boot(); w.Sec(3); Assert.Equal("Dzialko=1\nAmunicja NATO_25x184mm=50", x.Get<string>("CustomData"));
         Assert.Single(d.Pb.Get<string>("CustomData").Split('\n'), l => l.StartsWith("Ilosci="));
     }
 
@@ -564,10 +565,10 @@ public class TestsNeutral
         p.V["CustomName"] = "JFS.B [Czesci]"; p.V["CustomData"] = "czesci SteelPlate = 1000\r\nCzesci NATO_25x184mm=5\nAmunicja SteelPlate=6\nnotatka";
         string his = "Czesci SteelPlate=123\nZapas Thrust=4\nZapas LargeCalibreAmmo=12"; d.Gatlings[0].V["CustomData"] = his + "\nzapas NATO_25x184mm = 20";
         d.Boot(); w.Sec(3);
-        Assert.StartsWith("Czesci NATO_25x184mm=5\nAmunicja SteelPlate=6\nnotatka\nCzesci SteelPlate=150\n", p.Get<string>("CustomData"));
+        Assert.StartsWith("Czesci NATO_25x184mm=5\nAmunicja SteelPlate=6\nnotatka\nCzesci=1\nCzesci SteelPlate=150\n", p.Get<string>("CustomData"));
         Assert.Equal(his + "\nAmunicja NATO_25x184mm=1000", d.Gatlings[0].Get<string>("CustomData"));
         Assert.Equal("Baza=1;2;3;100\nIlosci=4", d.Pb.Get<string>("CustomData"));
-        x.V["CustomData"] = "Amunicja NATO_25x184mm=7"; w.Tick("odswiez"); w.Sec(3); Assert.Equal("Amunicja NATO_25x184mm=7", x.Get<string>("CustomData"));
+        x.V["CustomData"] = "Amunicja NATO_25x184mm=7"; w.Tick("odswiez"); w.Sec(3); Assert.Equal("Amunicja NATO_25x184mm=7\nDzialko=1", x.Get<string>("CustomData"));
     }
 
     /// <summary>An empty battery that is on gives nothing: the charged one that is off is switched on.</summary>
@@ -641,6 +642,239 @@ public class TestsNeutral
         w.Sec(1); w.Tick("namierz"); Assert.Contains("niegotowa", d.F<string>("_msg"));
     }
 
+    static string BaseLine(Drone d) { return d.Pb.Get<string>("CustomData").Split('\n').Single(l => l.StartsWith("Baza=")); }
+
+    /// <summary>In the port, without a word by radio: the place of this base, not of the one that stood there, and of her laser antennas. Compiled anew far away, out of reach of the
+    /// radio, the laser finds her by that line, and dok flies there.</summary>
+    [Fact]
+    public void The_port_tells_where_the_base_and_her_laser_antennas_are()
+    {
+        var w = new World(); var d = new Drone(w); var b = new Base(w, new Vector3D(1000, 0, 0)); var r = new Radio(w, d, b) { Deaf = true };
+        d.Pb.V["CustomData"] = "Baza=90000;0;0;100;1,2,3\nmoje"; d.Sit(); d.SitIn(b.Port); d.Boot(); w.Sec(8); Assert.Equal("Docked", d.State);
+        var f = BaseLine(d).Substring(5).Split(';'); var mid = ((IMyCubeGrid)b.Grid.O).WorldVolume.Center;
+        Assert.True(Vector3D.Distance(new Vector3D(double.Parse(f[0]), double.Parse(f[1]), double.Parse(f[2])), mid) < 2, BaseLine(d));
+        Assert.Equal(4 + r.Ants.Count, f.Length); Assert.Contains("moje", d.Pb.Get<string>("CustomData"));
+        foreach (var a in r.Ants) Assert.Contains(f.Skip(4), x => { var q = x.Split(',').Select(double.Parse).ToArray(); return Vector3D.Distance(new Vector3D(q[0], q[1], q[2]), World.Matrix(a).Translation) < 2; });
+        string line = BaseLine(d);
+
+        World.Lock(d.Con, null); w.Pos = new Vector3D(-8000, 500, 0); r.Deaf = false; d.Boot("");
+        for (int i = 0; i < 60 && !r.Linked; i++) w.Sec(1);
+        Assert.True(r.Linked, d.Panel); w.Sec(10); Assert.Contains("LASER: lacze", d.Panel);
+        Assert.Equal(line, BaseLine(d));
+    }
+
+    static Vector3D[] Noted(Drone d) { return BaseLine(d).Substring(5).Split(';').Skip(4).Select(x => { var q = x.Split(',').Select(double.Parse).ToArray(); return new Vector3D(q[0], q[1], q[2]); }).ToArray(); }
+
+    /// <summary>The port that answers all the time does not keep the script from reading the antennas; those with Ignore are not hers to link.</summary>
+    [Fact]
+    public void A_port_that_answers_has_its_antennas_noted_too()
+    {
+        var w = new World(); var d = new Drone(w); var b = new Base(w, new Vector3D(1000, 0, 0)); var r = new Radio(w, d, b) { Everywhere = true };
+        for (int i = 0; i < 4; i++) w.Add<IMyLaserAntenna>("Antenna Ignore", "CubeGrid", b.Grid.O, "Position", new Vector3I(0, 0, 3 + i));
+        d.Pb.V["CustomData"] = "Baza=1000;0;0;100;1,2,3"; d.Sit(); d.SitIn(b.Port); d.Boot();
+        for (int i = 0; i < 10; i++) { b.Answer(d); w.Sec(1); } Assert.NotEqual(0, d.F<long>("_dpPort"));
+        Assert.Equal(r.Ants.Count, Noted(d).Length); foreach (var a in r.Ants) Assert.Contains(Noted(d), x => Vector3D.Distance(x, World.Matrix(a).Translation) < 2);
+    }
+
+    [Fact]
+    public void The_middle_of_a_base_that_has_moved_a_little_is_taken_from_her_hull()
+    {
+        var w = new World(); var d = new Drone(w); var b = new Base(w, new Vector3D(1000, 0, 0)); new Radio(w, d, b) { Deaf = true };
+        var mid = ((IMyCubeGrid)b.Grid.O).WorldVolume.Center; d.Pb.V["CustomData"] = "Baza=" + (mid.X - 40) + ";0;0;100"; d.Sit(); d.SitIn(b.Port); d.Boot(); w.Sec(5);
+        Assert.True(Math.Abs(double.Parse(BaseLine(d).Substring(5).Split(';')[0]) - mid.X) < 2, BaseLine(d));
+    }
+
+    /// <summary>Another base answers by radio: her place without the antennas of the old one, and with her own as soon as they are known.</summary>
+    [Fact]
+    public void Another_base_does_not_get_the_antennas_of_the_old_one()
+    {
+        var w = new World(); var d = new Drone(w); var b = new Base(w, new Vector3D(1000, 0, 0));
+        d.Pb.V["CustomData"] = "Baza=15000;0;0;100;15001,2,3"; d.Sit(); d.Boot(); w.Sec(2); w.Tick("dok"); b.Answer(d); w.Sec(1.5);
+        Assert.StartsWith("Baza=1000;0;0;", BaseLine(d)); Assert.Empty(Noted(d)); Assert.Empty(d.F<List<Vector3D>>("_llAt"));
+        w.Tick("stop"); var r = new Radio(w, d, b) { Everywhere = true }; for (int i = 0; i < 45; i++) { b.Answer(d); w.Sec(1); }
+        Assert.Equal(r.Ants.Count, Noted(d).Length);
+    }
+
+    static List<P> Free(Drone d) { return d.Boxes.Where(x => !new[] { "Dzialko", "Ammo", "Czesci" }.Any(t => Role(x, t))).ToList(); }
+
+    /// <summary>The settings of a block stand in its Custom Data: Ignore, the roles of the containers, the connector and the panel. 0 = not this one.</summary>
+    [Fact]
+    public void Custom_Data_says_what_a_block_is()
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w); d.Boot(); w.Sec(2); var ammo = Tagged(d, "Ammo"); var free = Free(d);
+        ammo[0].V["CustomData"] = "Ammo=0"; free[0].V["CustomData"] = " ammo = 1"; ammo[1].V["CustomData"] = "Ignore=1"; free[1].V["CustomData"] = "notatka\r\nignore\r\n"; d.Low.V["CustomData"] = "Dok=1"; d.Lcd.V["CustomData"] = "Skaner=0";
+        foreach (var x in ammo.Concat(free.Take(2))) { Hold(w, x).Items.Clear(); Hold(w, x).Add("Component", "Superconductor", 9); }
+        d.SitIn(b.Port); d.Boot(); w.Sec(200);
+        Assert.Equal("Ignore=1", ammo[1].Get<string>("CustomData")); Assert.Equal("notatka\r\nignore\r\n", free[1].Get<string>("CustomData")); Assert.False(Role(ammo[0], "Ammo")); Assert.False(Role(ammo[0], "Czesci"));
+        Assert.Equal(9.0, Hold(w, ammo[1]).Amount("Superconductor")); Assert.Equal(9.0, Hold(w, free[1]).Amount("Superconductor")); Assert.Equal(0.0, Hold(w, ammo[0]).Amount("Superconductor"));
+        Assert.Equal(50.0, Hold(w, free[0]).Amount("LargeCalibreAmmo")); Assert.Equal("Skaner=0", d.Lcd.Get<string>("CustomData")); Assert.Same(d.Low.O, d.F<object>("_dock"));
+        // Set while the ship stands in the port: at once.
+        free[0].V["CustomData"] = "Ignore=1"; Hold(w, free[0]).Add("Component", "Superconductor", 5); w.Sec(60); Assert.Equal(5.0, Hold(w, free[0]).Amount("Superconductor"));
+    }
+
+    [Fact]
+    public void Open_doors_are_closed_now_and_then_but_not_those_with_Ignore()
+    {
+        var w = new World(); var d = new Drone(w); var doors = d.All.Where(b => b.O is IMyDoor && d.Name(b).Contains("Door")).ToList(); Assert.Equal(2, doors.Count);
+        doors[1].V["CustomData"] = "Ignore=1"; d.Boot(); w.Sec(2);
+        for (int i = 0; i < 2; i++)
+        {
+            foreach (var x in doors) ((IMyDoor)x.O).OpenDoor();
+            w.Sec(11); Assert.Equal(DoorStatus.Closed, ((IMyDoor)doors[0].O).Status); Assert.Equal(DoorStatus.Open, ((IMyDoor)doors[1].O).Status);
+        }
+        doors[0].F["IsSameConstructAs"] = a => false; ((IMyDoor)doors[0].O).OpenDoor(); w.Sec(11); Assert.Equal(DoorStatus.Open, ((IMyDoor)doors[0].O).Status);      // on a part that broke off
+    }
+
+    [Fact]
+    public void The_box_of_a_lost_gun_keeps_its_ammunition()
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w); var box = Below(d, d.Gatlings[0]); d.SitIn(b.Port); d.Boot(); w.Sec(200); Assert.Equal(70.0, Hold(w, box).Amount("NATO_25x184mm"));
+        w.Destroy(d.Gatlings[0]); Hold(w, box).Add("AmmoMagazine", "NATO_25x184mm", 20); w.Tick("odswiez"); w.Sec(120); Assert.Equal(70.0, Hold(w, box).Amount("NATO_25x184mm"));
+    }
+
+    [Fact]
+    public void A_container_that_is_no_longer_of_the_base_takes_nothing()
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w); d.SitIn(b.Port); d.Boot(); w.Sec(200); var open = Free(d)[0]; var box = Tagged(d, "Ammo")[0]; double had = b.Stock.Amount("LargeCalibreAmmo");
+        b.Store.F["IsSameConstructAs"] = a => false; Hold(w, open).Add("Component", "Loot", 3); Hold(w, box).Items.Clear();
+        w.Sec(60); Assert.Equal(3.0, Hold(w, open).Amount("Loot")); Assert.Equal(had, b.Stock.Amount("LargeCalibreAmmo"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Dok_0_is_not_the_connector_of_the_autopilot(bool both)
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w); d.Con.V["CustomData"] = "Dok=0"; if (both) d.Low.V["CustomData"] = "Dok=0"; d.Boot(); w.Sec(3);
+        if (both) Assert.Null(d.F<object>("_dock")); else Assert.Same(d.Low.O, d.F<object>("_dock"));
+        w.Tick("dok"); w.Sec(3); d.SitIn(b.Port); w.Sec(5); Assert.Contains("W PORCIE", d.Panel);       // flown in by hand
+        World.Lock(d.Con, null); w.Sec(5); Assert.DoesNotContain("W PORCIE", d.Panel);
+    }
+
+    [Fact]
+    public void An_old_name_does_not_switch_on_what_Custom_Data_switches_off_and_notes_of_the_player_stay()
+    {
+        var w = new World(); var d = new Drone(w); d.Boot(); w.Sec(1); var box = Free(d)[0]; d.Pb.V["CustomData"] = "";
+        d.Lcd.V["CustomName"] = "JFS.LCD [Skaner]"; d.Lcd.V["CustomData"] = "Skaner=0"; box.V["CustomName"] = "JFS.Box [Ammo]"; box.V["CustomData"] = "Czesci SteelPlate\nAmmo=0"; d.Reactors[0].V["CustomData"] = "Uran\nUran=20";
+        d.Boot(); w.Sec(2); Assert.Equal("Skaner=0", d.Lcd.Get<string>("CustomData")); Assert.Equal("JFS.LCD", d.Name(d.Lcd)); Assert.Equal("Czesci SteelPlate\nAmmo=0", box.Get<string>("CustomData")); Assert.Equal("JFS.Box", d.Name(box));
+        Assert.Equal("Uran\nUran kg=100", d.Reactors[0].Get<string>("CustomData"));
+    }
+
+    /// <summary>Linked once, then silent for long: another base that answers by radio takes the aim of the laser too.</summary>
+    [Fact]
+    public void Antennas_of_a_base_long_silent_are_not_aimed_at_from_another_one()
+    {
+        var w = new World(); var d = new Drone(w); var b = new Base(w, new Vector3D(1000, 0, 0)); d.Sit(); d.Boot(); w.Sec(2); w.Tick("dok");
+        d.Set("_llPeer", 77L); d.Set("_llGot", d.F<double>("_netT") - 60); var at = d.F<List<Vector3D>>("_llAt"); at.Clear(); at.Add(new Vector3D(15000, 0, 0));
+        b.Answer(d); w.Sec(1.5); Assert.Single(at);
+        d.Set("_llGot", d.F<double>("_netT") - 130); b.Answer(d); w.Sec(1.5); Assert.Empty(at);
+    }
+
+    /// <summary>A stack that no container of the base takes does not keep others of its kind, nor the containers behind it, aboard.</summary>
+    [Fact]
+    public void Loot_that_is_stuck_does_not_hold_up_the_rest()
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w); d.SitIn(b.Port); d.Boot(); w.Sec(3); var free = Free(d); P first = free[0], last = free[free.Count - 1];
+        Hold(w, first).Linked = false; for (int i = 0; i < 80; i++) Hold(w, first).Add("Component", "Loot" + i, 1); Hold(w, last).Add("Component", "Loot0", 3); Hold(w, last).Add("Component", "Inny", 4);
+        w.Sec(400); Assert.Empty(Hold(w, last).Items); Assert.Equal(80, Hold(w, first).Items.Count); Assert.Contains("loot zostaje", d.Panel);
+    }
+
+    [Fact]
+    public void A_container_of_the_base_with_Ignore_set_in_the_port_takes_nothing_more()
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w); d.SitIn(b.Port); d.Boot(); w.Sec(200); var open = Free(d)[0];
+        Hold(w, open).Add("Component", "Loot", 3); b.Store.V["CustomName"] = "Skarbiec Ignore"; w.Sec(60); Assert.Equal(3.0, Hold(w, open).Amount("Loot"));
+    }
+
+    static Cargo Hold(World w, P b) { return w.CargoOf(b); }
+
+    /// <summary>In the port what was picked up goes to the containers of the base: all that no line asks for, and what is over the amount of a line. A container with Ignore keeps its own.</summary>
+    [Fact]
+    public void Loot_goes_to_the_base_and_the_store_of_the_ship_stays()
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w); d.SitIn(b.Port); d.Boot(); w.Sec(3);
+        P gun = Below(d, d.Gatlings[0]), part = Tagged(d, "[Czesci]")[0]; var free = Free(d); P open = free[0], mine = free[1];
+        mine.V["CustomName"] = "Moje Ignore"; Hold(w, mine).Add("Component", "Superconductor", 7);
+        Hold(w, open).Add("Component", "Superconductor", 40); Hold(w, open).Add("Ore", "Gold", 12.5); Hold(w, gun).Add("Component", "Reactor", 5); Hold(w, gun).Add("AmmoMagazine", "NATO_25x184mm", 100); Hold(w, part).Add("Component", "SteelPlate", 500);
+        w.Sec(260);
+        Assert.Empty(Hold(w, open).Items); Assert.Equal(70.0, Hold(w, gun).Amount("NATO_25x184mm")); Assert.Single(Hold(w, gun).Items); Assert.Equal(150.0, Hold(w, part).Amount("SteelPlate"));
+        Assert.Equal(40.0, b.Stock.Amount("Superconductor")); Assert.Equal(12.5, b.Stock.Amount("Gold")); Assert.Equal(5.0, b.Stock.Amount("Reactor")); Assert.Equal(7.0, Hold(w, mine).Amount("Superconductor"));
+        Assert.Contains("czesci 1287/1287", d.Panel); Assert.DoesNotContain("loot", d.Panel);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Loot_stays_when_the_base_is_an_allys_or_full_and_the_ship_is_filled_all_the_same(bool ally)
+    {
+        var w = new World(); var d = new Drone(w); var b = Rich(w); d.SitIn(b.Port); d.Boot(); w.Sec(3);
+        if (ally) b.Store.V["OwnerId"] = 777L; else b.Stock.Room = 0;
+        var open = Free(d)[0]; for (int i = 0; i < 6; i++) Hold(w, open).Add("Component", "Loot" + i, 3);
+        w.Sec(200); Assert.Equal(6, Hold(w, open).Items.Count); Assert.Contains("loot zostaje", d.Panel);
+        Assert.All(Tagged(d, "[Ammo]"), x => Assert.Equal(50.0, w.CargoOf(x).Amount("LargeCalibreAmmo")));
+        if (!ally) { b.Stock.Room = 1e9; w.Sec(120); Assert.Empty(Hold(w, open).Items); Assert.DoesNotContain("loot", d.Panel); }
+    }
+
+    [Fact]
+    public void Dok_without_a_word_from_the_base_flies_to_the_place_noted_in_the_port()
+    {
+        var w = new World(); var d = new Drone(w); var b = new Base(w, new Vector3D(1000, 0, 0)); var r = new Radio(w, d, b) { Deaf = true }; r.Jam();
+        d.Pb.V["CustomData"] = "Baza=9000;9000;0;100"; d.Sit(); d.SitIn(b.Port); d.Boot(); w.Sec(8);
+        World.Lock(d.Con, null); w.Pos = new Vector3D(-3000, 0, 0); d.Boot(""); w.Sec(2);
+        w.Tick("dok"); Assert.Equal("Home", d.State); string way = ""; for (int i = 0; i < 24 && !d.Panel.Contains("czekam na sygnal"); i++) { w.Sec(10); way += (int)Vector3D.Distance(d.F<Vector3D>("_p"), b.Centre) + "/" + (int)w.Vel.Length() + " "; } Assert.True(d.Panel.Contains("czekam na sygnal"), way); w.Sec(20); Assert.Equal("Home", d.State);
+        Assert.True(Vector3D.Distance(d.F<Vector3D>("_p"), b.Centre) < 500, d.F<Vector3D>("_p").ToString()); Assert.Contains("czekam na sygnal portu", d.Panel);
+    }
+
+    // The front cameras in the order of the script, each with range and a ray that answers what see says of its number.
+    static List<P> Eyes(Drone d, Func<int, MyDetectedEntityInfo> see)
+    {
+        var l = d.Cams.Where(c => Vector3D.Dot(World.Matrix(c).Forward, World.Matrix(d.Pit).Forward) > 0.99).ToList();
+        foreach (var c in d.Cams) { c.V["AvailableScanRange"] = 9000.0; c.V["RaycastDistanceLimit"] = -1.0; int n = l.IndexOf(c); c.F["Raycast"] = a => see(n); }
+        return l;
+    }
+
+    /// <summary>The game says CanScan for a camera that is off, and its ray then finds nothing.</summary>
+    [Theory]
+    [InlineData("IsWorking")]
+    [InlineData("EnableRaycast")]
+    public void Namierz_asks_no_camera_that_is_off(string what)
+    {
+        var w = new World(); var d = new Drone(w); d.Sit(); d.Boot(); w.Sec(3); var at = d.F<Vector3D>("_p") + World.Matrix(d.Pit).Forward * 2000; List<P> eyes = null;
+        eyes = Eyes(d, n => n >= 0 && !eyes[n].Get<bool>(what) ? new MyDetectedEntityInfo() : Ship(77, MyRelationsBetweenPlayerAndBlock.Neutral, at));
+        for (int i = 0; i < eyes.Count - 1; i++) eyes[i].V[what] = false;
+        w.Tick("namierz"); Assert.StartsWith("neutralny", d.F<string>("_msg"));
+    }
+
+    /// <summary>One camera looks at the own hull: the next command asks another one.</summary>
+    [Fact]
+    public void Namierz_takes_another_camera_each_time()
+    {
+        var w = new World(); var d = new Drone(w); d.Sit(); d.Boot(); w.Sec(3); var asked = new List<int>();
+        var eyes = Eyes(d, n => { asked.Add(n); return new MyDetectedEntityInfo(); });
+        for (int i = 0; i < eyes.Count; i++) { w.Tick("namierz"); w.Sec(1); }
+        Assert.Equal(eyes.Count, asked.Distinct().Count());
+    }
+
+    /// <summary>A contact that has become ours: the ray says nothing new of it, so the old place is no answer.</summary>
+    [Fact]
+    public void Namierz_does_not_answer_with_an_old_contact()
+    {
+        var w = new World(); var d = new Drone(w); d.Sit(); d.Boot(); w.Sec(3); var p = d.F<Vector3D>("_p"); var nose = World.Matrix(d.Pit).Forward;
+        var e = Ship(77, MyRelationsBetweenPlayerAndBlock.Neutral, p + nose * 2500); Eyes(d, n => e);
+        w.Tick("namierz"); Assert.StartsWith("neutralny", d.F<string>("_msg"));
+        e = Ship(77, MyRelationsBetweenPlayerAndBlock.Owner, p + nose * 1500);
+        w.Sec(1); w.Tick("namierz"); Assert.StartsWith("nic przed dziobem", d.F<string>("_msg"));
+    }
+
+    [Fact]
+    public void In_the_port_the_cameras_follow_while_somebody_is_seated()
+    {
+        var w = new World(); var d = new Drone(w); var b = new Base(w, new Vector3D(1000, 0, 0)); d.SitIn(b.Port); d.Sit(); d.Boot(); w.Sec(3); int rays = 0;
+        var at = d.F<Vector3D>("_p") + World.Matrix(d.Pit).Forward * 2000; Eyes(d, n => { rays++; return Ship(77, MyRelationsBetweenPlayerAndBlock.Neutral, at); });
+        w.Tick("namierz"); w.Sec(25); Assert.True(rays > 5); Assert.Equal(1, Dots(d));
+        d.Sit(false); w.Sec(3); rays = 0; w.Sec(10); Assert.Equal(0, rays);
+    }
+
     /// <summary>filtr: all, enemies, neutrals, all. Only the picture: the count of enemies and the alarm stay.</summary>
     [Fact]
     public void Filtr_chooses_whom_the_scanner_shows()
@@ -664,11 +898,11 @@ public class TestsNeutral
         x.V["CustomName"] = "JFS.Skrzynia [Ammo] 5"; y.V["CustomName"] = "JFS.Druga [czesci]";
         d.SitIn(b.Port); d.Boot(); w.Sec(200);
         foreach (var k in new[] { x, y }) { Assert.Single(w.CargoOf(k).Items); Assert.Equal(70.0, w.CargoOf(k).Amount("NATO_25x184mm")); }
-        Assert.Equal("JFS.Skrzynia 5 [Dzialko]", d.Name(x)); Assert.Equal("JFS.Druga [Dzialko]", d.Name(y));
+        Assert.Equal("JFS.Skrzynia 5", d.Name(x)); Assert.Equal("JFS.Druga", d.Name(y)); foreach (var k in new[] { x, y }) Assert.True(Role(k, "[Dzialko]") && !Role(k, "[Ammo]") && !Role(k, "[Czesci]"));
         Assert.Equal(2, Tagged(d, "[Ammo]").Count); Assert.Equal(3, Tagged(d, "[Czesci]").Count);
         // The gun is lost: its box does not become a store for something else.
         var ammo = Tagged(d, "[Ammo]"); w.Destroy(d.Gatlings[0]); foreach (var k in ammo) w.Destroy(k);
-        w.Tick("odswiez"); w.Sec(3); Assert.Equal("JFS.Skrzynia 5 [Dzialko]", d.Name(x));
+        w.Tick("odswiez"); w.Sec(3); Assert.True(Role(x, "[Dzialko]") && !Role(x, "[Ammo]"));
     }
 
     [Fact]
@@ -679,7 +913,7 @@ public class TestsNeutral
         d.Pb.V["CustomData"] = "Ilosci=4";                                          // these lines are his, not of an older version
         far[0].V["CustomData"] = "Czesci SteelPlate=50\nCzesci Thrust=0"; d.Gatlings[0].V["CustomData"] = "Amunicja NATO_25x184mm=8";
         d.SitIn(b.Port); d.Boot(); w.Sec(200); d.Boot(); w.Sec(20);
-        Assert.Empty(Tagged(d, "[Czesci]"));                                        // four with the tag: no other one gets it
+        Assert.Equal(far.Count, Tagged(d, "[Czesci]").Count); Assert.All(far, x => Assert.True(Role(x, "[Czesci]")));                                        // four with the tag: no other one gets it
         Assert.All(far, x => Assert.Equal(120.0, w.CargoOf(x).Amount("Construction")));
         Assert.Equal(50.0, w.CargoOf(far[0]).Amount("SteelPlate")); Assert.Equal(0.0, w.CargoOf(far[0]).Amount("Thrust")); Assert.Equal(8.0, w.CargoOf(d.Gatlings[0]).Amount("NATO_25x184mm"));
         Assert.Single(far[0].Get<string>("CustomData").Split('\n'), l => l.StartsWith("Czesci SteelPlate"));

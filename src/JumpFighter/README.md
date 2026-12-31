@@ -40,6 +40,10 @@ Z portu wylatujesz sam: usiądź w fotelu, silniki i żyroskopy włączą się w
 - w grawitacji powyżej około 0,05 g: tam dokuj ręcznie;
 - dalej niż 20 km od bazy (`DockMaxKm`): najpierw skocz bliżej.
 
+**Pozycja bazy.** W porcie skrypt zapisuje ją w Custom Data PB, razem z antenami laserowymi bazy: `Baza=x;y;z;promień;x,y,z;x,y,z`. Odświeża co minutę, także po zmianie bazy.
+- **`dok` bez sygnału bazy:** leci do zapisanej pozycji, staje około 120 m od bazy i czeka na sygnał portu. Samego portu nie zgaduje.
+- **Laser:** celuje w zapisane anteny od razu, bez radia. Zapis powstaje w porcie, więc raz zadokuj. Bazę w ruchu znajdzie dopiero przez radio.
+
 **Silniki w porcie.** Gdy ktoś siedzi w fotelu, silniki i żyroskopy są włączone i statek jest gotowy do odlotu. Gdy nikt nie siedzi, w porcie są wyłączone. Uwaga: w porcie na ruchomym statku klawisze ruchu pchają wtedy oba statki.
 
 Dolny connector jest dla Ciebie. Port złapany nim też liczy się jako port. Mały statek podpięty do któregoś connectora nie wyłącza silników.
@@ -60,7 +64,7 @@ Dolny connector jest dla Ciebie. Port złapany nim też liczy się jako port. Ma
 - Skopiuj całość i na karcie GPS kliknij "New from clipboard". `duzy` / `maly` to rozmiar statku, `osoba` to gracz, liczba to końcówka id, dalej data i czas serwera.
 - Ten sam wróg ma jedną linię z ostatnim miejscem, odświeżaną najwyżej co 15 s. Twoje własne linie zostają.
 - Wróg, którego widzi tylko AI Defensive, nie trafia do logu: ten blok nie podaje miejsca.
-- `Ignore` w nazwie kokpitu wyłącza log.
+- `Ignore=1` w Custom Data kokpitu wyłącza log.
 
 **Naprawa.** Po 60 s bez wroga i bez trafienia stojący statek wzywa drona spawacza. Zniszczone bloki odbuduje, gdy masz projektor i listę z `tools/bplist.py` w Custom Data PB. Blueprint `_1` nie ma projektora.
 
@@ -78,16 +82,16 @@ Dolny connector jest dla Ciebie. Port złapany nim też liczy się jako port. Ma
 | uran | każdy reaktor | 100 kg | `Uran kg=100` |
 | lód | każdy generator O2/H2 | 2500 kg | `Lod kg=2500` |
 | amunicja | każde działko | do pełna (przy ekwipunku 10x gatling 240 sztuk, assault i artyleria po 60) | `Amunicja NATO_25x184mm=1000` |
-| amunicja tego działka | skrzynia pod nim, `[Dzialko]` | 70 sztuk | `Amunicja NATO_25x184mm=70` |
-| zapasowa amunicja | 2 skrzynie `[Ammo]` | w każdej 50 sztuk każdego rodzaju | `Amunicja LargeCalibreAmmo=50` |
-| części do naprawy | 3 skrzynie `[Czesci]` | w każdej cała lista `Parts` z CONFIG, około 6 t | `Czesci SteelPlate=150` |
+| amunicja tego działka | skrzynia pod nim, `Dzialko=1` | 70 sztuk | `Amunicja NATO_25x184mm=70` |
+| zapasowa amunicja | 2 skrzynie `Ammo=1` | w każdej 50 sztuk każdego rodzaju | `Amunicja LargeCalibreAmmo=50` |
+| części do naprawy | 3 skrzynie `Czesci=1` | w każdej cała lista `Parts` z CONFIG, około 6 t | `Czesci SteelPlate=150` |
 
 - Skrypt sam dopisuje brakujące linie. Potem liczy się linia, nie CONFIG: zmień liczbę w bloku, 0 = nie bierz.
 - Części bierze tylko z kontenerów Twojego właściciela, nie sojusznika. Amunicję, uran i lód także z bazy sojusznika.
-- **Skrzynie wybiera skrypt.** Pod działkiem: ta, na której działko stoi. `[Ammo]` i `[Czesci]`: wolne skrzynie najbliżej środka statku. Żeby wybrać inne, przenieś znacznik w nazwie i podaj `odswiez`. Znacznik na większej liczbie skrzyń też działa, na mniejszej skrypt dobierze brakujące (`AmmoBoxes`, `PartBoxes`). Każda skrzynia ma jedną rolę: spod działka skrypt zdejmuje `[Ammo]` i `[Czesci]`.
+- **Skrzynie wybiera skrypt** i zapisuje to w ich Custom Data. Pod działkiem: ta, na której działko stoi. `Ammo=1` i `Czesci=1`: wolne skrzynie najbliżej środka statku. Żeby wybrać inną, wpisz tę linię w jej Custom Data, w starej zmień na `0`, i podaj `odswiez`. Linia w większej liczbie skrzyń też działa, w mniejszej skrypt dobierze brakujące (`AmmoBoxes`, `PartBoxes`). Każda skrzynia ma jedną rolę: spod działka skrypt zdejmuje `Ammo` i `Czesci`.
 - **Masa:** pełny zapas z lodem i amunicją w działkach to najwyżej 120 t, przy domyślnych ilościach i bez nadwyżek w skrzyniach (amunicja do 92 t, części 18 t), około 15% masy pustego statku. Przyspiesza i hamuje wtedy słabiej.
-- Ilości z poprzedniej wersji skrypt podmienia na nowe, raz. Zapamiętuje to linią `Ilosci=4` w Custom Data PB. Twoje późniejsze zmiany zostają. Towaru, który już leży w skrzyni, nie przekłada ani nie wyładowuje.
-- **Po aktualizacji z `Ilosci=3`:** jeśli skrzynie `[Dzialko]` były pełne, wyjmij z każdej ręcznie 30 magazynków (100 -> 70). Inaczej na pokładzie zostaje około 11 t ponad 120 t, a panel tej nadwyżki nie pokazuje.
+- Ilości z poprzedniej wersji skrypt podmienia na nowe, raz. Zapamiętuje to linią `Ilosci=4` w Custom Data PB. Twoje późniejsze zmiany zostają.
+- **Łup z walki.** W porcie wszystko, czego nie ma na liście danej skrzyni, i nadwyżki ponad ilość z linii idą do kontenerów bazy (Twojego właściciela), po jednym stosie na raz. Dotyczy kontenerów i connectorów statku, nie kokpitu. Własne rzeczy trzymaj w skrzyni z linią `Ignore=1` w Custom Data (działa od razu), w kokpicie albo w cryo: ich skrypt nie rozładowuje. Panel `loot zostaje`: baza jest pełna, cudza albo nie ma drogi przenośnikami. Wyłącznik: `UnloadLoot = false`.
 - Panel PB pokazuje `Zapas: ... czesci 900/1287`, a przy kłopocie `brak dostawy` (baza tego nie ma albo nie ma drogi przenośnikami) lub `brak miejsca`.
 - Dron spawacz przywozi własne komponenty z bazy. Zapas na statku jest dla Ciebie, do ręcznej naprawy w polu.
 - Skrzynia i działka muszą mieć połączenie przenośnikami z connectorem.
@@ -105,24 +109,32 @@ Gdy blok nie da się ustawić, panel PB to napisze.
 ## Ekrany
 
 - Kokpit: górny środkowy - lot, lewy górny - energia i jump drive, prawy górny - gaz i amunicja (`ScrFlight`, `ScrEnergy`, `ScrGas`). Rysuje je tylko, gdy ktoś siedzi.
-- Przezroczysty LCD `[Skaner]`: kto jest wokół statku. `filtr` zmienia tylko obraz: licznik `Wrogow`, alarm i obrona działają bez zmian. Po Recompile widać wszystkich.
+- Przezroczysty LCD (`Skaner=1` w Custom Data): kto jest wokół statku. `filtr` zmienia tylko obraz: licznik `Wrogow`, alarm i obrona działają bez zmian. Po Recompile widać wszystkich.
 
 **Namierzanie kamerą.** Wieżyczki nie zgłaszają neutralnych, więc na skanerze zwykle ich nie ma. Wyceluj dziobem w statek i podaj `namierz`: kamera wysyła jeden promień i statek pojawia się na skanerze (neutralny na żółto). Potem kamery same go śledzą, dopóki go widzą. Po 20 s bez trafienia znika.
 
 - Pudło? Popraw dziób i podaj `namierz` jeszcze raz. Promień jest cienki, a kamery same nikogo nie szukają.
+- W porcie kamery śledzą tylko, gdy ktoś siedzi w fotelu.
 - Wieżyczki nie dostają tego celu. Zasięg: `AimRange` w CONFIG, serwer może go skrócić.
+- Drzwi: co 10 s skrypt zamyka wszystkie otwarte (`DoorSec` w CONFIG, 0 = nigdy). Drzwi z `Ignore=1` w Custom Data zostawia.
 - Światła: czerwone miga - wróg albo ucieczka, pomarańczowe - uszkodzenie, żółte - ostrzeżenie, niebieskie - dron spawacz, zielone - port, białe - spokój.
 
-## Znaczniki w nazwach
+## Ustawienia bloków w Custom Data
 
-| Znacznik | Znaczenie |
+Wpisz linię w Custom Data bloku i podaj `odswiez`. `0` zamiast `1` = nie ten blok.
+
+| Linia | Znaczenie |
 |---|---|
-| `[Dok]` | connector dla autopilota (bez znacznika: ten, który patrzy do tyłu) |
-| `[Skaner]` | panel skanera |
-| `[Dzialko]` | skrzynia pod działkiem, tylko jego amunicja |
-| `[Ammo]` | skrzynia na zapas amunicji każdego rodzaju |
-| `[Czesci]` | skrzynia na części do naprawy |
-| `Ignore` | skrypt nie rusza ustawień tego bloku (także HUD, zbiorniki, jump drive, AI). Wyjątek: silniki, żyroskopy, baterie i connectory skrypt mimo to włącza i używa |
+| `Ignore=1` | skrypt nie rusza ustawień ani zawartości tego bloku (także HUD, zbiorniki, jump drive, AI). Wyjątek: silniki, żyroskopy, baterie i connectory skrypt mimo to włącza i używa |
+| `Dok=1` | connector dla autopilota (bez tej linii: ten, który patrzy do tyłu) |
+| `Skaner=1` | panel skanera |
+| `Ammo=1` | skrzynia na zapas amunicji każdego rodzaju |
+| `Czesci=1` | skrzynia na części do naprawy |
+
+`Dzialko=1` wpisuje skrypt: skrzynia pod działkiem, tylko jego amunicja.
+
+- Stare znaczniki z nazw (`[Ammo]`, `[Czesci]`, `[Dzialko]`, `[Skaner]`, `[Dok]`) skrypt sam przenosi do Custom Data i usuwa z nazwy.
+- `Ignore` w nazwie też działa. Jest potrzebne w jednym przypadku: gdy dron spawacz ma nie naprawiać bloku, bo on czyta tylko nazwy.
 
 ## Do sprawdzenia w grze
 

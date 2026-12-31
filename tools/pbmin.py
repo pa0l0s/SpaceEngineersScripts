@@ -362,13 +362,14 @@ def main(path, rename=True, clip=True):
     bodies = [body_of(p) for p in [path] + extra]
     if bodies[0] is None:
         sys.exit("pbmin: no copy markers in " + path)
-    # What does not fit gets longer lines, then CONFIG blocks of the modules without comments: those of the script itself stay.
-    for line, bare in ((LINE, False), (LONG_LINE, False), (LONG_LINE, True)):
-        cfg = "\n".join(strip_code(b[1]) if bare and i else b[1] for i, b in enumerate(bodies) if b[1])
+    # What does not fit gets longer lines, then CONFIG blocks of the modules without comments, then these as code like
+    # any other, with short names, still before the code that may start with their values: the CONFIG of the script itself stays.
+    for line, bare, fold in ((LINE, False, False), (LONG_LINE, False, False), (LONG_LINE, True, False), (LONG_LINE, True, True)):
+        cfg = "\n".join(strip_code(b[1]) if bare and i else b[1] for i, b in enumerate(bodies) if b[1] and not (fold and i))
         parts = [squeeze(strip_code("\n".join(b[0] for b in bodies)), line)]
         if cfg:
             parts.append(CFG_START + "\n" + cfg + "\n" + CFG_END)
-        parts.append(squeeze(strip_code("\n".join(b[2] for b in bodies)), line))
+        parts.append(squeeze(strip_code("\n".join([b[1] for b in bodies[1:] if fold] + [b[2] for b in bodies])), line))
         result = "\n".join(p for p in parts if p) + "\n"
         if rename:
             result = rename_fields(result)

@@ -35,16 +35,10 @@ namespace ScriptingClass
         static readonly bool NeutralOnHit = true;
         const double NeutralKeep = 60;               // s after the last hit
         // The port
-        const string DockTag = "[Dok]";              // the connector of the autopilot; none: the one that looks back
+        // The connector of the autopilot: the one with Dok=1 in Custom Data; none: the one that looks back
         const double DockMaxKm = 20;                 // km from the base: farther away dok is refused
         const double Cruise = 100;                   // m/s on the way
         const double BoostAcc = 0.3;                 // m/s2: below, the hydrogen thrusters help
-        const double TurnSec = 15;                   // s before the port: there it turns connector first
-        const double CorridorSpeed = 4;              // m/s in front of the port
-        const double TouchSpeed = 0.2;               // m/s at contact
-        const double Clearance = 10;                 // m between the sphere around the base and the hull
-        const int MaxTries = 5;                      // failed approaches
-        const double MaxPush = 0.9;                  // share of the thrust it uses
         const double AttitudeSign = -1;              // 1 if the ship turns away
         const string BaseKey = "Baza";               // line of Custom Data: Baza=x;y;z;radius (m)
         // Enemies met: GPS lines in Custom Data of the cockpit
@@ -52,42 +46,51 @@ namespace ScriptingClass
         // Combat drones (src/AssaultDrone)
         static readonly bool AutoCall = true;        // while an enemy is seen; false = only on the command drony
         const string CallChannel = "PaoloDrone.foe"; // as in the drones
-        const float CallRange = 5000;                // m, the radio during a call. All in range see the ship
-        const double CallEvery = 5, CallKeep = 30;   // s between two calls; s the range stays up
         const double AimRange = 4000;                // m, the camera ray of the command namierz
         // Radio and laser
         static readonly bool Stealth = true;         // short radio while the laser link is stable
         const float RadioRange = 3500;               // m without a laser link
-        const float QuietRange = 200;                // m with it
-        const double LaserFarM = 20000;              // m from the base: farther away no link
         static readonly float BeaconRange = 0;                 // m, 0 = off
-        const double RepairQuiet = 60;               // s without a fight before it calls the welder drone
         // Power and gas
-        const double EngOnPct = 0.20, EngOffPct = 0.40; // battery: hydrogen engine on below, off above
-        const double H2Fill = 0.90, O2Fill = 0.90;   // the generators run below this
         // Taken in the port, up to so much. The script writes the amounts into Custom Data of each block (Uran kg=100);
         // then those lines count, not these numbers. 0 = none
         const double UranDefault = 100;              // kg, each reactor
         const double IceDefault = 2500;              // kg, each O2/H2 generator
         const double GunDefault = 1000;              // magazines in each gun, or as many as fit: full
         const double BoxDefault = 70;                // of its kind in the container under each gun
-        const double AmmoDefault = 50;               // of every kind in each [Ammo]
-        const string Parts = "SteelPlate=150,Construction=120,InteriorPlate=30,MetalGrid=30,LargeTube=12,SmallTube=30,Motor=12,Computer=20,Thrust=25"; // each [Czesci]
-        const string GunTag = "[Dzialko]", AmmoTag = "[Ammo]", PartTag = "[Czesci]"; // in the names of those containers
-        const int AmmoBoxes = 2, PartBoxes = 3;      // so many get the tag by themselves, more with the tag count too
-        // Blocks and screens. "Ignore" in the name: block left alone
+        const double AmmoDefault = 50;               // of every kind in each with Ammo=1
+        const string Parts = "SteelPlate=150,Construction=120,InteriorPlate=30,MetalGrid=30,LargeTube=12,SmallTube=30,Motor=12,Computer=20,Thrust=25"; // each with Czesci=1
+        static readonly bool UnloadLoot = true;      // all else in the containers goes to the base
+        const int AmmoBoxes = 2, PartBoxes = 3;      // so many get Ammo=1, Czesci=1 in Custom Data by themselves; more with it count too
+        // Blocks and screens. Ignore=1 in Custom Data: block left alone
         static readonly bool NameBlocks = true;      // ship, what it is, side
         const string NamePrefix = "";                // "" = capitals and digits of the grid name
         static readonly bool SetTurrets = true;      // targets and range
-        const float SensorMargin = 1;                // m beyond the hull: whoever it sees is aboard
+        const double DoorSec = 10;                   // s, so often all open doors are closed; 0 = never
         static readonly bool StatusLights = true;    // red = fight, flee; orange = broken; yellow = warning; blue = welder drone; green = port
         static readonly bool CockpitScreens = true;
         const int ScrFlight = 0, ScrEnergy = 1, ScrGas = 2; // -1 none, 0 top centre, 1 top left, 2 top right, 3 keyboard, 4, 5 bottom
+        // ----------------------
+        // Not for the player: outside CONFIG tools/pbmin.py leaves the comments out and shortens the names.
+        const double TurnSec = 15;                   // s before the port: there it turns connector first
+        const double CorridorSpeed = 4;              // m/s in front of the port
+        const double TouchSpeed = 0.2;               // m/s at contact
+        const double Clearance = 10;                 // m between the sphere around the base and the hull
+        const double H2Fill = 0.90, O2Fill = 0.90;   // the generators run below this
+        const double CallEvery = 5, CallKeep = 30;   // s between two calls; s the range stays up
+        const double EngOnPct = 0.20, EngOffPct = 0.40; // battery: hydrogen engine on below, off above
+        const int MaxTries = 5;                      // failed approaches
+        const double MaxPush = 0.9;                  // share of the thrust it uses
+        const float CallRange = 5000;                // m, the radio during a call. All in range see the ship
+        const double LaserFarM = 20000;              // m from the base: farther away no link
+        const double RepairQuiet = 60;               // s without a fight before it calls the welder drone
+        const float SensorMargin = 1;                // m beyond the hull: whoever it sees is aboard
         const double LowCharge = 0.30;               // red below, yellow below twice as much
         const double LowGas = 0.25, LowUran = 1;     // share of the tanks; kg
         const int LowShots = 5;                      // rounds of the big guns
-        // ----------------------
-        // Not for the player: outside CONFIG tools/pbmin.py leaves the comments out and shortens the names.
+        const float QuietRange = 200;                // m with it
+        // Lines of Custom Data that say what a block is: Ammo=1. 0 = not this one.
+        const string DockTag = "Dok", ScanKey = "Skaner", GunTag = "Dzialko", AmmoTag = "Ammo", PartTag = "Czesci";
         const double NeutralWait = 5;                // s without an enemy before a hit counts
         const double NeutralGap = 20;                // s between two hits at most
         const double PastFace = 1.5;                 // m past the face of the port, for its magnet
@@ -122,6 +125,8 @@ namespace ScriptingClass
         readonly List<IMyGasTank> _tanks = new List<IMyGasTank>();
         readonly List<IMyJumpDrive> _jumps = new List<IMyJumpDrive>();
         readonly List<IMyLandingGear> _gears = new List<IMyLandingGear>();
+        readonly List<IMyDoor> _doors = new List<IMyDoor>();
+        double _doorT;
         readonly List<IMyInteriorLight> _lights = new List<IMyInteriorLight>();
         static readonly Color[] Moods = { new Color(50, 220, 90), new Color(60, 160, 255), new Color(255, 200, 30), new Color(255, 110, 0), new Color(255, 30, 20), Color.White };
         readonly List<IMyUserControllableGun> _guns = new List<IMyUserControllableGun>();
@@ -219,22 +224,58 @@ namespace ScriptingClass
                 _noted = new Vector3D(x, y, z); _notedOk = true;
                 _ball = _noted; _ballV = Vector3D.Zero; _ballT = -1e9; _ballKnown = true;
                 if (r > 0) _ballR = r; else if (_ballR <= 0) _ballR = 100;
+                // Her laser antennas: aimed at before she is heard.
+                Vector3D at;
+                for (int i = 4; i < f.Length && _llAt.Count < 4; i++) if (LaserVec(f[i], out at)) _llAt.Add(at);
+                _llAt.RemoveAll(Far);
+                _antsNoted = Ants();
                 return;
             }
         }
 
         // The base answered: her place into Custom Data, when it is new by 200 m and not more often than every 30 s.
-        void NoteBase()
+        string _antsNoted = "";                // as in that line
+        // The antennas of the base for the line. Not those of another base, or of a place she has left.
+        string Ants()
         {
-            if (_time < _noteT || _notedOk && Vector3D.DistanceSquared(_ball, _noted) < 200 * 200) return;
+            string t = "";
+            foreach (var a in _llAt) if (!Far(a)) t += ";" + Math.Round(a.X) + "," + Math.Round(a.Y) + "," + Math.Round(a.Z);
+            return t;
+        }
+        bool Far(Vector3D a) { return Vector3D.Distance(a, _ball) > _ballR + 50; }
+        void NoteBase(bool now = false)
+        {
+            // Not aimed at any more; what a base has told over the laser channel herself stays.
+            if (_llPeer == 0 || _netT - _llGot > LaserLose) _llAt.RemoveAll(Far);
+            string ants = Ants();
+            if (!now && (_time < _noteT || _notedOk && Vector3D.DistanceSquared(_ball, _noted) < 200 * 200 && ants == _antsNoted)) return;
+            _antsNoted = ants;
             _noteT = _time + 30; _noted = _ball; _notedOk = true;
-            string mine = BaseKey + "=" + Math.Round(_ball.X).ToString("0") + ";" + Math.Round(_ball.Y).ToString("0") + ";" + Math.Round(_ball.Z).ToString("0") + ";" + Math.Round(_ballR).ToString("0");
+            string mine = BaseKey + "=" + Math.Round(_ball.X).ToString("0") + ";" + Math.Round(_ball.Y).ToString("0") + ";" + Math.Round(_ball.Z).ToString("0") + ";" + Math.Round(_ballR).ToString("0") + ants;
             var lines = new List<string>(Me.CustomData.Split('\n'));
             bool put = false;
             for (int i = 0; i < lines.Count; i++)
                 if (lines[i].Trim().StartsWith(BaseKey + "=")) { lines[i] = mine; put = true; break; }
             if (!put) { if (lines.Count == 1 && lines[0].Trim().Length == 0) lines[0] = mine; else lines.Add(mine); }
-            Me.CustomData = string.Join("\n", lines);
+            mine = string.Join("\n", lines);
+            if (mine != Me.CustomData) Me.CustomData = mine;
+        }
+
+        double _moorT;
+        // Once a minute in the port: where this base is, whatever was known before, and her laser antennas (the game links only within 10 m of one). For dok and the laser, when she is not heard.
+        void Moor()
+        {
+            var port = _con.OtherConnector;
+            if (port == null) return;
+            _moorT = _time + 60;
+            var hull = port.CubeGrid.WorldVolume;
+            // What this port tells of the base just now is better.
+            if (!DockHasPort || _dpPort != Mate()) { _ball = hull.Center; _ballR = hull.Radius; _ballV = _v; _ballT = _time; _ballKnown = true; }
+            var l = new List<IMyLaserAntenna>();
+            GridTerminalSystem.GetBlocksOfType(l, a => a.IsSameConstructAs(port) && !Ignored(a));
+            _llAt.Clear(); _llVel = Vector3D.Zero;
+            foreach (var a in l) if (_llAt.Count < 4) _llAt.Add(a.GetPosition());
+            NoteBase(true);
         }
 
         St Load()
@@ -268,7 +309,7 @@ namespace ScriptingClass
 
         void Find()
         {
-            _tmp.Clear(); _cons.Clear(); _ion.Clear(); _h2Thr.Clear(); _gyros.Clear(); _bats.Clear(); _ants.Clear(); _guns.Clear(); _defs.Clear(); _moves.Clear(); _lights.Clear(); _big.Clear();
+            _tmp.Clear(); _cons.Clear(); _ion.Clear(); _h2Thr.Clear(); _gyros.Clear(); _bats.Clear(); _ants.Clear(); _guns.Clear(); _defs.Clear(); _moves.Clear(); _lights.Clear(); _big.Clear(); _doors.Clear();
             _reacs.Clear(); _engs.Clear(); _gens.Clear(); _tanks.Clear(); _jumps.Clear(); _gears.Clear();
             _seats.Clear(); _cryos.Clear(); ScanClear();
             _rc = null; _pit = null; _con = _dock = null; _thrT = 0;
@@ -279,19 +320,27 @@ namespace ScriptingClass
                 var b = _all[i];
                 if (!b.IsSameConstructAs(Me)) continue;      // skips the base behind the connector
                 _tmp.Add(b); kg += b.Mass;
-                bool ignore = b.CustomName.Contains(IgnoreTag);
+                bool ignore = Ignored(b);
+                // An older version had these in the names.
+                foreach (string t in Roles)
+                {
+                    int at = ignore ? -1 : b.CustomName.IndexOf("[" + t + "]", StringComparison.OrdinalIgnoreCase);
+                    if (at < 0) continue;
+                    b.CustomName = b.CustomName.Remove(at, t.Length + 2).Replace("  ", " ").Trim();
+                    if (Flag(b, t) < 0) Mark(b, t);
+                }
                 // A cryo chamber is a cockpit for the game, but who lies in it is absent.
                 if (b is IMyCryoChamber) _cryos.Add((IMyCryoChamber)b);
                 else if (b is IMyShipController) _seats.Add((IMyShipController)b);
                 ScanTake(b);
-                if (_scan == null && b is IMyTextPanel && b.CustomName.Contains(ScanTag) && !ignore) _scan = (IMyTextPanel)b;
+                if (_scan == null && b is IMyTextPanel && !ignore && Flag(b, ScanKey) > 0) _scan = (IMyTextPanel)b;
                 if (b is IMyThrust) (Hydrogen(b) ? _h2Thr : _ion).Add((IMyThrust)b);
                 else if (b is IMyPowerProducer && b.BlockDefinition.TypeIdString.Contains("HydrogenEngine")) { if (!ignore) _engs.Add((IMyPowerProducer)b); }
                 else if (b is IMyUserControllableGun) { if (!ignore) _guns.Add((IMyUserControllableGun)b); }
                 else if (b is IMyRemoteControl) _rc = (IMyRemoteControl)b;
                 else if (b is IMyCockpit) { if (_pit == null && ((IMyCockpit)b).CanControlShip) _pit = (IMyCockpit)b; }
                 else if (Take(b, _gyros) || Take(b, _bats) || Take(b, _reacs) || Take(b, _tanks) || Take(b, _jumps) || Take(b, _gears) || Take(b, _cons) || Take(b, _defs) || Take(b, _moves)) { }
-                else if (!ignore && (Take(b, _gens) || Take(b, _ants) || Take(b, _lights))) { }
+                else if (!ignore && (Take(b, _gens) || Take(b, _ants) || Take(b, _lights) || Take(b, _doors))) { }
             }
             _cab = _pit;
             if (_pit == null) _pit = _rc;
@@ -299,7 +348,9 @@ namespace ScriptingClass
             double most = -9;
             for (int i = 0; i < _cons.Count; i++)
             {
-                double back = _cons[i].CustomName.Contains(DockTag) ? 9 : _pit != null ? Vector3D.Dot(_cons[i].WorldMatrix.Forward, _pit.WorldMatrix.Backward) : 0;
+                int own = Flag(_cons[i], DockTag);
+                if (own == 0) continue;
+                double back = own > 0 ? 9 : _pit != null ? Vector3D.Dot(_cons[i].WorldMatrix.Forward, _pit.WorldMatrix.Backward) : 0;
                 if (back > most) { most = back; _dock = _cons[i]; }
             }
             _con = _dock;
@@ -307,9 +358,10 @@ namespace ScriptingClass
             Face();
             _huds.Clear();
             var p = _cab as IMyTextSurfaceProvider;
-            for (int k = 0; CockpitScreens && p != null && !_cab.CustomName.Contains(IgnoreTag) && k < 3; k++)
+            for (int k = 0; CockpitScreens && p != null && !Ignored(_cab) && k < 3; k++)
                 if (_hudNo[k] >= 0 && _hudNo[k] < p.SurfaceCount) _huds.Add(new KeyValuePair<int, IMyTextSurface>(k, p.GetSurface(_hudNo[k])));
-            LaserSetup(_tmp);
+            LaserSetup(_tmp.FindAll(b => !Ignored(b)));
+            _storeOld = true; _storeT = 0;
             _all.Clear();
             // Until it is weighed in flight: the blocks with a terminal, and a guess for the armour.
             _mass = Math.Max(100, kg * 1.2);
@@ -362,16 +414,16 @@ namespace ScriptingClass
         {
             _aiBad = "";
             // No panel is marked as the scanner: the transparent LCD in front of the cockpit is.
-            for (int i = 0; NameBlocks && _scan == null && i < _tmp.Count; i++)
+            for (int i = 0; _scan == null && i < _tmp.Count; i++)
             {
                 var b = _tmp[i];
-                if (b is IMyTextPanel && b.BlockDefinition.SubtypeId.Contains("TransparentLCD") && !b.CustomName.Contains(IgnoreTag)) { b.CustomName += " " + ScanTag; _scan = (IMyTextPanel)b; }
+                if (b is IMyTextPanel && b.BlockDefinition.SubtypeId.Contains("TransparentLCD") && !Ignored(b) && Flag(b, ScanKey) < 0) { Mark(b, ScanKey); _scan = (IMyTextPanel)b; }
             }
             Rename();
             for (int i = 0; i < _tmp.Count; i++)
             {
                 var b = _tmp[i];
-                if (b.CustomName.Contains(IgnoreTag)) continue;
+                if (Ignored(b)) continue;
                 if (b.ShowOnHUD) b.ShowOnHUD = false;
                 var beacon = b as IMyBeacon;
                 if (beacon != null) { beacon.Enabled = BeaconRange > 0; if (BeaconRange > 0) beacon.Radius = BeaconRange; }
@@ -382,15 +434,15 @@ namespace ScriptingClass
                 if (start && b is IMyReflectorLight) ((IMyReflectorLight)b).Enabled = false;
             }
             for (int i = 0; i < _bats.Count; i++) _bats[i].Enabled = true;
-            foreach (var t in _tanks) if (!t.CustomName.Contains(IgnoreTag)) t.Enabled = true;
-            foreach (var j in _jumps) if (!j.CustomName.Contains(IgnoreTag)) j.Enabled = j.Recharge = true;
+            foreach (var t in _tanks) if (!Ignored(t)) t.Enabled = true;
+            foreach (var j in _jumps) if (!Ignored(j)) j.Enabled = j.Recharge = true;
             for (int i = 0; i < _gyros.Count; i++) _gyros[i].GyroPower = 1;
             for (int i = 0; i < _cons.Count; i++) { _cons[i].Enabled = true; _cons[i].ThrowOut = _cons[i].CollectAll = false; }
             Radio();
             if (start && _rc != null) _rc.SetAutoPilotEnabled(false);
             for (int i = 0; i < _defs.Count; i++) Defence(_defs[i]);
             for (int i = 0; i < _moves.Count; i++)
-                if (!_moves[i].CustomName.Contains(IgnoreTag)) { _moves[i].CollisionAvoidance = true; if (_moves[i].GetProperty(BehaviorId) == null) Bad(NoBehavior); }
+                if (!Ignored(_moves[i])) { _moves[i].CollisionAvoidance = true; if (_moves[i].GetProperty(BehaviorId) == null) Bad(NoBehavior); }
             if (start) Move(false);
             Wants();
             _scr = Me.SurfaceCount > 0 ? Me.GetSurface(0) : null;
@@ -401,7 +453,7 @@ namespace ScriptingClass
         // The mode and the distance are only in the terminal, not in the API. A server with another version of the game must not stop the script here.
         void Defence(IMyDefensiveCombatBlock d)
         {
-            if (d.CustomName.Contains(IgnoreTag)) return;
+            if (Ignored(d)) return;
             d.Enabled = true;
             // Each by itself: one that this version of the game does not know must not keep the others from being set.
             foreach (var set in new Action[]
@@ -510,7 +562,7 @@ namespace ScriptingClass
         string Called(IMyTerminalBlock b, string now)
         {
             string mark = "";
-            foreach (string t in new[] { ScanTag, DockTag, GunTag, AmmoTag, PartTag, IgnoreTag }) if (now.Contains(t)) { mark += " " + t; now = now.Replace(t, "").Trim(); }
+            if (now.Contains(IgnoreTag)) { mark = " " + IgnoreTag; now = now.Replace(IgnoreTag, "").Trim(); }
             // A number that the game gave goes.
             int k, sp = now.LastIndexOf(' ');
             if (sp > 0 && int.TryParse(now.Substring(sp + 1), out k)) now = now.Substring(0, sp);
@@ -559,7 +611,7 @@ namespace ScriptingClass
         // There, whole and of this ship. "Ignore" counts only for what looks around: a gyro or a thruster with it is flown with all the same.
         bool Ok(IMyTerminalBlock b)
         {
-            return b != null && Ours(b) && b.IsFunctional && !((b is IMyLargeTurretBase || b is IMySensorBlock || b is IMyCameraBlock) && b.CustomName.Contains(IgnoreTag));
+            return b != null && Ours(b) && b.IsFunctional && !((b is IMyLargeTurretBase || b is IMySensorBlock || b is IMyCameraBlock) && Ignored(b));
         }
 
         // Locked to a port: a station, or a ship at least as big as this one. Something small that hangs on a connector is cargo: the ship flies with it.
@@ -653,14 +705,14 @@ namespace ScriptingClass
                 for (int i = 0; i < _moves.Count; i++) if (Idle(_moves[i])) { Move(true); break; }
             }
             // One switched on by hand for a route is left alone, until the Defensive block uses it to run with the pilot aboard.
-            if (!want && DefFlees()) for (int i = 0; i < _moves.Count; i++) if (Ours(_moves[i]) && _moves[i].Enabled && !_moves[i].CustomName.Contains(IgnoreTag)) { Move(false); return; }
+            if (!want && DefFlees()) for (int i = 0; i < _moves.Count; i++) if (Ours(_moves[i]) && _moves[i].Enabled && !Ignored(_moves[i])) { Move(false); return; }
         }
 
         double _aiT;
         // An AI block of the script that is off, or its behavior is.
         bool Idle(IMyFunctionalBlock b)
         {
-            if (!Ok(b) || b.CustomName.Contains(IgnoreTag)) return false;
+            if (!Ok(b) || Ignored(b)) return false;
             return !b.Enabled || b.GetProperty(BehaviorId) != null && !b.GetValueBool(BehaviorId);
         }
 
@@ -673,7 +725,7 @@ namespace ScriptingClass
             for (int i = 0; i < _moves.Count; i++)
             {
                 var m = _moves[i];
-                if (!Ours(m) || m.CustomName.Contains(IgnoreTag)) continue;
+                if (!Ours(m) || Ignored(m)) continue;
                 if (on) m.AlignToPGravity = _grav > FlyG;      // a tilted ship falls
                 else Behave(m, false);
                 m.Enabled = on;
@@ -740,17 +792,18 @@ namespace ScriptingClass
             bool tick = sec || _time - _tickT > 0.09;
             Measure();
             if (sec) Aboard();
+            if (DoorSec > 0 && _time >= _doorT)
+            {
+                _doorT = _time + DoorSec;
+                foreach (var x in _doors) if (Ours(x) && x.Status == DoorStatus.Open) x.CloseDoor();
+            }
             if (!string.IsNullOrWhiteSpace(argument)) Command(argument.Trim().ToLower().Replace('\u00f3', 'o').Replace('\u015b', 's').Replace('\u017c', 'z').Replace('\u0107', 'c'));     // typed with Polish letters
             bool lane = _st == St.Dock;
             DockRadioTick(lane || _st == St.Home && _nearPort, lane, !Attached && _seatPort != 0 && _dpPort == _seatPort);
             // The time and the place of the answer itself: the same answer read again a second later is not newer.
-            if (DockHasPort) { _ball = _dpMsg.Item4; _ballV = _dpMsg.Item2 + _dpMsg.Item3.Cross(_dpMsg.Item4 - _dpMsg.Item1.Translation); _ballR = _dpMsg.Item5; _ballT = _time - DockAge; _ballKnown = true; NoteBase(); }
-            else if (!_ballKnown && Attached && _con.OtherConnector != null)
-            {
-                // Nobody has told where the base is: what it is locked to is taken for her.
-                var hull = _con.OtherConnector.CubeGrid.WorldVolume;
-                _ball = hull.Center; _ballV = _v; _ballR = hull.Radius; _ballT = _time; _ballKnown = true; NoteBase();
-            }
+            // In a port only that one: another base may answer too.
+            if (DockHasPort && (!Attached || _dpPort == Mate())) { _ball = _dpMsg.Item4; _ballV = _dpMsg.Item2 + _dpMsg.Item3.Cross(_dpMsg.Item4 - _dpMsg.Item1.Translation); _ballR = _dpMsg.Item5; _ballT = _time - DockAge; _ballKnown = true; NoteBase(); }
+            if (sec && Attached && _time >= _moorT) Moor();
             PinTake();
             _tau = Tau;
             if (Flying && (_halt || Helm == null)) Halt();
@@ -764,7 +817,7 @@ namespace ScriptingClass
             if (!sec)
             {
                 if (_sits && _time >= _drawT) Frame();
-                else if (!Screen() && !Attached) RayTick();
+                else if (!Screen() && (_sits || !Attached)) RayTick();
             }
             if (sec)
             {
@@ -868,22 +921,24 @@ namespace ScriptingClass
         // The command "namierz": one ray along the nose, for whom no turret sees. The scanner then follows what it hit. The turrets are not told.
         void Aim()
         {
-            // The camera with the most range: one whose view is blocked is not asked twice in a row.
+            // The camera with the most range; of equal ones the first after the last that was used: the view of one may be blocked.
             IMyCameraBlock eye = null;
             double far = 1;
-            foreach (var k in _cams)
+            for (int i = 0, n = _cams.Count, at = _camAt; i < n; i++)
             {
-                if (!Ok(k) || _pit == null || k.WorldMatrix.Forward.Dot(_pit.WorldMatrix.Forward) < 0.9) continue;
+                var k = _cams[(at + i) % n];
+                if (!Ok(k) || !k.IsWorking || !k.EnableRaycast || _pit == null || k.WorldMatrix.Forward.Dot(_pit.WorldMatrix.Forward) < 0.9) continue;
                 double can = Math.Min(AimRange, k.AvailableScanRange), most = k.RaycastDistanceLimit;
                 if (most >= 0) can = Math.Min(can, most);
-                if (can > far && k.CanScan(can)) { far = can; eye = k; }
+                if (can > far && k.CanScan(can)) { far = can; eye = k; _camAt = (at + i) % n + 1; }
             }
             if (eye == null) { Say("przednia kamera niegotowa"); return; }
             _rayRun = _run;
             var e = eye.Raycast(far, 0, 0);
             bool foe = See(e, ByRay);
             var c = _contacts.Find(x => x.Id == e.EntityId);
-            if (e.IsEmpty() || c == null) { Say("nic przed dziobem, zasieg " + far.ToString("0") + " m"); return; }
+            // Not brought up to date by this ray: nothing there, or it is ours.
+            if (c == null || c.SeenT < _time) { Say("nic przed dziobem, zasieg " + far.ToString("0") + " m"); return; }
             _scanOn = true;
             if (!Shown(c)) _scanWho = 0;
             Say((foe ? "wrog " : Friend(c.Rel) ? "swoj " : "neutralny ") + c.Name + " " + (Far(c) / 1000).ToString("0.0") + " km");
@@ -1106,7 +1161,7 @@ namespace ScriptingClass
         // Everybody near gets the Custom Data anew with each write: not more often than every 15 s, sooner than ScanLook forgets a contact.
         void LogFoes()
         {
-            if (FoeLog <= 0 || _time < _logT || !Ok(_cab) || _cab.CustomName.Contains(IgnoreTag)) return;
+            if (FoeLog <= 0 || _time < _logT || !Ok(_cab) || Ignored(_cab)) return;
             var all = _contacts.FindAll(c => c.Rel == Enemy && c.Type != Beast && c.SeenT > _logged);
             if (all.Count == 0) return;
             all.Sort((a, b) => a.SeenT.CompareTo(b.SeenT));        // each goes to the top: the one seen last ends there
@@ -1181,7 +1236,7 @@ namespace ScriptingClass
                 if (!Ok(t)) continue;
                 if (!Hydrogen(t)) { o += t.FilledRatio; on++; continue; }
                 h += t.FilledRatio; hn++;
-                if (t.IsWorking && !(t.Stockpile && t.CustomName.Contains(IgnoreTag))) fly += t.FilledRatio;
+                if (t.IsWorking && !(t.Stockpile && Ignored(t))) fly += t.FilledRatio;
             }
             _h2 = hn > 0 ? h / hn : -1; _o2 = on > 0 ? o / on : -1; _h2Fly = hn > 0 ? fly / hn : 0;
         }
@@ -1243,14 +1298,30 @@ namespace ScriptingClass
         bool _storeOld;                        // something was not in them: look again
         double _storeT, _aimT;
 
-        static bool Has(IMyTerminalBlock b, string tag) { return b.CustomName.IndexOf(tag, StringComparison.OrdinalIgnoreCase) >= 0; }
+        static readonly string[] Roles = { DockTag, ScanKey, GunTag, AmmoTag, PartTag };
+        // A line of Custom Data: Ammo=1, or the word alone. -1 = no such line, 0 = switched off.
+        static int Flag(IMyTerminalBlock b, string key)
+        {
+            string d = b.CustomData;
+            if (d.IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0)
+                foreach (var line in d.Split('\n'))
+                {
+                    var f = line.Split('=');
+                    if (f[0].Trim().Equals(key, StringComparison.OrdinalIgnoreCase)) return f.Length > 1 && f[1].Trim() == "0" ? 0 : 1;
+                }
+            return -1;
+        }
+        // In the name too: the modules and the other ships look there.
+        static bool Ignored(IMyTerminalBlock b) { return b.CustomName.Contains(IgnoreTag) || Flag(b, IgnoreTag) > 0; }
+        static void Mark(IMyTerminalBlock b, string key) { if (Flag(b, key) < 1) { Cut(b, key); Put(b, key + "=1"); } }
+        static void Put(IMyTerminalBlock b, string line) { string d = b.CustomData; b.CustomData = d + (d.Length == 0 || d.EndsWith("\n") ? "" : "\n") + line; }
 
         // Who is to be filled with what, and the lines that are missing. When the blocks were looked for.
         void Wants()
         {
             _wants.Clear();
             Renew();
-            for (int i = 0; i < _reacs.Count; i++) if (!_reacs[i].CustomName.Contains(IgnoreTag)) Wish(_reacs[i], 0, "Uran kg", MyItemType.MakeIngot("Uranium"), UranDefault);
+            for (int i = 0; i < _reacs.Count; i++) if (!Ignored(_reacs[i])) Wish(_reacs[i], 0, "Uran kg", MyItemType.MakeIngot("Uranium"), UranDefault);
             for (int i = 0; i < _gens.Count; i++) Wish(_gens[i], 1, "Lod kg", MyItemType.MakeOre("Ice"), IceDefault);
             // Each gun and the container it stands on. A gun that takes several kinds gets the first.
             var used = new HashSet<IMyTerminalBlock>();
@@ -1265,13 +1336,8 @@ namespace ScriptingClass
                     {
                         used.Add(box);
                         // One role for each container: the gun goes first.
-                        if (NameBlocks)
-                        {
-                            string name = box.CustomName;
-                            foreach (string t in new[] { AmmoTag, PartTag }) { int at = name.IndexOf(t, StringComparison.OrdinalIgnoreCase); if (at >= 0) name = name.Remove(at, t.Length).Replace("  ", " ").Trim(); }
-                            if (!Has(box, GunTag)) name += " " + GunTag;
-                            if (name != box.CustomName) box.CustomName = name;
-                        }
+                        Cut(box, AmmoTag, PartTag);
+                        Mark(box, GunTag);
                         Shells(box, k, BoxDefault);
                     }
                     break;
@@ -1296,23 +1362,22 @@ namespace ScriptingClass
             foreach (string part in Parts.Split(',')) { string name = part.Split('=')[0].Trim(); box.Add("Zapas " + name); box.Add("Czesci " + name); }
             foreach (var b in _tmp)
             {
-                if (b.CustomName.Contains(IgnoreTag)) continue;
+                if (Ignored(b)) continue;
                 if (b is IMyReactor) Cut(b, "Uran", "Uran kg");
                 else if (b is IMyGasGenerator) Cut(b, "Lod", "Lod kg");
                 else if (b is IMyCargoContainer) Cut(b, box.ToArray());
             }
-            for (int i = 0; i < _guns.Count; i++) if (!_guns[i].CustomName.Contains(IgnoreTag)) foreach (string k in _shells[i]) Cut(_guns[i], "Zapas " + k, "Amunicja " + k);
+            for (int i = 0; i < _guns.Count; i++) if (!Ignored(_guns[i])) foreach (string k in _shells[i]) Cut(_guns[i], "Zapas " + k, "Amunicja " + k);
             Cut(Me, "Ilosci");
-            string d = Me.CustomData;
-            Me.CustomData = d + (d.Length == 0 || d.EndsWith("\n") ? "" : "\n") + "Ilosci=" + Amounts;
+            Put(Me, "Ilosci=" + Amounts);
         }
 
-        // The lines with these keys go, each key read as Line reads it.
+        // The lines with these keys go, each key read as Line reads it. A word alone is a role, or a note of the player.
         static void Cut(IMyTerminalBlock b, params string[] keys)
         {
             var gone = new HashSet<string>(keys, StringComparer.OrdinalIgnoreCase);
             var l = new List<string>(b.CustomData.Split('\n'));
-            if (l.RemoveAll(x => x.IndexOf('=') >= 0 && gone.Contains(x.Split('=')[0].Trim())) > 0) b.CustomData = string.Join("\n", l);
+            if (l.RemoveAll(x => gone.Contains(x.Split('=')[0].Trim()) && (x.IndexOf('=') >= 0 || Array.Exists(Roles, gone.Contains))) > 0) b.CustomData = string.Join("\n", l);
         }
 
         void Shells(IMyTerminalBlock b, string kind, double most) { Wish(b, 2, "Amunicja " + kind, MyItemType.MakeAmmo(kind), most); }
@@ -1324,7 +1389,7 @@ namespace ScriptingClass
             {
                 var s = gun.CubeGrid.GetCubeBlock(gun.Position - Base6Directions.GetIntVector(gun.Orientation.Up) * k);
                 var b = s != null ? s.FatBlock as IMyTerminalBlock : null;
-                if (b != gun) return b is IMyCargoContainer && !b.CustomName.Contains(IgnoreTag) ? b : null;
+                if (b != gun) return b is IMyCargoContainer && !Ignored(b) ? b : null;
             }
             return null;
         }
@@ -1332,15 +1397,15 @@ namespace ScriptingClass
         // All containers with the tag that have no other role yet. Fewer than n: the free ones nearest to the middle of the ship get it.
         List<IMyTerminalBlock> Boxes(string tag, int n, HashSet<IMyTerminalBlock> used)
         {
-            var free = _tmp.FindAll(b => b is IMyCargoContainer && !b.CustomName.Contains(IgnoreTag) && !used.Contains(b));
-            var l = free.FindAll(b => Has(b, tag));
-            free.RemoveAll(b => Has(b, GunTag) || Has(b, AmmoTag) || Has(b, PartTag));
+            var free = _tmp.FindAll(b => b is IMyCargoContainer && !Ignored(b) && !used.Contains(b));
+            var l = free.FindAll(b => Flag(b, tag) > 0);
+            free.RemoveAll(b => Flag(b, GunTag) > 0 || Flag(b, AmmoTag) > 0 || Flag(b, PartTag) > 0 || Flag(b, tag) == 0);
             Vector3D mid = Me.CubeGrid.WorldVolume.Center;
             free.Sort((a, b) => Vector3D.DistanceSquared(a.GetPosition(), mid).CompareTo(Vector3D.DistanceSquared(b.GetPosition(), mid)));
             foreach (var b in free)
             {
                 if (l.Count >= n) break;
-                if (NameBlocks) b.CustomName += " " + tag;
+                Mark(b, tag);
                 l.Add(b);
             }
             used.UnionWith(l);
@@ -1351,8 +1416,7 @@ namespace ScriptingClass
         {
             var inv = b.GetInventory();
             if (inv == null) return;
-            string d = b.CustomData;
-            if (Line(d, key) < 0) b.CustomData = d + (d.Length == 0 || d.EndsWith("\n") ? "" : "\n") + key + "=" + most;
+            if (Line(b.CustomData, key) < 0) Put(b, key + "=" + most);
             // A small gun holds fewer than the line says: full is enough.
             double max = 1e9;
             if (b is IMyUserControllableGun) try { max = Math.Floor((double)inv.MaxVolume / type.GetItemInfo().Volume + 0.01); } catch (Exception) { }
@@ -1393,7 +1457,7 @@ namespace ScriptingClass
             long port = _st == St.Docked ? Mate() : 0;
             if (port != _storeOf)
             {
-                _storeOf = port; _store.Clear(); _storeOld = true; _storeT = 0; _aimT = 0;
+                _storeOf = port; _store.Clear(); _storeOld = true; _storeT = _aimT = 0; _lootB = _lootI = 0; _lootBad = _lootStay = false;
                 foreach (var w in _wants) { w.T = 0; w.None = w.Full = false; }
             }
             if (port == 0) return;
@@ -1404,24 +1468,65 @@ namespace ScriptingClass
                 if (w.Block.Closed) continue;
                 w.Have = (double)w.Inv.GetItemAmount(w.Type);
                 if (!w.Low) w.None = w.Full = false;
-                else if (_time >= w.T && Ok(w.Block) && (next == null || w.T < next.T)) next = w;     // who has waited longest
+                else if (_time >= w.T && Ok(w.Block) && !Ignored(w.Block) && (next == null || w.T < next.T)) next = w;     // who has waited longest
             }
+            // By turns: a base that has nothing to give must not keep the loot aboard, nor a full one the ship empty.
+            _turn = !_turn;
+            if (UnloadLoot && (_turn || next == null) && Unload()) return;
             if (next != null) Take(next);
+        }
+
+        void Stores()
+        {
+            if (!_storeOld || _time < _storeT) return;
+            _storeOld = false; _storeT = _time + SupplySec;
+            GridTerminalSystem.GetBlocksOfType(_store, Hers);
+        }
+        bool Hers(IMyTerminalBlock c) { return !c.Closed && c.IsSameConstructAs(_con.OtherConnector) && !Ignored(c); }
+
+        bool _turn;
+        int _lootB, _lootI;                    // the block and the stack to look at next: what is stuck does not hold up those behind it
+        bool _lootBad, _lootStay;              // something was not taken in this round, in the last one
+        // What was picked up: one stack from a container or connector of the ship into a container of the base with the same owner. All that no line of the block asks for, and what is over it.
+        // false = nothing moved: the ship may take something in this run.
+        bool Unload()
+        {
+            Stores();
+            for (; _lootB < _tmp.Count; _lootB++, _lootI = 0)
+            {
+                var b = _tmp[_lootB];
+                if (!(b is IMyCargoContainer || b is IMyShipConnector) || !Ok(b) || Ignored(b)) continue;
+                var inv = b.GetInventory();
+                for (; _lootI < inv.ItemCount; _lootI++)
+                {
+                    var it = inv.GetItemAt(_lootI);
+                    if (!it.HasValue) continue;
+                    var type = it.Value.Type;
+                    var w = _wants.Find(x => x.Block == b && x.Type == type);
+                    double had = (double)inv.GetItemAmount(type), over = had - (w != null ? w.Aim : Flag(b, GunTag) > 0 ? Math.Max(0, Line(b.CustomData, "Amunicja " + type.SubtypeId)) : 0);     // the gun may be lost
+                    if (over < 0.001) continue;
+                    foreach (var s in _store)
+                    {
+                        if (!Hers(s) || s.OwnerId != Me.OwnerId || !inv.CanTransferItemTo(s.GetInventory(), type)) continue;
+                        inv.TransferItemTo(s.GetInventory(), it.Value, (MyFixedPoint)Math.Min(over, (double)it.Value.Amount));
+                        if ((double)inv.GetItemAmount(type) < had) return true;
+                    }
+                    _lootI++; _lootBad = _storeOld = true;
+                    return false;
+                }
+            }
+            _lootB = _lootI = 0; _lootStay = _lootBad; _lootBad = false;
+            return false;
         }
 
         // From the first container of the base that has it and a conveyor way here. Never from her other blocks, nor from another ship in her ports.
         void Take(Want w)
         {
-            if (_storeOld && _time >= _storeT)
-            {
-                _storeOld = false; _storeT = _time + SupplySec;
-                var port = _con.OtherConnector;
-                GridTerminalSystem.GetBlocksOfType(_store, c => c.IsSameConstructAs(port) && !c.CustomName.Contains(IgnoreTag));
-            }
+            Stores();
             bool there = false;
             for (int i = 0; i < _store.Count; i++)
             {
-                if (_store[i].Closed || w.Kind == 3 && _store[i].OwnerId != Me.OwnerId) continue;      // the parts of an ally are his
+                if (!Hers(_store[i]) || w.Kind == 3 && _store[i].OwnerId != Me.OwnerId) continue;      // the parts of an ally are his
                 var from = _store[i].GetInventory();
                 var it = from.FindItem(w.Type);
                 if (!it.HasValue) continue;
@@ -1453,6 +1558,7 @@ namespace ScriptingClass
                     if (w.Kind == k && w.Aim > 0 && Ok(w.Block)) { aim += w.Aim; have += Math.Min(w.Aim, w.Have); none |= w.None; full |= w.Full; }
                 if (aim > 0) t += (t.Length > 0 ? ", " : "") + Goods[k] + " " + Math.Round(have) + "/" + Math.Round(aim) + (none ? " brak dostawy" : full ? " brak miejsca" : "");
             }
+            if (_st == St.Docked && _lootStay) t += ", loot zostaje";
             return t;
         }
 
@@ -1593,7 +1699,7 @@ namespace ScriptingClass
             if (_st == St.Dock) _had.Clear();     // what it lost touching the port is not a hit: measured from here on
             bool on = s == St.Home || s == St.Dock;
             if (on && _moveOn) Move(false);
-            _st = s; _stT = _time; _halt = _back = _tail = _lined = _nearPort = false; _missT = 0; _magT = -1; _stallT = 0; _offT = 0; _bestD = 1e9; _cantT = -1;
+            _st = s; _stT = _moorT = _time; _halt = _back = _tail = _lined = _nearPort = false; _missT = 0; _magT = -1; _stallT = 0; _offT = 0; _bestD = 1e9; _cantT = -1;
             if (s != St.Dock) { _pin = 0; DockRadioKeep(0); }
             if (s == St.Home) Choose(); else if (s != St.Dock) Pick(true);
             if (s == St.Docked) Park(); else Release(true, s == St.Idle && FixOn);
@@ -1618,7 +1724,7 @@ namespace ScriptingClass
         void Charging()
         {
             Batteries();
-            for (int i = 0; i < _tanks.Count; i++) if (Ok(_tanks[i]) && !_tanks[i].CustomName.Contains(IgnoreTag)) _tanks[i].Stockpile = _st == St.Docked && Hydrogen(_tanks[i]);
+            for (int i = 0; i < _tanks.Count; i++) if (Ok(_tanks[i]) && !Ignored(_tanks[i])) _tanks[i].Stockpile = _st == St.Docked && Hydrogen(_tanks[i]);
         }
 
         IMyBatteryBlock _keep;                 // the battery that gives power in the port

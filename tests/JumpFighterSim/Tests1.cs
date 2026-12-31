@@ -62,7 +62,7 @@ public class TestsSetup
         Assert.Equal(8, d.IonThr.Count(t => d.Name(t).StartsWith("JFS.Thruster Ion Front ")));
         Assert.Equal(4, d.IonThr.Count(t => d.Name(t).StartsWith("JFS.Thruster Ion Back ")));
         Assert.Equal(5, d.H2Thr.Count(t => d.Name(t).StartsWith("JFS.Thruster H2 Front ")));
-        Assert.EndsWith("[Skaner]", d.Name(d.Lcd));
+        Assert.Equal("Skaner=1", d.Lcd.Get<string>("CustomData")); Assert.All(d.All, b => Assert.DoesNotContain("[", d.Name(b)));
         Assert.Contains(d.BigGuns, g => d.Name(g).StartsWith("JFS.Artillery"));
         Assert.Equal(2, d.BigGuns.Count(g => d.Name(g).StartsWith("JFS.Assault")));
         var names = d.All.Where(b => b.O is IMyTerminalBlock).Select(d.Name).ToList();
@@ -89,7 +89,7 @@ public class TestsSetup
         foreach (string s in new[] { "Left", "Right", "Top", "Bottom", "Front", "Back" }) Assert.InRange(d.Sensor.Get<float>(s + "Extend"), 1f, 50f);
         Assert.Contains("Uran kg=100", d.Reactors[0].Get<string>("CustomData"));
         Assert.Contains("Lod kg=2500", d.Gens[0].Get<string>("CustomData"));
-        Assert.Contains(d.Boxes, b => b.Get<string>("CustomData").Contains("Amunicja LargeCalibreAmmo=50") && d.Name(b).Contains("[Ammo]"));
+        Assert.Contains(d.Boxes, b => b.Get<string>("CustomData").Contains("Amunicja LargeCalibreAmmo=50") && b.Get<string>("CustomData").Contains("Ammo=1"));
     }
 
     [Fact]
@@ -472,7 +472,7 @@ public class TestsHouse
         d.SitIn(b.Port); d.Boot(); w.Sec(240);
         Assert.All(d.Reactors, r => Assert.Equal(100.0, w.CargoOf(r).Amount("Uranium"), 1));
         Assert.All(d.Gens, g => Assert.True(w.CargoOf(g).Amount("Ice") >= 2499));
-        Assert.All(d.Boxes.Where(x => d.Name(x).Contains("[Ammo]")), x => Assert.Equal(50.0, w.CargoOf(x).Amount("LargeCalibreAmmo"), 1));
+        Assert.All(d.Boxes.Where(x => (x.Get<string>("CustomData") ?? "").Contains("Ammo=1")), x => Assert.Equal(50.0, w.CargoOf(x).Amount("LargeCalibreAmmo"), 1));
     }
 
     [Fact]
