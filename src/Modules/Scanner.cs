@@ -36,6 +36,7 @@ namespace ScriptingClass
         //   _contacts: clear or remove from it, never while one of the calls above runs, except in _scanDrop. Look = _look on a contact that it knows
         //   to be seen in another way;
         //   _scanOn: the state of the switch, when it comes from elsewhere (another programmable block);
+        //   _scanWho: whom the picture shows, 0 all, 1 enemies, 2 neutrals (also what belongs to nobody). Only the picture: the count of enemies stays;
         //   _blank = false: something else may have drawn on the screen. While switched off, ScanDraw then wipes it once more;
         //   _rayRun = _run: with every ray of its own, and no such ray while they are equal: RayTick sends none in that run then.
         // One contact may be the chosen one: the host sets _lockId, See finds _lock. It is never dropped, gets every second run for its ray, a ring
@@ -94,6 +95,8 @@ namespace ScriptingClass
         readonly List<MyDetectedEntityInfo> _sensed = new List<MyDetectedEntityInfo>();
         int _camAt;                                // camera that is asked first for the next ray
         bool _scanOn = true;                       // the command "skaner" changes it, see ScanSwitch
+        int _scanWho = 0;                          // whom the picture shows, see ScanWho; the chosen one always
+        static readonly string[] ScanWho = { "wszyscy", "wrogowie", "neutralni" };
         IMyTextSurface _scan;                      // from the host, null: no such screen
         bool _blank;                               // this block has wiped it, there is nothing to draw
         bool _shift;                               // the last frame began with an empty sprite
@@ -236,6 +239,8 @@ namespace ScriptingClass
             }
         }
 
+        bool Shown(Contact c) { return _scanWho == 0 || c == _lock || (_scanWho == 1 ? c.Rel == Enemy : c.Rel != Enemy && !Friend(c.Rel)); }
+
         static bool Friend(MyRelationsBetweenPlayerAndBlock who)
         {
             return who == Own || who == MyRelationsBetweenPlayerAndBlock.Friends || who == MyRelationsBetweenPlayerAndBlock.FactionShare;
@@ -315,15 +320,19 @@ namespace ScriptingClass
             int foes = 0;
             for (int i = 0; i < _contacts.Count; i++)
             {
+                bool foe = _contacts[i].Rel == Enemy;
+                if (foe) foes++;
+                if (!Shown(_contacts[i])) continue;
                 double d = Far(_contacts[i]);
                 all = Math.Max(all, d);
-                if (_contacts[i].Rel == Enemy) { foes++; far = Math.Max(far, d); }
+                if (foe) far = Math.Max(far, d);
             }
-            double range = _scanRange = ScanRange(foes > 0 ? far : all, _scanRange);
+            double range = _scanRange = ScanRange(far > 0 ? far : all, _scanRange);
             MatrixD to = MatrixD.Transpose(_pit.WorldMatrix);
             for (int i = 0; i < _contacts.Count; i++)
             {
                 var c = _contacts[i];
+                if (!Shown(c)) continue;
                 Vector3D v = Vector3D.TransformNormal(Where(c) - _pos, to);
                 v.Z = -v.Z;                        // the cockpit looks along -z
                 Vector2 foot, tip;
@@ -338,7 +347,7 @@ namespace ScriptingClass
 
             // A line of the font "White" is 28.8 high at scale 1.
             float high = Math.Min(size.X, size.Y) * 0.07f, y = corner.Y + size.Y - high * 1.2f, side = size.X * 0.03f;
-            f.Add(new MySprite(SpriteType.TEXT, range / 1000 + " km", new Vector2(corner.X + side, y), null, ScanText, "White", TextAlignment.LEFT, high / 28.8f));
+            f.Add(new MySprite(SpriteType.TEXT, range / 1000 + " km" + (_scanWho > 0 ? ", " + ScanWho[_scanWho] : ""), new Vector2(corner.X + side, y), null, ScanText, "White", TextAlignment.LEFT, high / 28.8f));
             f.Add(new MySprite(SpriteType.TEXT, "Wrogow: " + foes, new Vector2(corner.X + size.X - side, y), null, ScanText, "White", TextAlignment.RIGHT, high / 28.8f));
         }
 

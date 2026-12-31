@@ -23,6 +23,8 @@ Baza potrzebuje `TrafficControl` w swoim PB, tego samego właściciela albo frak
 | `ucieczka` | włącza / wyłącza ucieczkę pod nieobecność |
 | `laser` | zwalnia łącze laserowe / pozwala na nie znowu |
 | `skaner` | włącza / wyłącza ekran skanera |
+| `filtr` | kogo pokazuje skaner: wszyscy -> wrogowie -> neutralni -> wszyscy |
+| `namierz` | przednia kamera szuka statku prosto przed dziobem, do 4 km, także neutralnego |
 | `odswiez` | szuka bloków od nowa, nazywa je i ustawia. Podaj po przebudowie |
 
 Z portu wylatujesz sam: usiądź w fotelu, silniki i żyroskopy włączą się w ciągu 2 s, potem odłącz connector.
@@ -103,7 +105,12 @@ Gdy blok nie da się ustawić, panel PB to napisze.
 ## Ekrany
 
 - Kokpit: górny środkowy - lot, lewy górny - energia i jump drive, prawy górny - gaz i amunicja (`ScrFlight`, `ScrEnergy`, `ScrGas`). Rysuje je tylko, gdy ktoś siedzi.
-- Przezroczysty LCD `[Skaner]`: kto jest wokół statku.
+- Przezroczysty LCD `[Skaner]`: kto jest wokół statku. `filtr` zmienia tylko obraz: licznik `Wrogow`, alarm i obrona działają bez zmian. Po Recompile widać wszystkich.
+
+**Namierzanie kamerą.** Wieżyczki nie zgłaszają neutralnych, więc na skanerze zwykle ich nie ma. Wyceluj dziobem w statek i podaj `namierz`: kamera wysyła jeden promień i statek pojawia się na skanerze (neutralny na żółto). Potem kamery same go śledzą, dopóki go widzą. Po 20 s bez trafienia znika.
+
+- Pudło? Popraw dziób i podaj `namierz` jeszcze raz. Promień jest cienki, a kamery same nikogo nie szukają.
+- Wieżyczki nie dostają tego celu. Zasięg: `AimRange` w CONFIG, serwer może go skrócić.
 - Światła: czerwone miga - wróg albo ucieczka, pomarańczowe - uszkodzenie, żółte - ostrzeżenie, niebieskie - dron spawacz, zielone - port, białe - spokój.
 
 ## Znaczniki w nazwach
@@ -125,4 +132,5 @@ Gdy blok nie da się ustawić, panel PB to napisze.
 4. Ucieczka: wysiądź obok statku, poczekaj 15 s (panel: `Ucieczka: gotowa`), wsiądź. AI Move musi zgasnąć. Z prawdziwym wrogiem dopiero potem.
 5. Port z pełnymi kontenerami: po około 2 minutach w panelu pełne `amunicja` i `czesci`, w działkach są magazynki.
 6. Ostrzał neutralnych: kolega z neutralnej frakcji strzela seriami. Po kilku sekundach `WALKA: NEUTRALNI`, minutę po ostatnim trafieniu napis znika, a `Target neutrals` jest odznaczone.
-7. Skok dalej niż 20 km od bazy i powrót: laser rozłącza się i wraca.
+7. `namierz` na neutralnym statku z 1-3 km: żółta kropka na skanerze i zostaje, gdy odwrócisz dziób. `filtr`: kropki wrogów i neutralnych znikają zgodnie z napisem w rogu.
+8. Skok dalej niż 20 km od bazy i powrót: laser rozłącza się i wraca.

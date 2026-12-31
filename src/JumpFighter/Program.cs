@@ -33,8 +33,6 @@ namespace ScriptingClass
         const float FleeAway = 2500;                 // m from the enemy
         // Hit again and again with no enemy in sight: the turrets take ALL neutrals in range
         static readonly bool NeutralOnHit = true;
-        const double NeutralWait = 5;                // s without an enemy before a hit counts
-        const double NeutralGap = 20;                // s between two hits at most
         const double NeutralKeep = 60;               // s after the last hit
         // The port
         const string DockTag = "[Dok]";              // the connector of the autopilot; none: the one that looks back
@@ -45,7 +43,6 @@ namespace ScriptingClass
         const double CorridorSpeed = 4;              // m/s in front of the port
         const double TouchSpeed = 0.2;               // m/s at contact
         const double Clearance = 10;                 // m between the sphere around the base and the hull
-        const double PastFace = 1.5;                 // m past the face of the port, for its magnet
         const int MaxTries = 5;                      // failed approaches
         const double MaxPush = 0.9;                  // share of the thrust it uses
         const double AttitudeSign = -1;              // 1 if the ship turns away
@@ -57,19 +54,17 @@ namespace ScriptingClass
         const string CallChannel = "PaoloDrone.foe"; // as in the drones
         const float CallRange = 5000;                // m, the radio during a call. All in range see the ship
         const double CallEvery = 5, CallKeep = 30;   // s between two calls; s the range stays up
+        const double AimRange = 4000;                // m, the camera ray of the command namierz
         // Radio and laser
         static readonly bool Stealth = true;         // short radio while the laser link is stable
         const float RadioRange = 3500;               // m without a laser link
         const float QuietRange = 200;                // m with it
-        const double QuietAfter = 3;                 // s of link before that
-        const double QuietGiveUp = 10;               // s without an answer: radio back
         const double LaserFarM = 20000;              // m from the base: farther away no link
         static readonly float BeaconRange = 0;                 // m, 0 = off
         const double RepairQuiet = 60;               // s without a fight before it calls the welder drone
         // Power and gas
         const double EngOnPct = 0.20, EngOffPct = 0.40; // battery: hydrogen engine on below, off above
         const double H2Fill = 0.90, O2Fill = 0.90;   // the generators run below this
-        const double IceMin = 1;                     // kg that count as "there is ice"
         // Taken in the port, up to so much. The script writes the amounts into Custom Data of each block (Uran kg=100);
         // then those lines count, not these numbers. 0 = none
         const double UranDefault = 100;              // kg, each reactor
@@ -80,7 +75,6 @@ namespace ScriptingClass
         const string Parts = "SteelPlate=150,Construction=120,InteriorPlate=30,MetalGrid=30,LargeTube=12,SmallTube=30,Motor=12,Computer=20,Thrust=25"; // each [Czesci]
         const string GunTag = "[Dzialko]", AmmoTag = "[Ammo]", PartTag = "[Czesci]"; // in the names of those containers
         const int AmmoBoxes = 2, PartBoxes = 3;      // so many get the tag by themselves, more with the tag count too
-        const double SupplySec = 10;                 // s until it asks again
         // Blocks and screens. "Ignore" in the name: block left alone
         static readonly bool NameBlocks = true;      // ship, what it is, side
         const string NamePrefix = "";                // "" = capitals and digits of the grid name
@@ -93,6 +87,14 @@ namespace ScriptingClass
         const double LowGas = 0.25, LowUran = 1;     // share of the tanks; kg
         const int LowShots = 5;                      // rounds of the big guns
         // ----------------------
+        // Not for the player: outside CONFIG tools/pbmin.py leaves the comments out and shortens the names.
+        const double NeutralWait = 5;                // s without an enemy before a hit counts
+        const double NeutralGap = 20;                // s between two hits at most
+        const double PastFace = 1.5;                 // m past the face of the port, for its magnet
+        const double QuietAfter = 3;                 // s of link before that
+        const double QuietGiveUp = 10;               // s without an answer: radio back
+        const double IceMin = 1;                     // kg that count as "there is ice"
+        const double SupplySec = 10;                 // s until it asks again
 
         enum St { Idle, Docked, Home, Dock }
         static readonly string[] Names = { "PILOT", "W PORCIE", "LECI DO PORTU", "DOKUJE" };
@@ -857,8 +859,35 @@ namespace ScriptingClass
             else if (c == "ucieczka") { _fleeOn = !_fleeOn; Say(_fleeOn ? "Ucieczka wlaczona" : "Ucieczka wylaczona"); Save(); }
             else if (c == "laser") { _laserOff = !_laserOff; Say(_laserOff ? "Laser zwolniony" : "Laser wlaczony"); Save(); }
             else if (c == "skaner") { Say(ScanSwitch()); Frame(); }      // at once: with nobody there no other frame would wipe it
+            else if (c == "filtr") { _scanWho = (_scanWho + 1) % 3; Say("Skaner: " + ScanWho[_scanWho]); Frame(); }
+            else if (c == "namierz") Aim();
             else if (c == "odswiez") { Say("Bloki odswiezone"); Refresh(); }
             else Say("nie znam: " + c);
+        }
+
+        // The command "namierz": one ray along the nose, for whom no turret sees. The scanner then follows what it hit. The turrets are not told.
+        void Aim()
+        {
+            // The camera with the most range: one whose view is blocked is not asked twice in a row.
+            IMyCameraBlock eye = null;
+            double far = 1;
+            foreach (var k in _cams)
+            {
+                if (!Ok(k) || _pit == null || k.WorldMatrix.Forward.Dot(_pit.WorldMatrix.Forward) < 0.9) continue;
+                double can = Math.Min(AimRange, k.AvailableScanRange), most = k.RaycastDistanceLimit;
+                if (most >= 0) can = Math.Min(can, most);
+                if (can > far && k.CanScan(can)) { far = can; eye = k; }
+            }
+            if (eye == null) { Say("przednia kamera niegotowa"); return; }
+            _rayRun = _run;
+            var e = eye.Raycast(far, 0, 0);
+            bool foe = See(e, ByRay);
+            var c = _contacts.Find(x => x.Id == e.EntityId);
+            if (e.IsEmpty() || c == null) { Say("nic przed dziobem, zasieg " + far.ToString("0") + " m"); return; }
+            _scanOn = true;
+            if (!Shown(c)) _scanWho = 0;
+            Say((foe ? "wrog " : Friend(c.Rel) ? "swoj " : "neutralny ") + c.Name + " " + (Far(c) / 1000).ToString("0.0") + " km");
+            Frame();
         }
 
         void GoDock()

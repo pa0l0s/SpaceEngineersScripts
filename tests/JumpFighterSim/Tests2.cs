@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Sandbox.ModAPI.Ingame;
+using VRage.Game;
+using VRage.Game.GUI.TextPanel;
+using VRage.Game.ModAPI.Ingame;
 using VRageMath;
 using Xunit;
 
@@ -593,6 +596,65 @@ public class TestsNeutral
         d.Batteries[0].V["CurrentStoredPower"] = 1.6f; for (int i = 1; i < d.Batteries.Count; i++) d.Batteries[i].V["CurrentStoredPower"] = 3f;
         World.Lock(d.Con, b.Port); w.Sec(3); Assert.Equal("Docked", d.State);
         Assert.Equal(ChargeMode.Recharge, d.Batteries[0].Get<ChargeMode>("ChargeMode")); Assert.Single(d.Batteries, x => x.Get<ChargeMode>("ChargeMode") == ChargeMode.Auto);
+    }
+
+    static MyDetectedEntityInfo Ship(long id, MyRelationsBetweenPlayerAndBlock who, Vector3D at, MyDetectedEntityType type = MyDetectedEntityType.LargeGrid)
+    {
+        return new MyDetectedEntityInfo(id, "Statek", type, at, MatrixD.Identity, Vector3.Zero, who, new BoundingBoxD(at - 5, at + 5), 0);
+    }
+    static string Picture(Drone d) { return string.Join("|", d.Lcd.Get<List<MySprite>>("Sprites").Select(s => s.Data)); }
+    static int Dots(Drone d) { return d.Lcd.Get<List<MySprite>>("Sprites").Count(s => s.Data == "Circle"); }
+
+    /// <summary>One ray along the nose finds whom no turret sees, a neutral too; then the scanner follows it. The turrets are not told.</summary>
+    [Theory]
+    [InlineData(MyRelationsBetweenPlayerAndBlock.Neutral)]
+    [InlineData(MyRelationsBetweenPlayerAndBlock.NoOwnership)]
+    [InlineData(MyRelationsBetweenPlayerAndBlock.Enemies)]
+    public void Namierz_puts_the_ship_ahead_on_the_scanner(MyRelationsBetweenPlayerAndBlock who)
+    {
+        var w = new World(); var d = new Drone(w); d.Sit(); d.Boot(); w.Sec(3);
+        Vector3D nose = World.Matrix(d.Pit).Forward, at = d.F<Vector3D>("_p") + nose * 2500; int asked = 0, ahead = 0;
+        foreach (var c in d.Cams)
+        {
+            var cam = c; c.V["AvailableScanRange"] = 9000.0; c.V["RaycastDistanceLimit"] = -1.0;
+            c.F["Raycast"] = a => { if (a[0] is double) { asked++; if (Vector3D.Dot(World.Matrix(cam).Forward, nose) > 0.99 && (double)a[0] == 4000) ahead++; } return Ship(77, who, at); };
+        }
+        w.Sec(3); Assert.Equal(0, Dots(d));                                          // the cameras alone look for nobody
+        w.Tick("namierz"); Assert.Equal(1, asked); Assert.Equal(1, ahead); Assert.Contains("2.5 km", d.F<string>("_msg").Replace(',', '.'));
+        w.Sec(30); Assert.Equal(1, asked); Assert.Equal(1, Dots(d));                 // followed by rays at its place
+        Assert.All(d.Gatlings, t => Assert.False(t.Get<bool>("TargetNeutrals")));
+    }
+
+    [Fact]
+    public void Namierz_says_why_it_found_nobody()
+    {
+        var w = new World(); var d = new Drone(w); d.Sit(); d.Boot(); w.Sec(3); var hit = new MyDetectedEntityInfo();
+        foreach (var c in d.Cams) { c.V["AvailableScanRange"] = 0.0; c.V["RaycastDistanceLimit"] = -1.0; c.F["Raycast"] = a => hit; }
+        w.Tick("namierz"); Assert.Contains("niegotowa", d.F<string>("_msg"));
+        foreach (var c in d.Cams) { c.V["AvailableScanRange"] = 9000.0; c.V["RaycastDistanceLimit"] = 1500.0; }
+        w.Sec(1); w.Tick("namierz"); Assert.Equal("nic przed dziobem, zasieg 1500 m", d.F<string>("_msg"));
+        hit = Ship(5, MyRelationsBetweenPlayerAndBlock.NoOwnership, d.F<Vector3D>("_p"), MyDetectedEntityType.Asteroid);
+        w.Sec(1); w.Tick("namierz"); Assert.StartsWith("nic przed dziobem", d.F<string>("_msg"));
+        hit = Ship(d.Pit.Get<IMyCubeGrid>("CubeGrid").EntityId, MyRelationsBetweenPlayerAndBlock.Owner, d.F<Vector3D>("_p"));
+        w.Sec(1); w.Tick("namierz"); Assert.StartsWith("nic przed dziobem", d.F<string>("_msg")); Assert.Equal(0, Dots(d));
+        foreach (var c in d.Cams) c.V["IsFunctional"] = false;
+        w.Sec(1); w.Tick("namierz"); Assert.Contains("niegotowa", d.F<string>("_msg"));
+    }
+
+    /// <summary>filtr: all, enemies, neutrals, all. Only the picture: the count of enemies and the alarm stay.</summary>
+    [Fact]
+    public void Filtr_chooses_whom_the_scanner_shows()
+    {
+        var w = new World(); var d = new Drone(w); d.Sit(); d.Boot(); w.Sec(3);
+        var who = new[] { MyRelationsBetweenPlayerAndBlock.Enemies, MyRelationsBetweenPlayerAndBlock.Neutral, MyRelationsBetweenPlayerAndBlock.NoOwnership, MyRelationsBetweenPlayerAndBlock.Friends };
+        for (int i = 0; i < 4; i++) { var e = Ship(90 + i, who[i], d.F<Vector3D>("_p") + new Vector3D(i == 0 ? 4000 : 500, 0, 300 * i)); d.Gatlings[i].V["HasTarget"] = true; d.Gatlings[i].F["GetTargetedEntity"] = a => e; }
+        w.Sec(3); Assert.Equal(4, Dots(d)); Assert.Contains("5 km|Wrogow: 1", Picture(d));
+        w.Tick("filtr"); w.Sec(1); Assert.Equal(1, Dots(d)); Assert.Contains("5 km, wrogowie|Wrogow: 1", Picture(d)); Assert.Equal("Skaner: wrogowie", d.F<string>("_msg"));
+        w.Tick("filtr"); w.Sec(1); Assert.Equal(2, Dots(d)); Assert.Contains("neutralni|Wrogow: 1", Picture(d)); Assert.Contains("1 km", Picture(d)); Assert.Contains("Wrog: TAK", d.Panel);
+        // One that is found by hand is shown.
+        foreach (var c in d.Cams) { c.V["AvailableScanRange"] = 9000.0; c.V["RaycastDistanceLimit"] = -1.0; c.F["Raycast"] = a => Ship(90, who[0], d.F<Vector3D>("_p") + new Vector3D(4000, 0, 0)); }
+        w.Tick("namierz"); w.Sec(1); Assert.Contains("5 km|Wrogow: 1", Picture(d)); Assert.Equal(4, Dots(d));
+        w.Tick("filtr"); w.Tick("filtr"); w.Tick("filtr"); w.Sec(1); Assert.Equal(4, Dots(d));
     }
 
     [Fact]
