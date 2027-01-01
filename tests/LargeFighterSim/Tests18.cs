@@ -259,8 +259,11 @@ public partial class Chosen18
             w.Tick();
             foreach (var l in tracked.Values.Where(l => l.Count > 0))
             {
-                Assert.InRange(Vector3D.Distance(l.Last().Key, Now(ahead)), 0, 0.5);
-                Assert.Equal((Vector3)ahead.Vel, l.Last().Value);
+                // Ahead of it by the flight of a shell; whether that hits: t23. No velocity: the game would not use it.
+                var lead = l.Last().Key - Now(ahead);
+                Assert.InRange(lead.Length() / ahead.Vel.Length(), 1, 5);
+                Assert.InRange(Vector3D.Dot(Vector3D.Normalize(lead), Vector3D.Normalize(ahead.Vel)), 0.999, 1.001);
+                Assert.Equal(Vector3.Zero, l.Last().Value);
             }
         }
         Assert.Equal(18, tracked.Count);
@@ -468,8 +471,6 @@ public partial class Chosen18
         w.Sec(3);
         target.Hidden = false;
         Assert.InRange(UntilShoot(true), 0, 0.5);
-        w.Sec(8);
-        Assert.Contains(LogLines, l => l.Contains("; ogien wstrzymany: cel niewidoczny"));
     }
 
     [Theory(DisplayName = "t18 promien do celu trafia w co innego: inny statek albo postac gasi Shoot od razu, wlasny kadlub nie")]
@@ -492,7 +493,6 @@ public partial class Chosen18
         w.Tick();                                                     // every other ray is for the target
         Assert.Equal(!held, ship.Artillery[0].Get<bool>("Shoot"));
         for (int i = 0; i < 40; i++) { w.Tick(); Assert.Equal(!held, ship.Artillery[0].Get<bool>("Shoot")); }
-        if (held) { w.Sec(5); Assert.Contains(LogLines, l => l.Contains("; ogien wstrzymany: cos zaslania cel")); }
         things.Remove(other);
         target.Hidden = false;
         w.Sec(0.6);
@@ -561,8 +561,6 @@ public partial class Chosen18
         w.Tick("pusc");
         w.Sec(1.2);
         Assert.Contains("CEL: puszczony, brak celu", Combat);
-        w.Sec(6);
-        Assert.Contains(LogLines, l => l.Contains("; Handel, Spolka 1200 m; duzy statek; neutralny"));
     }
 
     [Fact(DisplayName = "t18 odpowiedz innej komendy nie zaslania linii CEL")]
@@ -575,20 +573,6 @@ public partial class Chosen18
         Assert.Contains("CEL: Handlarz 1200 m", Panel);
         Assert.Contains("CEL: Handlarz 1200 m", Combat);
         Assert.DoesNotContain("Skaner", Combat);
-    }
-
-    [Fact(DisplayName = "t18 pusc bez celu nie przyspiesza zapisu dziennika")]
-    public void NothingToLetGo()
-    {
-        Choose();
-        w.Sec(3);
-        w.Tick("pusc");
-        w.Sec(1);
-        Assert.Contains("puszczony", LogLines.Last());
-        int was = LogWrites;
-        w.Tick("pusc");
-        w.Sec(3);
-        Assert.Equal(was, LogWrites);
     }
 
     [Theory(DisplayName = "t18 cel nie wypada z pelnej listy kontaktow i dostaje co najmniej co drugi promien")]
@@ -953,169 +937,5 @@ public partial class Chosen18
         w.Sec(6);
         Assert.DoesNotContain("CEL", Combat);
         Assert.DoesNotContain("CEL", Panel);
-    }
-
-    // ---------------------------------------------------------------- the log in the Custom Data of the scanner
-
-    const string LogMark = "=== LF LOG CELU ===";
-    string Data { get { return ship.Lcd.Get<string>("CustomData"); } }
-    string[] LogLines { get { return Data.Substring(Data.IndexOf(LogMark) + LogMark.Length).Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries); } }
-    int LogWrites { get { return ship.Lcd.Log.Count(x => x == "CustomData"); } }
-    static string Rest(string line) { return line.Substring(line.IndexOf("; ") + 2); }      // without the time
-
-    [Fact(DisplayName = "t18 log: start, cel, linie co 2 s z liczbami, rodzaje wiezyczek co 10 s, puszczenie")]
-    public void LogNumbers()
-    {
-        var culture = System.Threading.Thread.CurrentThread.CurrentCulture;
-        System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("pl-PL");
-        try
-        {
-            ship.Lcd.V["CustomData"] = "moje\nnotatki";
-            ship.Gatlings[0].V["Shoot"] = true;
-            foreach (var t in ship.Artillery) { t.V["IsAimed"] = true; t.V["IsShooting"] = true; t.V["Azimuth"] = 0.5f; t.V["Elevation"] = -0.25f; }
-            ship.Artillery[0].V["IsWorking"] = false;
-            foreach (var t in ship.Turrets.Except(ship.Artillery)) t.V["Azimuth"] = 1f;
-            Start();
-            w.Sec(6);
-            int all = ship.Turrets.Count(), guns = ship.Artillery.Count - 1;
-            Assert.Equal("start; zwolnione " + all + "; Shoot bylo 1", Rest(Assert.Single(LogLines)));
-
-            ahead = Put(1200);
-            ahead.Vel = World.Matrix(ship.Pit).Right * 2.5;
-            w.Tick("cel");
-            Assert.Contains("log: ekran skanera", Said);
-            w.Sec(13);
-            var lines = LogLines.Select(Rest).ToList();
-            Assert.StartsWith("moje\nnotatki\n" + LogMark + "\n", Data);
-            string taken = Assert.Single(lines, l => l.Contains("; cel; "));
-            foreach (string part in new[] { "Handlarz 1200 m; duzy statek; neutralny", "; cel; LargeGrid; Neutral; 1200.0 m; 2.5 m/s; kamera 4000.0 z 4000" }) Assert.Contains(part, taken);
-            var states = lines.Where(l => l.Contains("; promienie ")).ToList();
-            Assert.InRange(states.Count, 4, 7);
-            string last = states.Last();
-            Assert.StartsWith("120", last);
-            Assert.Contains(" s temu, promien; promienie ", last);
-            Assert.Contains("; sprawne " + (all - 1) + "; ", last);
-            Assert.Contains("; HasTarget 0; IsAimed " + guns + "; Shoot " + guns + "; IsShooting " + guns, last);
-            // Every ray at it hits: 6 in 2 s, half of the runs.
-            var tries = last.Substring(last.IndexOf("promienie ") + 10).Split(';')[0].Split('/').Select(int.Parse).ToArray();
-            Assert.InRange(tries[0], 5, 7);
-            Assert.Equal(tries[0], tries[1]);
-            var kinds = lines.Where(l => l.Contains("Azimuth")).ToList();
-            Assert.Equal(ship.Turrets.Select(t => t.V["BlockDefinition"].ToString()).Distinct().Count() * 2, kinds.Count);
-            string art = kinds.First(l => l.Contains("; sprawne " + guns + ";") && l.Contains("; IsAimed " + guns));
-            Assert.Contains("; Range ", art);
-            Assert.Contains("; IsShooting " + guns + "; Azimuth 28; Elevation -14", art);
-            // In time order, one every 2 s.
-            var at = LogLines.Where(l => l.Contains("; promienie ")).Select(l => double.Parse(l.Split(';')[0], System.Globalization.CultureInfo.InvariantCulture)).ToList();
-            for (int i = 1; i < at.Count; i++) Assert.InRange(at[i] - at[i - 1], 1.9, 2.3);
-
-            w.Tick("pusc");
-            w.Sec(1);
-            Assert.Equal("puszczony; brak celu; zwolnione " + all + "; Shoot bylo " + guns, Rest(LogLines.Last()));
-        }
-        finally { System.Threading.Thread.CurrentThread.CurrentCulture = culture; }
-    }
-
-    [Fact(DisplayName = "t18 log: najwyzej LockLogMax linii, zapis najwyzej raz na 5 s i nie razem z promieniem")]
-    public void LogBounds()
-    {
-        ship.Lcd.V["CustomData"] = "moje";
-        Choose();
-        double last = -100;
-        int was = LogWrites, writes = 0;
-        for (int i = 0; i < 6 * 150; i++)
-        {
-            rays.Clear();
-            w.Tick();
-            if (LogWrites == was) continue;
-            Assert.Equal(was + 1, LogWrites);
-            Assert.True(w.Time - last > 4.9, "zapis po " + (w.Time - last) + " s");
-            Assert.Empty(rays);
-            Assert.InRange(LogLines.Length, 1, 60);
-            last = w.Time;
-            was = LogWrites;
-            writes++;
-        }
-        Assert.InRange(writes, 20, 31);
-        Assert.Equal(60, LogLines.Length);
-        Assert.StartsWith("moje\n" + LogMark + "\n", Data);
-        Assert.DoesNotContain("start", Data);
-        // The release is written soon, however short ago the last one was; then nothing more.
-        while (LogWrites == was) w.Tick();
-        w.Tick("pusc");
-        w.Sec(1);
-        Assert.Contains("puszczony", LogLines.Last());
-        was = LogWrites;
-        w.Sec(20);
-        Assert.Equal(was, LogWrites);
-    }
-
-    [Theory(DisplayName = "t18 log: powod odmowy i puszczenia")]
-    [InlineData("pusto", "nic przed dziobem; kamera 4000.0 z 4000")]
-    [InlineData("swoj", "odmowa; swoj: Handlarz; LargeGrid; Friends; 700.0 m; 0.0 m/s; kamera 4000.0 z 4000")]
-    [InlineData("skala", "odmowa; nie statek: Handlarz; Asteroid; NoOwnership; 700.0 m; 0.0 m/s; kamera 4000.0 z 4000")]
-    [InlineData("kamera", "zadna kamera z przodu niegotowa; kamera 300.0 z 4000")]
-    [InlineData("zgubiony", "puszczony; zgubiony")]
-    [InlineData("away", "puszczony; brak pilota")]
-    [InlineData("czuwa", "puszczony; czuwa")]
-    public void LogReasons(string how, string line)
-    {
-        Start();
-        ahead = Put(700);
-        if (how == "pusto") ahead = null;
-        if (how == "swoj") ahead.Who = MyRelationsBetweenPlayerAndBlock.Friends;
-        if (how == "skala") { ahead.Type = MyDetectedEntityType.Asteroid; ahead.Who = Nobody; }
-        if (how == "kamera") foreach (var c in ship.Cameras) { c.V["AvailableScanRange"] = 300.0; c.F["CanScan"] = a => false; }
-        w.Tick("cel");
-        if (how == "zgubiony") { ahead.Hidden = true; w.Sec(11); }
-        if (how == "away") { ship.Pit.V["IsUnderControl"] = false; w.Sec(12); }
-        if (how == "czuwa") { ship.Pb.V["CustomName"] = "PB Ignore"; w.Tick(); }
-        w.Sec(6);
-        Assert.Contains(LogLines, l => Rest(l).Contains(line));
-    }
-
-    [Fact(DisplayName = "t18 log: czuwajacy nie pisze, przejmujacy dopisuje do starego")]
-    public void LogStandby()
-    {
-        Choose();
-        var second = w.Boot(ship.Pb2);
-        w.Sec(12);
-        Assert.Empty(World.Fld<List<string>>(second, "_log"));
-        Assert.Single(LogLines, l => l.Contains("zwolnione"));
-        w.Destroy(ship.Pb);
-        w.Sec(15);
-        Assert.Contains(LogLines, l => l.Contains("; cel; "));
-        Assert.Equal("przejecie; zwolnione " + ship.Turrets.Count() + "; Shoot bylo 0", Rest(LogLines.Last()));
-    }
-
-    [Fact(DisplayName = "t18 log: bez ekranu skanera nic sie nie psuje, linie sie nie zbieraja bez konca")]
-    public void LogNoScreen()
-    {
-        w.Destroy(ship.Lcd);
-        Choose();
-        w.Sec(150);
-        Assert.Equal(500, Lock);
-        Assert.Equal("", Data);
-        Assert.InRange(World.Fld<List<string>>(p, "_log").Count, 1, 60);
-    }
-
-    [Fact(DisplayName = "t18 LockLog = false: nic nie zapisane")]
-    public void NoLog()
-    {
-        var type = Assembly.Load(File.ReadAllBytes(typeof(Chosen18).Assembly.Location)).GetType("Chosen18");
-        type.GetMethod("LogOff").Invoke(Activator.CreateInstance(type), null);
-    }
-
-    // Run in the copy of the assembly only: no attribute, so it is no test.
-    public void LogOff()
-    {
-        typeof(Program).GetField("LockLog", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, false);
-        Choose();
-        Assert.DoesNotContain("log:", Said);
-        w.Sec(12);
-        w.Tick("pusc");
-        w.Sec(6);
-        Assert.Equal(0, LogWrites);
-        Assert.Empty(World.Fld<List<string>>(p, "_log"));
     }
 }

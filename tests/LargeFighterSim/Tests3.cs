@@ -208,18 +208,14 @@ public class Setup3
         ((IMyDoor)ship.Doors[0].O).OpenDoor();
         Start();
         w.Sec(2);                                           // the lights get their state after the first screen
-        // The log of the chosen target (task 16) gets one line at every start, on the scanner: not a setting.
-        Func<int> logs = () => ship.Lcd.Log.Count(x => x == "CustomData");
-        Assert.Equal(1, logs());
-        int writes = w.Writes() - logs(), closed = ship.Doors.Sum(d => d.Count("CloseDoor"));
+        int writes = w.Writes(), closed = ship.Doors.Sum(d => d.Count("CloseDoor"));
         Assert.True(writes > 100);
         Assert.Equal(1, closed);
         p.TestSetup();
         Settle(w, p);
         w.Sec(20);
         p = w.Boot(ship.Pb); w.Tick(); Settle(w, p);        // Recompile
-        Assert.Equal(2, logs());
-        Assert.Equal(writes, w.Writes() - logs());
+        Assert.Equal(writes, w.Writes());
         Assert.Equal(closed, ship.Doors.Sum(d => d.Count("CloseDoor")));
     }
 
