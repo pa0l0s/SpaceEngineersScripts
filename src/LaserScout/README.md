@@ -2,7 +2,7 @@
 
 Skrypt małego drona zwiadowczego `LaserScoutDroneS` (small grid, sprawdzony na blokach z `_1`). Jeden blok programowalny. Dron sam patroluje do 100 km od bazy, milczy w radiu i trzyma z bazą łącze laserowe.
 
-**Stan:** przechodzi build, kompilator gry i testy w symulatorze (`tests/LaserScoutSim`, 44 testy). **W grze jeszcze nie latał.** Zacznij od [Do sprawdzenia w grze](#do-sprawdzenia-w-grze).
+**Stan:** przechodzi build, kompilator gry i testy w symulatorze (`tests/LaserScoutSim`, 50 testów). **W grze jeszcze nie latał.** Zacznij od [Do sprawdzenia w grze](#do-sprawdzenia-w-grze).
 
 ## Wgranie
 
@@ -49,7 +49,8 @@ Po restarcie serwera dron kontynuuje przerwany patrol.
 - **Dwie anteny, góra i dół:** w locie dron obraca się wokół dziobu tak, żeby jedna zawsze widziała bazę. Daleki cel leżący prosto od bazy osiąga łukiem, 25° od linii do niej (`LinkBow`, droga do 10% dłuższa), żeby laser nie szedł po jego własnym kadłubie. Gdy coś go obróci, od razu celuje ta z właściwej strony.
 - **Anteny laserowe muszą mieć czyste pole widzenia.** Gdy celują i nie łączą, najpierw sprawdź, czy nie zasłaniają ich bloki. Lekkie zasłonięcie wystarczyło, żeby łącze nie działało (w grze, 2027-01-01).
 - **Bez łącza nie leci na patrol:** tuż przy kadłubie baza zasłania własną antenę, więc dron odlatuje na 500 m, 1500 m, 1500 m z drugiej strony i 2500 m (`LinkPlaces`). W każdym miejscu staje bokiem do bazy i celuje 45 s. Gdy nigdzie się nie uda, dokuje i próbuje ponownie po 5 minutach.
-- **Łącze zerwane:** staje bokiem do bazy i przez minutę łączy się ponownie. Potem leci w stronę bazy, a gdy łącze wróci po drodze, kontynuuje patrol. Za drugim razem przechodzi do następnego punktu, a przy jednym zaczyna nowe okrążenie.
+- **Łącze zerwane:** przez minutę leci w bok, żeby wyjść zza przeszkody, i łączy się ponownie (następnym razem w drugą stronę). Potem leci w stronę bazy, a gdy łącze wróci po drodze, kontynuuje patrol. Za drugim razem przechodzi do następnego punktu, a przy jednym zaczyna nowe okrążenie.
+- **Liczy się połączona antena skierowana na bazę,** nawet gdy skrypt bazy milczy. Panel pokazuje `LASER: polaczony`, a pod spodem `Skrypt bazy milczy od ... s`: wtedy sprawdź TrafficControl w bazie, bo zgłoszenia wrogów mogą nie dochodzić. Bez łącza jest `LASER: rozlaczony` i co robi każda antena.
 - **Baza trzyma jeden statek naraz.** Gdy ten dron patroluje, inne statki słyszą "zajęte".
 - **Kamera i stery z bazy:** dopóki jest łącze, w terminalu bazy widzisz bloki drona. Ruszysz sterami przez Remote Control, a skrypt je puszcza. Wraca do pracy 3 minuty po tym, jak przestaniesz sterować.
 
@@ -66,6 +67,22 @@ Po restarcie serwera dron kontynuuje przerwany patrol.
 - Wrogowie i neutralni idą też do skanerów frakcji ([ShipScanner](../ShipScanner/README.md)).
 - Wróg widziany bez łącza jest zgłaszany po jego powrocie, do 10 minut wstecz.
 
+## Zapasy
+
+Po każdym dokowaniu dron bierze z bazy i co 10 s sprawdza, czy czegoś nie brakuje. Kolejność: wieżyczki, skrzynie przy działkach, zapas.
+
+| Gdzie | Ile | Linia w Custom Data |
+|---|---|---|
+| wieżyczki | do pełna | brak |
+| małe skrzynie (wszystkie poza największą) | do pełna, amunicja działek | `Amunicja=pelno` |
+| największa skrzynia | 30 sztuk zapasu | `Amunicja=30` |
+| każdy reaktor | 5 kg uranu | `Uran=5` |
+
+- Zamiast `pelno` możesz wpisać liczbę. `Amunicja=0`: skrypt nic tam nie dokłada.
+- **Niczego nie wyjmuje z drona.** Wypełnia tylko wolne miejsce, więc Twoje rzeczy w skrzyniach zostają.
+- Reaktory nie są ładowane pod korek: mieszczą setki kilogramów, co ogołociłoby bazę i dociążyło drona.
+- Brakującą amunicję zamawia w assemblerze bazy. `Nie dochodzi z bazy` na panelu znaczy, że baza ją ma, ale nie prowadzi tam przenośnik albo jest za mały.
+
 ## Zapis celów i asteroid
 
 Custom Data bloku **Remote Control** (nie PB: tam linie `GPS:` to trasa). Gotowe linie GPS do skopiowania, na przykład:
@@ -78,12 +95,13 @@ GPS:A 7000 asteroida 02.01 00.16:21000:9000:0:#FFB08040:
 - **Pierwsza litera:** `W` wróg, `N` neutralny, `?` wróg blisko drona bez znanej pozycji (zapisane jest miejsce drona), `A` asteroida (jej środek), `P` planeta. Dalej końcówka numeru obiektu, nazwa, data i godzina serwera.
 - **Jedna linia na obiekt,** z ostatnim miejscem. Nowy obiekt zapisuje się w ciągu 5 s, ruch znanego co 30 s.
 - **Do 100 celów i 100 asteroid** (`LogMax`), najstarsze znikają. Twoje własne linie zostają.
-- Asteroidy tylko te, które trafi promień kamer na dziobie, czyli przy kursie. Swoich nie zapisuje.
+- Asteroidy te, które trafi promień kamer na dziobie, i te bliżej niż 50 m od drona (czujnik). Swoich statków nie zapisuje.
 
 ## Omijanie przeszkód
 
 - Dziób i kamery patrzą tam, gdzie dron leci, także przy omijaniu i hamowaniu. Dopóki nie patrzą, leci najwyżej 20 m/s (`BlindSpeed`).
 - Skanują na zmianę wszystkie kamery z dziobu, do 4 km: co drugi promień prosto, reszta dookoła. Im więcej kamer, tym gęściej. Asteroidę, statek i planetę dron omija.
+- Czujnik (50 m dookoła) pilnuje boków i tyłu, gdzie kamery nie patrzą. Przy asteroidzie albo dużym statku obok dron zwalnia do 15 m/s (`TightSpeed`) i obchodzi przeszkodę. Przy 100 m/s 50 m nie wystarczy na hamowanie, tam chronią kamery. Bliżej niż 300 m od bazy omijanie czujnikiem jest wyłączone, żeby nie blokować portu. Zapis działa zawsze poza portem.
 - Nie gwarantuje to wykrycia małych skał i wraków: promień jest cienki. W ucieczce na blokach AI przeszkody omija gra.
 
 ## Cisza radiowa
@@ -110,7 +128,7 @@ Bateria poniżej 30%, uran poniżej 1 kg łącznie, brak amunicji, mniej niż 2 
 - **Antena i beacon:** 50 m. **Lasery:** włączone, bez Permanent.
 - **Wieżyczki:** pełny zasięg, wrogie statki, stacje i ludzie. **Turret Controller:** także neutralni, dopóki nie ma na nim broni.
 - **Reszta:** kamery z raycastem, czujnik na 50 m, żyroskopy 100%, connector bez wyrzucania, bloki ukryte na HUD.
-- **Zapasy w Custom Data:** `Uran=5` w każdym reaktorze, `Amunicja=30` w największej skrzyni. Dron dobiera je w porcie z bazy, a brakującą amunicję zamawia w jej assemblerze. Liczby możesz zmienić.
+- **Linie zapasów w Custom Data:** patrz [Zapasy](#zapasy).
 - `Ignore=1` w Custom Data bloku: skrypt go nie rusza.
 
 ## Do sprawdzenia w grze

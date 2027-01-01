@@ -16,6 +16,7 @@ public class Scout
 {
     public readonly World W = new World();
     public readonly P Pb, Rc, Con, Battery, Radio, Beacon, Def, Move, Ctc, Eye, Gimbal, Sensor, Box;
+    public readonly List<P> Small = new List<P>();         // the containers beside the turrets
     public readonly List<P> Lasers = new List<P>(), Turrets = new List<P>(), Gyros = new List<P>(), Reactors = new List<P>(), Thrusters = new List<P>();
     public readonly List<P> Eyes = new List<P>();          // the other five at the nose
     public readonly P Search = new P(typeof(IMySearchEnemyComponent)), BaseGrid, Port, BaseLaser, Store;
@@ -23,7 +24,7 @@ public class Scout
     public Vector3D Centre = new Vector3D(20000, 0, 0);
     public const double Radius = 100;
     public const long BaseId = 900001;
-    public bool BaseRadio = true, BaseLaserOn = true, AiWorks = true, Busy;
+    public bool BaseRadio = true, BaseLaserOn = true, AiWorks = true, Busy, Mute;       // Mute: her script says nothing about the laser
     public Func<P, bool> Shadow = a => false;    // what else hides the base from an antenna
     public double Hidden;                       // s (W.Time) until which something stands between the drone and the base
     public readonly List<BoundingSphereD> Stones = new List<BoundingSphereD>();
@@ -58,7 +59,14 @@ public class Scout
         for (int i = 2; i < 7; i++) Eyes.Add(Camera(W.Add<IMyCameraBlock>("Camera " + i)));
         Gimbal = Camera(W.Add<IMyCameraBlock>("Camera s", "CubeGrid", W.Grid.O, "Orientation", O(Dir.Left, Dir.Forward)));
         Sensor = W.Add<IMySensorBlock>("Sensor");
-        Box = W.Add<IMyCargoContainer>("Medium Cargo Container"); W.GiveCargo(Box, 1);
+        Sensor.F["DetectedEntities"] = a =>
+        {
+            var l = (List<MyDetectedEntityInfo>)a[0]; l.Clear();
+            for (int i = 0; Sensor.Get<bool>("DetectAsteroids") && i < Stones.Count; i++) if (Vector3D.Distance(W.Pos, Stones[i].Center) < Stones[i].Radius + 50) l.Add(Rock(i, null));
+            return null;
+        };
+        Box = W.Add<IMyCargoContainer>("Medium Cargo Container"); Hold(Box, 1);
+        for (int i = 0; i < 2; i++) { var b = W.Add<IMyCargoContainer>("Small Cargo Container"); Small.Add(b); Hold(b, 0.61); }
         foreach (Dir d in Base6Directions.EnumDirections)
             for (int i = 0; i < 4; i++)
                 Thrusters.Add(W.Add<IMyThrust>("Ion Thruster", "MaxThrust", 14400f, "Orientation", O(Base6Directions.GetFlippedDirection(d), Base6Directions.GetPerpendicular(d)),
@@ -74,13 +82,20 @@ public class Scout
     static P Laser(P a)
     {
         a.V["Status"] = MyLaserAntennaStatus.Idle;
-        a.F["SetTargetCoords"] = x => { a.V["Goal"] = x[0]; return null; };
+        a.F["SetTargetCoords"] = x => { a.V["Goal"] = x[0]; var g = ((string)x[0]).Split(':'); var c = System.Globalization.CultureInfo.InvariantCulture; a.V["TargetCoords"] = new Vector3D(double.Parse(g[2], c), double.Parse(g[3], c), double.Parse(g[4], c)); return null; };
         a.F["Connect"] = x => { a.V["Status"] = MyLaserAntennaStatus.Connecting; return null; };
         a.F["GetActionWithName"] = x => { var act = new P(typeof(ITerminalAction)); act.F["Apply"] = y => { a.V["Status"] = MyLaserAntennaStatus.Idle; return null; }; return act.O; };
         return a;
     }
 
     static void Range(P t) { var r = new P(typeof(ITerminalProperty<float>)); r.F["GetMaximum"] = a => 600f; t.F["GetProperty"] = a => (string)a[0] == "Range" ? r.O : null; }
+
+    // Shells take 30 l, everything else 1 l.
+    void Hold(P b, double room)
+    {
+        var c = W.GiveCargo(b, room)[0];
+        c.Inv.F["get_CurrentVolume"] = a => (MyFixedPoint)c.Items.Sum(i => (double)i.Amount * (i.Type == Ammo ? 0.03 : 0.001));
+    }
 
     void Gun(P t)
     {
@@ -104,6 +119,12 @@ public class Scout
         b.F["GetProperty"] = a => (string)a[0] == "ActivateBehavior" ? p.O : any.ContainsKey((string)a[0]) ? any[(string)a[0]].O : null;
     }
 
+    MyDetectedEntityInfo Rock(int i, Vector3D? hit)
+    {
+        var box = new BoundingBoxD(Stones[i].Center - Stones[i].Radius * 1.5, Stones[i].Center + Stones[i].Radius * 1.5);
+        return new MyDetectedEntityInfo(7000 + i, "Asteroid", MyDetectedEntityType.Asteroid, hit, MatrixD.Identity, Vector3.Zero, MyRelationsBetweenPlayerAndBlock.NoOwnership, box, 0);
+    }
+
     P Camera(P c)
     {
         c.V["RaycastDistanceLimit"] = -1.0; c.V["Charge"] = 0.0;
@@ -123,8 +144,7 @@ public class Scout
             {
                 double? hit = new RayD(from, d / l).Intersects(Stones[i]);
                 if (!hit.HasValue || hit.Value > l) continue;
-                var box = new BoundingBoxD(Stones[i].Center - Stones[i].Radius * 1.5, Stones[i].Center + Stones[i].Radius * 1.5);
-                return new MyDetectedEntityInfo(7000 + i, "Asteroid", MyDetectedEntityType.Asteroid, from + d / l * hit.Value, MatrixD.Identity, Vector3.Zero, MyRelationsBetweenPlayerAndBlock.NoOwnership, box, 0);
+                return Rock(i, from + d / l * hit.Value);
             }
             return new MyDetectedEntityInfo();
         };
@@ -193,7 +213,7 @@ public class Scout
                 W.Send(BaseId, me, "PaoloDock.port", new MyTuple<MatrixD, Vector3D, Vector3D, Vector3D, double, MyTuple<bool, bool, long, long, long, Vector3D>>(face, Vector3D.Zero, Vector3D.Zero, Centre, Radius,
                     new MyTuple<bool, bool, long, long, long, Vector3D>(true, true, Port.Get<long>("EntityId"), 0, BaseId, new Vector3D(0, -1, 0))));
             }
-            if (s.Tag == "SWFNet" && ((MyTuple<long, long, string, string>)s.Data).Item3 == "LASER" && BaseLaserOn && !Text(s).StartsWith("koniec"))
+            if (s.Tag == "SWFNet" && ((MyTuple<long, long, string, string>)s.Data).Item3 == "LASER" && BaseLaserOn && !Mute && !Text(s).StartsWith("koniec"))
             {
                 var p = World.Matrix(BaseLaser).Translation; var inv = System.Globalization.CultureInfo.InvariantCulture;
                 W.Send(BaseId, me, "SWFNet", new MyTuple<long, long, string, string>(BaseId, me, "LASER", Busy ? "zajety=1" :

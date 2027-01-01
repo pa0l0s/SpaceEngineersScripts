@@ -61,6 +61,7 @@ public class Tests1
         Assert.True(s.Until(() => s.F<int>("_wp") == 0, 600), s.Panel);          // from the first again, until it is called
         Assert.True(Vector3D.Distance(s.W.Pos, new Vector3D(-10000, 30000, 5000)) < 400);
         Assert.Equal(50, s.MaxRadio);                          // silent all the way
+        Assert.Contains("LASER: polaczony", s.Panel); Assert.DoesNotContain("Skrypt bazy", s.Panel);
         Assert.True(s.Linked > 0.97 * s.Flown, "link " + s.Linked + " of " + s.Flown + " s");
         s.Battery.V["CurrentStoredPower"] = 0.25f;
         Assert.True(s.Until(() => s.State == "Docked", 900), s.State + "\n" + s.Panel);
@@ -199,7 +200,7 @@ public class Tests1
         var s = Out();
         if (why == "malo pradu") s.Battery.V["CurrentStoredPower"] = 0.2f;
         if (why == "malo uranu") foreach (var r in s.Reactors) s.W.CargoOf(r).Add("Ingot", "Uranium", -4.8);
-        if (why == "brak amunicji") { foreach (var t in s.Turrets) s.W.CargoOf(t).Add(Scout.Ammo, -3); s.W.CargoOf(s.Box).Add(Scout.Ammo, -30); }
+        if (why == "brak amunicji") { foreach (var t in s.Turrets) s.W.CargoOf(t).Add(Scout.Ammo, -3); s.W.CargoOf(s.Box).Add(Scout.Ammo, -30); foreach (var b in s.Small) s.W.CargoOf(b).Add(Scout.Ammo, -20); }
         if (why == "uszkodzony naped") foreach (var t in s.Thrusters.Take(3)) t.V["IsFunctional"] = false;
         s.Sec(3); Assert.Equal("Home", s.State); Assert.Contains(why, s.Panel);
         Assert.True(s.Until(() => s.State == "Docked", 900), s.Panel);
@@ -219,7 +220,7 @@ public class Tests1
     {
         var s = Out(); s.Until(() => s.ToBase > 15000, 300);
         s.Hidden = s.W.Time + 180; double far = s.ToBase;
-        s.Sec(40); Assert.False(s.F<bool>("_toBase")); Assert.True(s.W.Vel.Length() < 1, "" + s.W.Vel); Assert.Contains("lacze zerwane", s.Panel);
+        s.Sec(40); Assert.False(s.F<bool>("_toBase")); Assert.InRange(s.ToBase, far - 1500, far + 1500); Assert.Contains("lece w bok", s.Panel);
         Assert.True(s.Until(() => s.F<bool>("_toBase"), 25), s.Panel);
         Assert.True(s.Until(() => s.State == "Patrol" && !s.F<bool>("_toBase") && s.Linked1, 200), s.Panel);
         Assert.Equal(50, s.MaxRadio);
@@ -406,6 +407,71 @@ public class Tests1
         var s = Out("GPS:A:20000:40000:0:"); s.Rc.V["CustomData"] = string.Join("\n", Enumerable.Range(1, 120).Select(i => "GPS:N " + i.ToString("0000") + " Stary 01.01 10.00:1:2:3:#FFFFFFFF:"));
         s.Turrets[0].V["Sees"] = Scout.Ship(5555, new Vector3D(1, 2, 3), Rel.Neutral, "Nowy"); s.Sec(8);
         var l = s.Rc.Get<string>("CustomData").Split('\n'); Assert.Equal(100, l.Length); Assert.StartsWith("GPS:N 5555 Nowy", l[99]); Assert.StartsWith("GPS:N 0022", l[0]);
+    }
+
+    [Fact]
+    public void In_the_port_guns_containers_and_reactors_are_filled()
+    {
+        var s = new Scout(); s.SitIn();
+        foreach (var t in s.Turrets) s.W.CargoOf(t).Add(Scout.Ammo, -3);
+        foreach (var r in s.Reactors) s.W.CargoOf(r).Add("Ingot", "Uranium", -4);
+        // Things of the player, in a small container and in the large one.
+        s.W.CargoOf(s.Small[0]).Add("Component", "SteelPlate", 100); s.W.CargoOf(s.Box).Add("Ore", "Gold", 50); s.W.CargoOf(s.Box).Add(Scout.Ammo, 33);
+        s.Boot(); s.Sec(25);
+        Assert.Equal("Amunicja=pelno", s.Small[0].Get<string>("CustomData")); Assert.Equal("Amunicja=30", s.Box.Get<string>("CustomData"));
+        Assert.All(s.Turrets, t => Assert.Equal(3, s.W.CargoOf(t).Amount("MediumCalibreAmmo")));
+        Assert.Equal(17, s.W.CargoOf(s.Small[0]).Amount("MediumCalibreAmmo"));                 // what fits beside his plates
+        Assert.Equal(20, s.W.CargoOf(s.Small[1]).Amount("MediumCalibreAmmo"));
+        Assert.All(s.Reactors, r => Assert.Equal(5, s.W.CargoOf(r).Amount("Uranium"), 3));
+        Assert.Equal(100, s.W.CargoOf(s.Small[0]).Amount("SteelPlate")); Assert.Equal(50, s.W.CargoOf(s.Box).Amount("Gold"));
+        Assert.Equal(33, s.W.CargoOf(s.Box).Amount("MediumCalibreAmmo"));                       // more than it asks for: not taken out either
+        Assert.DoesNotContain("brakuje", s.Panel); Assert.Equal(100 - 6 - 37, s.Stock.Amount("MediumCalibreAmmo"));
+    }
+
+    [Fact]
+    public void A_number_in_a_container_goes_before_full_and_a_blocked_way_is_told()
+    {
+        var s = new Scout(); s.SitIn(); s.Small[0].V["CustomData"] = "Amunicja=0"; s.Small[1].V["CustomData"] = "Amunicja=7"; s.Boot(); s.Sec(25);
+        Assert.Equal(0, s.W.CargoOf(s.Small[0]).Amount("MediumCalibreAmmo")); Assert.Equal(7, s.W.CargoOf(s.Small[1]).Amount("MediumCalibreAmmo"));
+        s.Small[1].V["CustomData"] = "Amunicja=9"; s.Stock.Inv.F["CanTransferItemTo"] = a => false; s.Sec(15);
+        Assert.Contains("Nie dochodzi z bazy: LSDS.", s.Panel); Assert.DoesNotContain("brakuje", s.Panel);
+    }
+
+    [Fact]
+    public void The_sensor_keeps_it_off_an_asteroid_the_cameras_do_not_see()
+    {
+        var s = Out("GPS:A:20000:40000:0:"); foreach (var e in s.Eyes.Concat(new[] { s.Eye })) e.V["IsFunctional"] = false;
+        s.W.Vel = Vector3D.Zero; Vector3D to = Vector3D.Normalize(new Vector3D(20000, 40000, 0) - s.W.Pos), at = s.W.Pos;
+        s.Stones.Add(new BoundingSphereD(at + to * 245, 200));
+        Assert.True(s.Until(() => Vector3D.Dot(s.W.Pos - at, to) > 600, 300), s.Panel);
+        Assert.True(s.NearestStone > 10, s.NearestStone + " m");
+        s.Sec(35); Assert.Contains("GPS:A 7000 asteroida ", s.Rc.Get<string>("CustomData")); Assert.True(s.W.Vel.Length() > 60, "" + s.W.Vel);
+    }
+
+    [Fact]
+    public void A_link_that_stands_counts_also_when_the_script_of_the_base_is_silent()
+    {
+        var s = Out("GPS:A:20000:40000:0:"); s.Mute = true; double at = s.ToBase; s.Sec(100);
+        Assert.True(s.Linked1); Assert.Equal("Patrol", s.State); Assert.False(s.F<bool>("_toBase")); Assert.True(s.ToBase > at + 5000, s.Panel);
+        Assert.Contains("LASER: polaczony\nSkrypt bazy milczy od", s.Panel); Assert.Equal(50f, s.Radio.Get<float>("Radius"));
+        // The antenna does not tell where it is aimed: the game still says that the base is within reach.
+        foreach (var l in s.Lasers) { l.V["TargetCoords"] = new Vector3D(-50000, 0, 0); l.F["SetTargetCoords"] = x => null; }
+        s.Sec(20); Assert.Contains("LASER: polaczony", s.Panel); Assert.False(s.F<bool>("_toBase"));
+        // Really broken it is broken.
+        s.BaseLaserOn = false; s.Sec(3); Assert.Contains("LASER: rozlaczony", s.Panel); Assert.Contains("Up: ", s.Panel); Assert.True(s.Until(() => s.F<bool>("_toBase"), 90), s.Panel);
+    }
+
+    [Theory] [InlineData(0)] [InlineData(1)]
+    public void The_link_is_found_again_from_beside_what_hides_it(int before)
+    {
+        var s = Out("GPS:A:20000:40000:0:"); s.Until(() => s.ToBase > 10000, 200);
+        typeof(ScriptingClass.Program).GetField("_sideN", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(s.Prog, before);      // to the one side, to the other
+        // A shadow 1 km wide behind a rock, on the line on which it flies.
+        Vector3D line = Vector3D.Normalize(s.W.Pos - s.Centre);
+        s.Shadow = a => { Vector3D r = s.W.Pos - s.Centre; return r.Length() > 10500 && Vector3D.Cross(r, line).Length() < 1000; };
+        Assert.True(s.Until(() => !s.Linked1, 60)); double from = s.ToBase;
+        Assert.True(s.Until(() => s.Linked1, 70), s.Panel); Assert.False(s.F<bool>("_toBase")); Assert.True(s.ToBase > from - 1500);
+        s.Sec(20); Assert.Equal("Patrol", s.State); Assert.Contains("punkt 1/1", s.Panel);
     }
 
     [Fact]

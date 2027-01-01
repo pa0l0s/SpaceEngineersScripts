@@ -40,7 +40,7 @@ namespace ScriptingClass
         const double LinkWait = 120;                 // s, only without NeedLink: then it leaves without the link
         const double LinkAgain = 300;                // s in the port until the next try
         const double LinkLost = 60;                  // s without the link on the way, then towards the base until it is there again, and on with the patrol
-        const double LinkStop = 8;                   // s without it: it stops and turns its side to the base, for the rest of LinkLost
+        const double LinkStop = 8;                   // s without it: it flies aside, out from behind what stands between, for the rest of LinkLost
         const double LinkFirm = 5;                   // s the link has to stand before the drone leaves the base
         // The enemy
         const double CalmSec = 30;                   // s without an enemy until the flee ends
@@ -71,6 +71,7 @@ namespace ScriptingClass
         const double UranDefault = 5;                // kg for each reactor, the line Uran= in its Custom Data
         const double HomeUran = 1;                   // kg in all reactors together that send it home
         const int AmmoDefault = 30;                  // magazines in the largest container, the line Amunicja= in its Custom Data
+        const string AmmoFull = "pelno";             // the same line of all other containers (beside the guns): as much as goes in. A number there = so many
         static readonly bool NeedAmmo = true;        // no ammunition: no patrol, and home from one
         static readonly bool OrderAmmo = true;       // in the port: ammunition that the base does not have is ordered in her assembler
         const string AmmoBlueprints = "MediumCalibreAmmo=Position0110_MediumCalibreAmmo";   // item=blueprint, more of them after commas. The API
@@ -81,6 +82,7 @@ namespace ScriptingClass
         // Flying
         const double Cruise = 100;                   // m/s. The API does not give the speed limit of the server
         const double PeekM = 4000;                   // m at most that the camera at the nose looks ahead for asteroids and ships
+        const double TightSpeed = 15;                // m/s at most while the sensor (50 m) has an asteroid or a large ship beside the drone
         const double RockPad = 80;                   // m kept from what it finds there
         const double FlyG = 0.5;                     // m/s2: where the gravity of a planet is stronger it does not fly to
         const double ManualSec = 180;                // s after the player let go of the controls: it goes on by itself
@@ -112,7 +114,7 @@ namespace ScriptingClass
         const string Order = "rozkaz";
 
         // Something to fly round: an asteroid, a ship, the place of an enemy, a planet.
-        class Rock { public long Id; public Vector3D C; public double R, Till; public bool Planet; }
+        class Rock { public double FeltT = -1e9; public long Id; public Vector3D C; public double R, Till; public bool Planet; }
         // An enemy the base has not heard of yet, or not lately.
         class Foe { public Vector3D At, V; public string Name; public double T, Told = -1e9; public bool New; }
 
@@ -147,6 +149,7 @@ namespace ScriptingClass
         IMyShipController _pit { get { return _rc; } }     // the axes of the ship, for Scanner.cs
         IMyShipConnector _con;
         readonly List<IMyCameraBlock> _eyes = new List<IMyCameraBlock>();      // look ahead
+        readonly List<IMyTerminalBlock> _small = new List<IMyTerminalBlock>();      // the other containers: ammunition beside the guns
         IMyTerminalBlock _box;                           // the container with the spare ammunition
         IMyTextSurface _scr;
         readonly Random _rnd = new Random();
@@ -165,6 +168,7 @@ namespace ScriptingClass
         double _handT;         // when they were last touched
         bool _far;             // on patrol: had its link beside the base and went
         int _wait; double _waitT, _waitAt;     // the place of LinkPlaces, since when it is on the way there, since when it is there (-1 = not yet)
+        Vector3D _side; double _sideT = -1e9; int _sideN;      // the way aside after the link broke, since when, how often so far
         bool _toBase;          // on patrol: looks for the lost link nearer to the base
         int _cuts;             // how often that happened on the way to this place
         double _linkT, _upT;   // when the link was there last; since when it is there without a break
@@ -332,7 +336,7 @@ namespace ScriptingClass
         {
             _own.Clear(); _thr.Clear(); _gyros.Clear(); _bats.Clear(); _reacs.Clear(); _beacons.Clear(); _ants.Clear(); _lights.Clear(); _ctcs.Clear(); _defs.Clear(); _moves.Clear();
             ScanClear();
-            _rc = null; _con = null; _eyes.Clear(); _box = null; _thrT = 0;
+            _rc = null; _con = null; _eyes.Clear(); _box = null; _small.Clear(); _thrT = 0;
             GridTerminalSystem.GetBlocksOfType(_own, b => b.IsSameConstructAs(Me));      // not the base behind the connector
             double kg = 0;
             foreach (var b in _own)
@@ -344,7 +348,11 @@ namespace ScriptingClass
                     if (!(Take(b, _reacs) || Take(b, _ants) || Take(b, _lights) || Take(b, _ctcs) || Take(b, _defs))) Take(b, _moves);
                 if (b is IMyRemoteControl) _rc = (IMyRemoteControl)b;
                 if (b is IMyShipConnector && !no) _con = (IMyShipConnector)b;
-                if (b is IMyCargoContainer && !no && (_box == null || b.GetInventory().MaxVolume > _box.GetInventory().MaxVolume)) _box = b;
+                if (b is IMyCargoContainer && !no)
+                {
+                    bool most = _box == null || b.GetInventory().MaxVolume > _box.GetInventory().MaxVolume;
+                    if (!most) _small.Add(b); else { if (_box != null) _small.Add(_box); _box = b; }
+                }
             }
             // The camera at the nose looks where it flies; the others follow contacts.
             if (_rc != null) foreach (var c in _cams) if (!Ignored(c) && c.CubeGrid == _rc.CubeGrid && Vector3D.Dot(c.WorldMatrix.Forward, _rc.WorldMatrix.Forward) > 0.99) _eyes.Add(c);
@@ -376,6 +384,7 @@ namespace ScriptingClass
             foreach (var b in _bats) { b.Enabled = true; b.ChargeMode = ChargeMode.Auto; }     // the only one: on Recharge a base without power would switch the drone off for good
             foreach (var r in _reacs) { r.Enabled = true; Default(r, "Uran", UranDefault); }
             if (_box != null) Default(_box, "Amunicja", AmmoDefault);
+            foreach (var b in _small) if (Line(b, "Amunicja").Length == 0) Note(b, "Amunicja", AmmoFull);
             foreach (var g in _gyros) g.GyroPower = 1;
             foreach (var z in _sens) if (!Ignored(z)) Sensor(z);
             foreach (var t in _turrets) if (!Ignored(t)) Turret(t);
@@ -393,7 +402,8 @@ namespace ScriptingClass
         {
             z.LeftExtend = z.RightExtend = z.TopExtend = z.BottomExtend = z.FrontExtend = z.BackExtend = z.MaxRange;
             z.DetectSmallShips = z.DetectLargeShips = z.DetectStations = z.DetectPlayers = z.DetectOwner = z.DetectFriendly = z.DetectNeutral = z.DetectEnemy = true;
-            z.DetectSubgrids = z.DetectFloatingObjects = z.DetectAsteroids = false;
+            z.DetectAsteroids = true;
+            z.DetectSubgrids = z.DetectFloatingObjects = false;
             z.PlayProximitySound = false;
             z.Enabled = true;
         }
@@ -649,7 +659,48 @@ namespace ScriptingClass
                     else if (_t - _linkT < 30 || !_far) while (_llTurn % _llAnt.Count != best) _llTurn++;
             }
             LaserTick(_v);
-            if (LaserOn) _linkT = _t; else _upT = _t;
+            if (_llPeer != 0) _peer = _llPeer;
+            _linked = LaserOn || Joined() || Reached();
+            if (_linked) _linkT = _t; else _upT = _t;
+        }
+
+        // The link stands: the player in the base reaches the drone. LaserOn of the module also wants a word of the script of the base in the last 9 s;
+        // while that one is silent the link is no less there, and the drone must not turn back for it.
+        bool _linked;
+        long _peer;            // the programmable block of the base, also after the module has let go of her
+
+        // The game itself: the script of the base can be reached from here. With the radio at QuietRange only the laser can be the way; it is the same way by
+        // which the player in the base opens the terminal of the drone.
+        bool Reached()
+        {
+            if (_llFree || _peer == 0 || Close(QuietRange * 2)) return false;
+            foreach (var a in _ants) if (Ok(a) && a.IsWorking && a.EnableBroadcasting && a.Radius > QuietRange + 1) return false;
+            return IGC.IsEndpointReachable(_peer);
+        }
+
+        // An antenna is connected and its other end is at the base, not at some other station.
+        bool Joined()
+        {
+            if (_llFree || !_ballKnown) return false;
+            foreach (var a in _llAnt)
+            {
+                if (!Ok(a) || !a.IsWorking || a.Status != MyLaserAntennaStatus.Connected) continue;
+                Vector3D to = a.TargetCoords;
+                if (Vector3D.Distance(to, BallNow()) < _ballR + 300 || _llAt.Exists(x => Vector3D.Distance(x, to) < 50)) return true;
+            }
+            return false;
+        }
+
+        // For the player. When the link stands but the base does not confirm it, that is in her script or her antennas; when there is none, what each antenna does.
+        string LinkText()
+        {
+            if (_linked) return "LASER: polaczony" + (LaserOn ? "" : "\nSkrypt bazy " + (_llPeer == 0 ? "nie zna drona (ma inny statek?)" : _llNot ? "nie widzi tego lacza" : "milczy od " + Math.Min(9999, _netT - _llGot).ToString("0") + " s"));
+            if (_llFree || _llAnt.Count == 0) return LaserText();
+            string t = "LASER: rozlaczony, " + (_llPeer == 0 ? "szukam bazy" : "celuje");
+            foreach (var x in _llAnt)
+                t += "\n  " + SideOf(x.WorldMatrix.Up) + ": " + (!Ok(x) || !x.IsWorking ? "nie dziala" : x.Status == MyLaserAntennaStatus.Connected ? "polaczona, ale nie z baza" : x.Status == MyLaserAntennaStatus.OutOfRange ? "za daleko"
+                    : x.Status == MyLaserAntennaStatus.Idle ? "czeka" : x.Status == MyLaserAntennaStatus.RotatingToTarget ? "obraca sie" : "szuka anteny bazy");
+            return t;
         }
 
         // Turns the drone round its nose until the antenna that needs the least turning looks at the base. rad.
@@ -680,6 +731,7 @@ namespace ScriptingClass
             foreach (var t in _ctcs) if (Ok(t) && t.IsWorking && t.HasTarget) foe |= See(t.GetTargetedEntity(), "kontroler");
             foreach (var c in _contacts) if (c.Rel == Enemy && _t - c.SeenT < TurretFresh) Mind(c.Id, Where(c), c.Vel, c.Name);
             foreach (var c in _contacts) if (c.Id > 0 && _t - c.SeenT < TurretFresh && !Friend(c.Rel)) Log(c.Rel == Enemy ? 'W' : 'N', c.Id, Where(c), c.Name);
+            foreach (var e in _sensed) Stone(e);       // in every state, also while the AI blocks fly
             LogWrite();
             // The AI Defensive block sees farther than the turrets, but tells no place, only the id: then the base gets the place of the drone.
             foreach (var d in _defs)
@@ -844,7 +896,7 @@ namespace ScriptingClass
             if (See(e, ByRay)) Mind(e.EntityId, e.Position, e.Velocity, e.Name);
             if (!grid && e.Type != MyDetectedEntityType.Asteroid && e.Type != MyDetectedEntityType.Planet) return;
             bool planet = e.Type == MyDetectedEntityType.Planet;
-            if (!grid) Log(planet ? 'P' : 'A', e.EntityId, c, planet ? "planeta" : "asteroida");
+            Stone(e);
             double half = e.BoundingBox.HalfExtents.Length(), to = Vector3D.Distance(c, hit);
             // The box of an asteroid is much larger than the stone. How far the stone goes on this side the ray says; later rays make it larger.
             Bar(e.EntityId, c, planet ? to + 5000 : grid ? half + RockPad : Math.Min(half, to * 1.4) + RockPad, planet || !grid ? 3600 : 60, planet);
@@ -1050,7 +1102,9 @@ namespace ScriptingClass
 
         // ---------- supplies, in the port ----------
 
-        class Need { public IMyInventory To; public MyItemType What; public double N; }
+        // It only brings in. What the player has put into a container of the drone stays there, and only the free room is filled.
+
+        class Need { public IMyInventory To; public MyItemType What; public double N; public string Stuck; }
         readonly List<Need> _needs = new List<Need>();
 
         void Refill()
@@ -1069,9 +1123,10 @@ namespace ScriptingClass
                 types.Clear(); inv.GetAcceptedItems(types);
                 if (types.Count == 0) continue;
                 if (!any) { shell = types[0]; any = true; }
-                double vol = types[0].GetItemInfo().Volume;
-                if (vol > 0) Want(inv, types[0], Math.Floor(((double)inv.MaxVolume - (double)inv.CurrentVolume) / vol + 1e-6));
+                Want(inv, types[0], 1e9);
             }
+            // The guns first, then the containers beside them, then the spare.
+            if (any) foreach (var b in _small) if (Ok(b)) Want(b.GetInventory(), shell, Number(b, "Amunicja", 1e9) - (double)b.GetInventory().GetItemAmount(shell));
             if (any && Ok(_box)) Want(_box.GetInventory(), shell, Number(_box, "Amunicja", AmmoDefault) - (double)_box.GetInventory().GetItemAmount(shell));
             var u = MyItemType.MakeIngot("Uranium");
             foreach (var r in _reacs) if (Ok(r)) Want(r.GetInventory(), u, Number(r, "Uran", UranDefault) - (double)r.GetInventory().GetItemAmount(u));
@@ -1088,19 +1143,33 @@ namespace ScriptingClass
                         _items.Clear(); inv.GetItems(_items);
                         foreach (var i in _items)
                         {
-                            if (n.N < 0.1 || i.Type != n.What || !inv.CanTransferItemTo(n.To, n.What)) continue;
+                            if (n.N < 0.1 || i.Type != n.What) continue;
+                            // She has it, but no conveyor leads there, or only a small one.
+                            if (!inv.CanTransferItemTo(n.To, n.What)) { n.Stuck = ((IMyTerminalBlock)n.To.Owner).CustomName; continue; }
                             double q = Math.Min(n.N, (double)i.Amount);
                             if (inv.TransferItemTo(n.To, i, (MyFixedPoint)q)) n.N -= q;
                         }
                     }
                 }
             double left = 0, ur = 0;
-            foreach (var n in _needs) if (n.N >= 0.1) if (n.What == u) ur += n.N; else if (n.What == shell) left += n.N;
+            string stuck = "";
+            foreach (var n in _needs) if (n.N >= 0.1) if (n.Stuck != null) stuck = "Nie dochodzi z bazy: " + n.Stuck + " (przenosniki)\n"; else if (n.What == u) ur += n.N; else if (n.What == shell) left += n.N;
             if (ur > 0) _ammoTxt = "Uran: w bazie brakuje " + ur.ToString("0.#") + " kg\n";
+            _ammoTxt += stuck;
             if (left >= 1) _ammoTxt += Ask(shell, (int)Math.Ceiling(left), host);
         }
 
-        void Want(IMyInventory to, MyItemType what, double n) { if (n >= 0.1) _needs.Add(new Need { To = to, What = what, N = n }); }
+        // Not more than there is room for: a full container is no reason to order.
+        void Want(IMyInventory to, MyItemType what, double n)
+        {
+            // Uranium is asked for by the kg and always fits; the ammunition by what there is room for.
+            if (what.TypeId.EndsWith("AmmoMagazine"))
+            {
+                double vol = what.GetItemInfo().Volume;
+                n = Math.Min(n, vol > 0 ? Math.Floor(((double)to.MaxVolume - (double)to.CurrentVolume) / vol + 1e-6) : n < 1e8 ? n : 0);
+            }
+            if (n >= 0.1) _needs.Add(new Need { To = to, What = what, N = n });
+        }
 
         // What the base does not have, less what her assemblers have in their queues already.
         string Ask(MyItemType what, int n, IMyTerminalBlock host)
@@ -1145,7 +1214,7 @@ namespace ScriptingClass
         void Antenna()
         {
             double want = QuietRange, far = _ballKnown ? Vector3D.Distance(_p, BallNow()) + 500 : 2000;
-            bool port = _st == St.Leave || _st == St.Dock || _st == St.Home || _st == St.Patrol && (!_far || !LaserOn) || _st == St.Idle && !LaserOn;
+            bool port = _st == St.Leave || _st == St.Dock || _st == St.Home || _st == St.Patrol && (!_far || !_linked) || _st == St.Idle && !_linked;
             if (port && (!_ballKnown || Close(RadioM))) want = Math.Max(2000, far);
             if (_t < _loudT) want = Math.Max(want, _loudR);
             want = Math.Max(want, Sos());
@@ -1459,7 +1528,7 @@ namespace ScriptingClass
             if (_waitAt < 0 && left < 50) { _waitAt = _t; _llTryT = Math.Min(_llTryT, _netT - LaserTry + 3); }
             _why = "czekam na lacze laserowe, miejsce " + (_wait + 1) + "/" + LinkPlaces.Length + ": " + (Vector3D.Distance(_p, ball) - _ballR).ToString("0") + " m od bazy";
             // Something in the way: after 2 min the next place.
-            if (LaserOn) return;
+            if (_linked && _llPeer != 0) return;
             if (_waitAt >= 0 ? _t - _waitAt > LinkPlaceSec : _t - _waitT > 120) { _wait++; _waitT = _t; _waitAt = -1; }
         }
 
@@ -1473,7 +1542,7 @@ namespace ScriptingClass
             if (!_far)
             {
                 // Beside the base, where the radio still tells the two antennas of each other.
-                if (LaserOn && _t - _upT > LinkFirm || !NeedLink && _t - _stT > LinkWait) _far = true;
+                if (_linked && _llPeer != 0 && _t - _upT > LinkFirm || !NeedLink && _t - _stT > LinkWait) _far = true;
                 else { WaitLink(); return; }
             }
             Vector3D ball = BallNow();
@@ -1486,11 +1555,13 @@ namespace ScriptingClass
             else if (NeedLink && _t - _linkT > LinkLost) _toBase = true;
             else if (NeedLink && _t - _linkT > LinkStop)
             {
-                // Not farther away from her: it stands, one antenna straight to the base, and the module aims again and again.
-                Drive(Avoid(Vector3D.Zero) - _v);
-                // Braking it still looks where it flies.
-                if (_v.Length() > 10) Aim(Vector3D.Normalize(_v), Vector3D.Zero, true); else Aim(Perp(_dir[5], Vector3D.Normalize(ball - _p)), Vector3D.Zero, true);
-                _why = "lacze zerwane, lacze ponownie, powrot za " + (LinkLost - _t + _linkT).ToString("0") + " s";
+                // Something stands between: it flies aside, neither nearer nor farther, and comes out from behind it. Its side is to the base then, so an antenna
+                // looks straight at her and the module aims again and again. To the side where the goal lies; the next time to the other one.
+                Vector3D to = Vector3D.Normalize(ball - _p);
+                if (_sideT < _linkT) { _sideT = _t; _side = Perp(Goal() - _p, to) * (_sideN++ % 2 == 0 ? 1 : -1); }
+                _side = Perp(_side, to);
+                Fly(_p + _side * 3000, Vector3D.Zero);
+                _why = "lacze zerwane: lece w bok, powrot za " + (LinkLost - _t + _linkT).ToString("0") + " s";
                 return;
             }
             // What is barred is left out. Once through all of them in a run at most: round a GPS place there is no end.
@@ -1690,6 +1761,30 @@ namespace ScriptingClass
         readonly List<Vector3D> _cAway = new List<Vector3D>(), _cVel = new List<Vector3D>();   // the small ships near: the way from each, its speed
         readonly List<double> _cMay = new List<double>();                                    // and how fast it may come at each
 
+        double _tightT = -1e9; // when the sensor had something big beside the drone last
+
+        // What the sensor has: an asteroid or a large ship so near is flown round at the distance it has now, and slowly. Also what the cameras cannot see:
+        // beside, above, behind. At full speed 50 m are too few to stop in, there only the cameras help.
+        void Feel(MyDetectedEntityInfo e)
+        {
+            bool stone = e.Type == MyDetectedEntityType.Asteroid || e.Type == MyDetectedEntityType.Planet;
+            if (!stone && e.Type != BigGrid || _grids.Contains(e.EntityId)) return;
+            Stone(e);
+            // At the base it stands among such things: her own hull, the asteroid she is built on. There the way is the one of the port.
+            if (Close(300)) return;
+            Vector3D c = e.BoundingBox.Center;
+            _tightT = _t;
+            Bar(e.EntityId, c, stone ? Vector3D.Distance(_p, c) : e.BoundingBox.HalfExtents.Length() + RockPad, stone ? 3600 : 60);
+            _rocks.Find(x => x.Id == e.EntityId).FeltT = _t;
+        }
+
+        // An asteroid or a planet into the log.
+        void Stone(MyDetectedEntityInfo e)
+        {
+            bool planet = e.Type == MyDetectedEntityType.Planet;
+            if (planet || e.Type == MyDetectedEntityType.Asteroid) Log(planet ? 'P' : 'A', e.EntityId, e.BoundingBox.Center, planet ? "planeta" : "asteroida");
+        }
+
         // want: the velocity it is about to ask for; back comes the one it may ask for.
         Vector3D Avoid(Vector3D want)
         {
@@ -1704,6 +1799,7 @@ namespace ScriptingClass
                 _seen.Clear(); _sens[i].DetectedEntities(_seen);
                 for (int k = 0; k < _seen.Count; k++)
                 {
+                    Feel(_seen[k]);
                     if (_seen[k].Type != MyDetectedEntityType.SmallGrid || _grids.Contains(_seen[k].EntityId)) continue;
                     Vector3D away = _p - _seen[k].Position;
                     double d = away.Length(), keep = _seen[k].EntityId < me ? KeepM : KeepM / 2;
@@ -1758,6 +1854,7 @@ namespace ScriptingClass
             // Not fast to where the cameras do not look yet.
             if (nose && _eyes.Count > 0 && Vector3D.Dot(_dir[5], _wish.Length() > 3 ? Vector3D.Normalize(_wish) : way) < 0.8) sp = Math.Min(sp, BlindSpeed);
             Vector3D go = Avoid(way * sp + pv);
+            if (_t - _tightT < 1 && go.Length() > TightSpeed) go = Vector3D.Normalize(go) * TightSpeed;
             foreach (var k in _rocks)
             {
                 double to = Vector3D.Distance(_p, k.C), there = Vector3D.Distance(q, k.C);
@@ -1765,6 +1862,13 @@ namespace ScriptingClass
                 // In it already, or the goal is: past it at the distance it has.
                 double r = Math.Min(k.R, Math.Min(to, there) - 5);
                 if (r > 5) go = Round(go, d, k.C, r, Vector3D.Zero);
+                // The sensor has it: not a metre nearer, and a little away from it while it goes past.
+                if (_t - k.FeltT < 1 && to > 1)
+                {
+                    Vector3D off = (_p - k.C) / to;
+                    double away = Vector3D.Dot(go, off);
+                    if (away < 3) go += off * (3 - away);
+                }
             }
             // The way round the base has the last word, also when she is silent: by the last she said.
             Drive((DockHasPort ? Round(go, d, DockBall, DockBallR + Clearance, DockSpeed) : _ballKnown ? Round(go, d, BallNow(), _ballR + Clearance, BallVel()) : go) - _v);
@@ -1902,7 +2006,7 @@ namespace ScriptingClass
             if (_st == St.Home && _homeWhy.Length > 0) _sb.Append("Powod: ").Append(_homeWhy).Append('\n');
             if (_why.Length > 0) _sb.Append(_why).Append('\n');
             if (_msg.Length > 0) _sb.Append(_msg).Append('\n');
-            _sb.Append(LaserText()).Append('\n');
+            _sb.Append(LinkText()).Append('\n');
             _sb.Append("Bateria ").Append((_charge * 100).ToString("0")).Append("%  Uran ").Append(_uran.ToString("0.0")).Append(" kg  Amunicja ").Append(_ammo).Append('\n');
             if (_ammoTxt.Length > 0) _sb.Append(_ammoTxt.TrimEnd('\n')).Append('\n');
             _sb.Append("Wrog: ").Append(_foe ? "TAK" : "nie").Append("  Widze: ").Append(_contacts.Count).Append("  Zgloszen: ").Append(_told).Append('\n');
