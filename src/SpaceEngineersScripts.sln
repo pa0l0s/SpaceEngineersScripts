@@ -127,6 +127,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FiteBriteDrone", "FiteBrite
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "JumpFighter", "JumpFighter\JumpFighter.csproj", "{FFB2809C-B547-4BE7-B850-980C22EEE2BE}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LaserScout", "LaserScout\LaserScout.csproj", "{91F60F28-D6D1-4A21-BF0F-5E756C4EB21D}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -381,6 +383,10 @@ Global
 		{FFB2809C-B547-4BE7-B850-980C22EEE2BE}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{FFB2809C-B547-4BE7-B850-980C22EEE2BE}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{FFB2809C-B547-4BE7-B850-980C22EEE2BE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{91F60F28-D6D1-4A21-BF0F-5E756C4EB21D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{91F60F28-D6D1-4A21-BF0F-5E756C4EB21D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{91F60F28-D6D1-4A21-BF0F-5E756C4EB21D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{91F60F28-D6D1-4A21-BF0F-5E756C4EB21D}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

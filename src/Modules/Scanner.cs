@@ -38,28 +38,30 @@ namespace ScriptingClass
         //   _scanOn: the state of the switch, when it comes from elsewhere (another programmable block);
         //   _scanWho: whom the picture shows, 0 all, 1 enemies, 2 neutrals (also what belongs to nobody). Only the picture: the count of enemies stays;
         //   _blank = false: something else may have drawn on the screen. While switched off, ScanDraw then wipes it once more;
+        //   _scanMore: draws more into the picture, after the contacts: the frame, the middle of the disc, half of its width, and the turn from the world into
+        //   the axes of the ship. For Project (z forward!) and _scanRange;
         //   _rayRun = _run: with every ray of its own, and no such ray while they are equal: RayTick sends none in that run then.
-        // One contact may be the chosen one: the host sets _lockId, See finds _lock. It is never dropped, gets every second run for its ray, a ring
+        // One contact may be the chosen one: the host sets _lockId, See finds _lock. Time never drops it (with _scanKeep above ContactKeep a full list may: _lock is then not in _contacts until it is seen again), gets every second run for its ray, a ring
         // in the picture, and may be a person who is no enemy. To let it go: _lock = null, _lockId = 0. For that the host may set, in its constructor:
         //   _scanDrop: every sighting before it counts, true: it does not; _scanShot: what a ray at the chosen one hit, before _scanDrop.
         // =====================================================================
 
         // ------- CONFIG -------
         // The scanner: who is around the ship, on a disc seen from above and behind.
-        const double ContactKeep = 20;             // s a contact stays without being seen again: after that its place is only a guess
-        const double TurretFresh = 2;              // s after a turret or the sensor saw a contact during which it has its full colour: they look once a second
-        const double ContactStale = 5;             // s without being seen at all after which it is darkest: lost
-        const double ScanDim = 0.55, ScanDark = 0.28;  // share of the colour: only the cameras follow it; nobody sees it
-        const int ContactMax = 24;                 // contacts kept, more than the turrets of a large warship aim at: it limits what a frame and the search for a ray cost
-        const double RayEvery = 1;                 // s between two rays at the same contact, as often as the turrets are asked
-        const string ScanTag = "[Skaner]";         // a panel with it in the name is the scanner (without one LargeFighter takes its first transparent LCD)
-        static readonly bool ScannerMirror = false;    // true: left and right change places, for a pilot who looks at the back of the screen
-        static readonly double[] ScanRanges = { 1000, 2000, 5000, 10000 };     // m from the ship to the rim, the smallest that holds all contacts is shown
+        const double ContactKeep = 20;             // s a contact stays without being seen again
+        const double TurretFresh = 2;              // s of full colour after a turret or the sensor saw it
+        const double ContactStale = 5;             // s unseen until it is darkest
+        const double ScanDim = 0.55, ScanDark = 0.28;  // share of the colour: only cameras see it; nobody
+        const int ContactMax = 24;                 // contacts kept
+        const double RayEvery = 1;                 // s between two rays at the same contact
+        const string ScanTag = "[Skaner]";         // a panel with it in the name is the scanner
+        static readonly bool ScannerMirror = false;    // true: left and right change places
+        static double[] ScanRanges = { 1000, 2000, 5000, 10000 };     // m from the ship to the rim; the host may put in others
         // An enemy by kind: large grid or station, small grid, character. Then whoever is neutral or a friend.
         static readonly Color ScanFoe = new Color(255, 0, 0), ScanSmall = new Color(255, 130, 0), ScanMan = new Color(255, 80, 200),
-            ScanNeutral = new Color(255, 220, 0), ScanFriend = new Color(0, 255, 0),
-            ScanGrid = new Color(0, 110, 130), ScanText = new Color(200, 200, 200);    // the grid darker than the contacts: they must stand out
-        const double ScanBack = 0.85;              // the scale goes down only below this share of the smaller range: an enemy at a step must not make it jump
+            ScanNeutral = new Color(255, 255, 255), ScanFriend = new Color(0, 255, 0),
+            ScanGrid = new Color(0, 110, 130), ScanText = new Color(200, 200, 200);
+        const double ScanBack = 0.85;              // the scale goes down only below this share of the smaller range
         // ----------------------
 
         const MyRelationsBetweenPlayerAndBlock Enemy = MyRelationsBetweenPlayerAndBlock.Enemies, Own = MyRelationsBetweenPlayerAndBlock.Owner;
@@ -73,6 +75,7 @@ namespace ScriptingClass
         class Contact
         {
             public long Id;
+            public int Miss = 0;                   // for a host that looks for it with rays of its own: those that missed
             public Vector3D Pos, Vel;              // m, m/s in the axes of the world, at SeenT
             public double SeenT, TriedT;           // time when it was seen last; when a ray at it was tried last
             public double GunT = -1e9;             // time when a turret or the sensor saw it last
@@ -82,13 +85,17 @@ namespace ScriptingClass
             public string Name, By;                // By: who saw it last: wiezyczka, czujnik or ByRay
         }
         readonly List<Contact> _contacts = new List<Contact>();
+        double _scanKeep = ContactKeep;            // the host may change both: with 1e9 nobody is forgotten, only pushed out by a new one when the list is full
+        int _scanMax = ContactMax;
+        int _scanNear = 0;                         // the host may set it. 1: the nearest enemy alone sets the scale, without one the nearest of the others, who is farther stands at the rim; 2: the chosen one before them
         int _look = 1;                             // number of the last ScanLook
         readonly HashSet<long> _grids = new HashSet<long>();       // of the ship, from ScanTake
-        Contact _lock;                             // the chosen one, in _contacts too; null: none, or not seen yet
+        Contact _lock;                             // the chosen one, as a rule in _contacts too (see the top); null: none, or not seen yet
         long _lockId = 0;                          // its Id, from the host; 0: none
         long _rayRun;                              // run in which the last ray went out
         Func<MyDetectedEntityInfo, bool> _scanDrop = null;
         Action<MyDetectedEntityInfo> _scanShot = null;
+        Action<MySpriteDrawFrame, Vector2, float, MatrixD> _scanMore = null;
         readonly List<IMyLargeTurretBase> _turrets = new List<IMyLargeTurretBase>();
         readonly List<IMyCameraBlock> _cams = new List<IMyCameraBlock>();
         readonly List<IMySensorBlock> _sens = new List<IMySensorBlock>();
@@ -131,22 +138,18 @@ namespace ScriptingClass
         {
             bool foe = false;
             _look++;
-            for (int i = 0; i < _turrets.Count; i++)
-            {
-                var t = _turrets[i];
+            foreach (var t in _turrets)
                 if (Ok(t) && t.IsWorking && t.HasTarget) foe |= See(t.GetTargetedEntity());
-            }
-            for (int i = 0; i < _sens.Count; i++)
+            foreach (var b in _sens)
             {
-                if (!Ok(_sens[i]) || !_sens[i].IsWorking) continue;
+                if (!Ok(b) || !b.IsWorking) continue;
                 _sensed.Clear();
-                _sens[i].DetectedEntities(_sensed);
+                b.DetectedEntities(_sensed);
                 // It covers the hull: people in it who are no enemies are the crew.
-                for (int k = 0; k < _sensed.Count; k++)
-                    if (_sensed[k].Type != Human || _sensed[k].Relationship == Enemy || _sensed[k].EntityId == _lockId) foe |= See(_sensed[k], "czujnik");
+                foreach (var e in _sensed)
+                    if (e.Type != Human || e.Relationship == Enemy || e.EntityId == _lockId) foe |= See(e, "czujnik");
             }
-            for (int i = _contacts.Count - 1; i >= 0; i--)
-                if (_contacts[i] != _lock && _time - _contacts[i].SeenT > ContactKeep) _contacts.RemoveAt(i);
+            _contacts.RemoveAll(c => c != _lock && _time - c.SeenT > (c.Id > 0 ? _scanKeep : ContactKeep));
             return foe;
         }
 
@@ -158,23 +161,16 @@ namespace ScriptingClass
             // Ships, stations and enemy people: the crew must never show. A missile is gone before the picture shows it, an asteroid is no news.
             if (e.Type != BigGrid && e.Type != Boat
                 && (!foe && e.EntityId != _lockId || e.Type != Human && e.Type != Beast)) return foe;
-            Contact c = null, old = null;
-            for (int i = 0; i < _contacts.Count; i++)
-            {
-                var k = _contacts[i];
-                if (k.Id == e.EntityId) c = k;
-                if (k != _lock && (old == null || k.SeenT < old.SeenT)) old = k;
-            }
+            // The list is a queue: whoever was seen last stands at its end, a new one pushes out the first. A place that is only guessed (Id below 0) does not count.
+            // The chosen one stays, but where nobody is forgotten by time it waits its turn like all the others.
+            var c = _contacts.Find(k => k.Id == e.EntityId);
             if (c == null)
             {
-                if (_contacts.Count >= ContactMax)
-                {
-                    if (old == null || old.SeenT >= _time) return foe;     // all of them seen just now
-                    _contacts.Remove(old);
-                }
+                if (e.EntityId > 0 && _contacts.FindAll(k => k.Id > 0).Count >= _scanMax) _contacts.Remove(_contacts.Find(k => (k != _lock || _scanKeep > ContactKeep) && k.Id > 0));
                 c = new Contact { Id = e.EntityId };
-                _contacts.Add(c);
             }
+            _contacts.Remove(c);
+            _contacts.Add(c);
             c.Pos = e.Position;
             c.Vel = e.Velocity;
             c.SeenT = _time;
@@ -187,8 +183,8 @@ namespace ScriptingClass
             return foe;
         }
 
-        // Where a contact is now, if it flies on as it was seen.
-        Vector3D Where(Contact c) { return c.Pos + c.Vel * (_time - c.SeenT); }
+        // Where a contact is now, if it flies on as it was seen: for a minute, then it is left where it got to.
+        Vector3D Where(Contact c) { return c.Pos + c.Vel * Math.Min(_time - c.SeenT, 60); }
 
         // m from the ship to it.
         double Far(Contact c) { return Vector3D.Distance(Where(c), _pos); }
@@ -198,9 +194,8 @@ namespace ScriptingClass
         {
             Contact best = null;
             double far = double.MaxValue;
-            for (int i = 0; i < _contacts.Count; i++)
+            foreach (var c in _contacts)
             {
-                var c = _contacts[i];
                 double d = Vector3D.DistanceSquared(Where(c), _pos);
                 if (c.Rel == Enemy && d < far && (!now || c.Look == _look)) { far = d; best = c; }
             }
@@ -216,10 +211,10 @@ namespace ScriptingClass
             Contact mine = _run % 2 == 0 ? _lock : null, c = mine;
             if (mine == null && !_scanOn) return;
             double due = _time - RayEvery;
-            for (int i = 0; i < _contacts.Count && mine == null; i++)
+            if (mine == null) foreach (var k in _contacts)
             {
-                double t = Math.Max(_contacts[i].SeenT, _contacts[i].TriedT);
-                if (t < due) { due = t; c = _contacts[i]; }
+                double t = Math.Max(k.SeenT, k.TriedT);
+                if (t < due) { due = t; c = k; }
             }
             if (c == null) return;
             c.TriedT = _time;
@@ -227,10 +222,9 @@ namespace ScriptingClass
             // From the one after the last camera used: a wing in front of one camera must not block every ray.
             for (int i = 0; i < _cams.Count; i++)
             {
-                int n = (_camAt + i) % _cams.Count;
-                var cam = _cams[n];
+                var cam = _cams[(_camAt + i) % _cams.Count];
                 if (!Ok(cam) || !cam.IsWorking || !cam.EnableRaycast || !cam.CanScan(at)) continue;
-                _camAt = n + 1;
+                _camAt += i + 1;
                 _rayRun = _run;
                 var e = cam.Raycast(at);
                 if (mine != null && _scanShot != null) _scanShot(e);
@@ -297,8 +291,7 @@ namespace ScriptingClass
             _blank = !on;
             var f = _scan.DrawFrame();
             // In multiplayer the game loses sprites that do not change: an empty one in every other frame shifts the list, and all are sent again.
-            _shift = !_shift;
-            if (_shift) f.Add(new MySprite());
+            if (_shift = !_shift) f.Add(new MySprite());
             if (on) Disc(f, (_scan.TextureSize - _scan.SurfaceSize) / 2, _scan.SurfaceSize);
             f.Dispose();
         }
@@ -316,22 +309,21 @@ namespace ScriptingClass
             Box(f, "Triangle", mid, dot * 1.2f, dot * 1.2f, ScanText);
 
             // The enemies choose the range, others far away must not shrink the picture of a fight; without an enemy all of them.
-            double far = 0, all = 0;
+            double far = 0, all = 0, best = 1e8, near = 0;
             int foes = 0;
-            for (int i = 0; i < _contacts.Count; i++)
+            foreach (var c in _contacts)
             {
-                bool foe = _contacts[i].Rel == Enemy;
-                if (foe) foes++;
-                if (!Shown(_contacts[i])) continue;
-                double d = Far(_contacts[i]);
+                double d = Shown(c) ? Far(c) : 0;
                 all = Math.Max(all, d);
-                if (foe) far = Math.Max(far, d);
+                if (c.Rel == Enemy) { foes++; far = Math.Max(far, d); }
+                // Whoever was not seen for long comes after all that are there now.
+                double rank = c == _lock && _scanNear > 1 ? -1 : d + (c.Rel == Enemy ? 0 : 1e7) + (_time - c.SeenT > ContactKeep ? 2e7 : 0);
+                if (_scanNear > 0 && d > 0 && rank < best) { best = rank; near = d; }
             }
-            double range = _scanRange = ScanRange(far > 0 ? far : all, _scanRange);
+            double range = _scanRange = ScanRange(near > 0 ? near : far > 0 ? far : all, _scanRange);
             MatrixD to = MatrixD.Transpose(_pit.WorldMatrix);
-            for (int i = 0; i < _contacts.Count; i++)
+            foreach (var c in _contacts)
             {
-                var c = _contacts[i];
                 if (!Shown(c)) continue;
                 Vector3D v = Vector3D.TransformNormal(Where(c) - _pos, to);
                 v.Z = -v.Z;                        // the cockpit looks along -z
@@ -345,10 +337,16 @@ namespace ScriptingClass
                 if (c == _lock) Box(f, "CircleHollow", tip, dot * 2.2f, dot * 2.2f, Color.White);
             }
 
+            if (_scanMore != null) _scanMore(f, mid, rx, to);
             // A line of the font "White" is 28.8 high at scale 1.
             float high = Math.Min(size.X, size.Y) * 0.07f, y = corner.Y + size.Y - high * 1.2f, side = size.X * 0.03f;
-            f.Add(new MySprite(SpriteType.TEXT, range / 1000 + " km" + (_scanWho > 0 ? ", " + ScanWho[_scanWho] : ""), new Vector2(corner.X + side, y), null, ScanText, "White", TextAlignment.LEFT, high / 28.8f));
-            f.Add(new MySprite(SpriteType.TEXT, "Wrogow: " + foes, new Vector2(corner.X + size.X - side, y), null, ScanText, "White", TextAlignment.RIGHT, high / 28.8f));
+            Word(f, range / 1000 + " km" + (_scanWho > 0 ? ", " + ScanWho[_scanWho] : ""), corner.X + side, y, high, TextAlignment.LEFT, ScanText);
+            Word(f, "Wrogow: " + foes, corner.X + size.X - side, y, high, TextAlignment.RIGHT, ScanText);
+        }
+
+        static void Word(MySpriteDrawFrame f, string t, float x, float y, float high, TextAlignment a, Color c)
+        {
+            f.Add(new MySprite(SpriteType.TEXT, t, new Vector2(x, y), null, c, "White", a, high / 28.8f));
         }
 
         //Copy to here
