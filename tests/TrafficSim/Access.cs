@@ -17,6 +17,8 @@ namespace ScriptingClass
 
         public const double TestCpuMs = CpuMs, TestIdleSec = IdleSec;
         public const int TestCpuSkipMax = CpuSkipMax;
+        public const double TestRoomWide = RoomWide, TestRoomDeep = RoomDeep;
+        public const int TestRoomProbes = RoomProbes;
         /// <summary>The last run did its work: it was not left out for the load or because nothing goes on.</summary>
         public bool TestWorked { get { return _fullT == _time; } }
         public bool TestBusy { get { return _busy; } }

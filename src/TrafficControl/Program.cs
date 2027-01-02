@@ -40,6 +40,10 @@ namespace ScriptingClass
         const string IgnoreTag = "Ignore";     // blocks with this in the name are left alone
         const string SmallGridTag = "[SMALL]"; // a connector with this in the name is given to small grid ships only (a port in a niche where no large
                                                // grid fits); a ship says what it is itself, with the current DockRadio.cs. "" = no such ports
+        const double RoomWide = 20, RoomDeep = 40; // m to the side and ahead of a port that the script looks at for the free room. A ship gets the tightest port
+                                               // it fits in, so the roomy ones stay free for the big ships. Only the order depends on it: no port is refused
+        const double RoomSec = 600;            // s between two looks at the room in front of the same port
+        const int RoomProbes = 100;            // cells of the grid looked at in one run for that
         const string LostChannel = "PaoloDrone.lost"; // a defence drone says here why it blows itself up (ReportChannel of src/AssaultDrone), "" = do not listen
         const int LostKeep = 4;                // that many of the last lost drones are shown
         const double LostShowSec = 3600;       // s a lost drone stays on the screen
@@ -228,7 +232,7 @@ namespace ScriptingClass
                 s.WriteText(t);
             }
             _busy = _near || _fxJob != null || _fxAlt != null || _fxWho != 0 || _fxList.Count > 0 || _llPeer != 0 || _skWish.Count > 0;
-            _echo = t + "\nCPU: srednio " + _cpuAvg.ToString("0.00") + " ms na cykl, limit " + (_cpuMs > 0 ? _cpuMs.ToString("0.00") : "brak") + ", szczyt " + _cpuTop.ToString("0.00")
+            _echo = t + (_rmText.Length > 0 ? "\nMiejsce przed portami, szer. x gleb. w m, od najciasniejszego: " + _rmText : "") + "\nCPU: srednio " + _cpuAvg.ToString("0.00") + " ms na cykl, limit " + (_cpuMs > 0 ? _cpuMs.ToString("0.00") : "brak") + ", szczyt " + _cpuTop.ToString("0.00")
                 + " ms, pominiete " + (_cpuOut * 100).ToString("0") + " % cykli" + (_busy ? "" : ", czuwanie")
                 + "\nRuntime " + last.ToString("0.000") + " ms, instr " + Runtime.CurrentInstructionCount;
             Echo(_echo);
@@ -446,6 +450,7 @@ namespace ScriptingClass
             public double B0, B1;
             public string No = "", Why = "", WhyNew = "";
             public HashSet<long> Been = new HashSet<long>();
+            public List<IMyShipConnector> Ord = new List<IMyShipConnector>();   // the ports in the order it is offered them
         }
 
         IMyBroadcastListener _dkIn, _drIn;
@@ -510,6 +515,7 @@ namespace ScriptingClass
                 AtcTransmit(s.Con, sent, s.P, ok, works, s.No);
             }
             _sm = _sg = false;
+            if (!_dkWork) RoomTick();
         }
 
         // f: 1 = wants to dock or leave, 2 = is in front of the port, 4 = has stood there, 16 = repairs this ship, 32 = its connector is a small one, 64 = it is a small grid; 8 alone = known is one of the ports where it has stood.
@@ -557,15 +563,15 @@ namespace ScriptingClass
             if (alive && !_dkWork && _time - s.Check > (fly ? 3 : s.Drone ? 1e8 : 15)) { _dkWork = true; s.Shut = !DroneClear(s.P, out s.B0, out s.B1, s); s.Check = _time; }
             if (host != null || alive && _time - s.Way < 20 || !bad && !(s.Shut && (fly || !s.Drone))) { s.Scan = -1; s.Why = ""; return; }
             if (_dkWork) return;
-            if (s.Scan < 0) { if (_time - s.ScanT < 5) return; s.Scan = 0; s.WhyNew = ""; s.Spare = null; }
-            if (s.Scan >= _cons.Count)
+            if (s.Scan < 0) { if (_time - s.ScanT < 5) return; s.Scan = 0; s.WhyNew = ""; s.Spare = null; RoomSort(s); }
+            if (s.Scan >= s.Ord.Count)
             {
                 s.Scan = -1; s.ScanT = _time;
                 if (s.Spare != null && !DockTaken(s.Spare, s)) { DockGive(s, s.Spare); return; }     // the way out is checked before the consent
                 // A drone goes on hearing of its old port: it waits for it near the base.
                 s.Why = s.WhyNew; if (bad && !s.Drone) s.P = null; return;
             }
-            var c = _cons[s.Scan++];
+            var c = s.Ord[s.Scan++];
             string no = DroneBad(c);
             if (no == null)
             {
@@ -579,6 +585,113 @@ namespace ScriptingClass
             if (no.Length == 0 && DockKept(c, s)) { if (s.Drone) s.Spare = c; no = " trzymany dla innego drona"; }
             if (no.Length > 0) { s.WhyNew += ", " + c.CustomName + no; return; }
             DockGive(s, c); s.Shut = false; s.Check = _time; s.Scan = -1; s.Why = "";
+        }
+
+        // ---------- the free room in front of each port, and the order in which a ship is offered the ports ----------
+        // Free[k]: m free ahead of the face in the ring of cells k cells away from the axis of the port (0 = the axis), 1e9 = nothing within RoomDeep.
+        // Only the grid of the port counts, not what stands on rotors and pistons nor the ships docked beside it.
+        class Room { public double[] Free; public double Key, At; public string Text; }
+        readonly Dictionary<long, Room> _rooms = new Dictionary<long, Room>();
+        readonly Dictionary<IMyShipConnector, double> _rmRank = new Dictionary<IMyShipConnector, double>();
+        readonly List<Room> _rmList = new List<Room>();
+        IMyShipConnector _rmC;                 // the port that is measured now
+        int _rmCon = -1, _rmK, _rmT, _rmP, _rmLim, _rmN, _rmD;
+        int[] _rmNew;
+        Vector3I _rmAt, _rmF, _rmR, _rmU;
+        double _rmNext;
+        string _rmText = "";
+
+        // A small grid: the ports marked for small grids first. Then the ports it fits in, the tightest first; at last the others, the roomiest first.
+        // A port that is not measured yet counts as a roomy one.
+        void RoomSort(Dock s)
+        {
+            s.Ord.Clear(); s.Ord.AddRange(_cons);
+            _rmRank.Clear();
+            for (int i = 0; i < _cons.Count; i++) _rmRank[_cons[i]] = RoomRank(s, _cons[i]) + i * 1e-3;
+            s.Ord.Sort((a, b) => _rmRank[a].CompareTo(_rmRank[b]));
+        }
+
+        double RoomRank(Dock s, IMyShipConnector c)
+        {
+            if (DroneBad(c) == null) return 3e6;
+            Room r;
+            double key = _rooms.TryGetValue(c.EntityId, out r) ? r.Key : 9e4;
+            if (_sg && SmallOnly(c)) return key;
+            bool fits = true;
+            if (r != null)
+            {
+                double gs = c.CubeGrid.GridSize;
+                for (int k = 0; k < r.Free.Length; k++) if ((k == 0 || k * gs - gs / 2 < s.Half) && r.Free[k] < s.Len) fits = false;
+            }
+            return fits ? 1e6 + key : 2e6 + 1e5 - key;
+        }
+
+        static int RoomDot(Vector3I a, Vector3I b) { return a.X * b.X + a.Y * b.Y + a.Z * b.Z; }
+
+        // RoomProbes cells in a run: ring after ring round the axis of the port, each one as far ahead as the ring inside it is free.
+        void RoomTick()
+        {
+            if (_rmC == null)
+            {
+                if (_time < _rmNext) return;
+                for (int n = 0; n < _cons.Count && _rmC == null; n++)
+                {
+                    _rmCon = (_rmCon + 1) % _cons.Count;
+                    var c = _cons[_rmCon];
+                    Room r;
+                    if (Ours(c) && (!_rooms.TryGetValue(c.EntityId, out r) || _time - r.At > RoomSec)) _rmC = c;
+                }
+                if (_rmC == null) { _rmNext = _time + 10; return; }
+                var o = _rmC.Orientation;
+                _rmF = Base6Directions.GetIntVector(o.Forward); _rmU = Base6Directions.GetIntVector(o.Up); _rmR = Base6Directions.GetIntVector(o.Left);
+                Vector3I a = _rmC.Position;
+                _rmAt = a + _rmF * (Math.Max(RoomDot(_rmC.Max, _rmF), RoomDot(_rmC.Min, _rmF)) - RoomDot(a, _rmF) + 1);
+                double gs = _rmC.CubeGrid.GridSize;
+                _rmN = (int)Math.Ceiling(RoomWide / gs); _rmD = (int)Math.Ceiling(RoomDeep / gs);
+                _rmNew = new int[_rmN + 1];
+                _rmK = _rmT = _rmP = 0; _rmLim = _rmD;
+            }
+            if (_rmC.Closed) { _rmC = null; return; }
+            var g = _rmC.CubeGrid;
+            for (int n = 0; n < RoomProbes; n++)
+            {
+                if (_rmT >= _rmLim)
+                {
+                    _rmNew[_rmK++] = _rmLim; _rmT = _rmP = 0;
+                    if (_rmK > _rmN || _rmLim == 0) { for (; _rmK <= _rmN; _rmK++) _rmNew[_rmK] = _rmLim; RoomDone(); return; }
+                    continue;
+                }
+                int i = 0, j = 0, k = _rmK;
+                if (k > 0)
+                {
+                    int side = _rmP / (2 * k), q = _rmP % (2 * k) - k;
+                    i = side == 0 ? q : side == 1 ? k : side == 2 ? -q : -k;
+                    j = side == 0 ? -k : side == 1 ? q : side == 2 ? k : -q;
+                }
+                if (g.CubeExists(_rmAt + _rmF * _rmT + _rmR * i + _rmU * j)) { _rmLim = _rmT; continue; }
+                if (++_rmP >= Math.Max(1, 8 * k)) { _rmP = 0; _rmT++; }
+            }
+        }
+
+        void RoomDone()
+        {
+            double gs = _rmC.CubeGrid.GridSize;
+            var r = new Room { At = _time, Free = new double[_rmN + 1] };
+            int wide = 0;
+            for (int k = 0; k <= _rmN; k++)
+            {
+                r.Free[k] = _rmNew[k] >= _rmD ? 1e9 : _rmNew[k] * gs;
+                r.Key += _rmNew[k] * gs;
+                if (_rmNew[k] > 0) wide = k;
+            }
+            r.Text = _rmC.CustomName + " " + (_rmNew[0] == 0 ? "zasloniety" : ((2 * wide + 1) * gs).ToString("0.#") + "x" + (_rmNew[0] >= _rmD ? RoomDeep.ToString("0") + "+" : (_rmNew[0] * gs).ToString("0.#")));
+            _rooms[_rmC.EntityId] = r;
+            _rmC = null;
+            _rmList.Clear();
+            for (int i = 0; i < _cons.Count; i++) { Room o; if (Ours(_cons[i]) && _rooms.TryGetValue(_cons[i].EntityId, out o)) _rmList.Add(o); }
+            _rmList.Sort((a, b) => a.Key.CompareTo(b.Key));
+            _rmText = "";
+            for (int i = 0; i < _rmList.Count; i++) _rmText += (i > 0 ? ", " : "") + _rmList[i].Text;
         }
 
         void DockGive(Dock s, IMyShipConnector c)

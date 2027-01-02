@@ -1,0 +1,50 @@
+<!-- Tests of src/StartShipBase: the real Program.cs on mock blocks (the proxy of TrafficSim).  dotnet test tests/StartShipBaseSim/sim.csproj
+     Needs the installed game (its DLLs): -p:SEBin=<folder>. Another script file: -p:Src=<full path>. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>9</LangVersion>
+    <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
+    <SEBin Condition="'$(SEBin)' == ''">C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64</SEBin>
+    <Src Condition="'$(Src)' == ''">$(MSBuildThisFileDirectory)..\..\src\StartShipBase\Program.cs</Src>
+    <SrcDir>$([System.IO.Path]::GetDirectoryName('$(Src)'))\</SrcDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\TrafficSim\Mock.cs;World.cs;Access.cs;Tests*.cs" />
+    <Compile Include="$(Src)" Link="Program.cs" />
+  </ItemGroup>
+
+  <!-- The game DLLs are copied to bin (not in git): the test runner loads every type before any code of ours could help it find them. -->
+  <ItemGroup>
+    <Reference Include="Sandbox.Common;Sandbox.Game;SpaceEngineers.Game;SpaceEngineers.ObjectBuilders;VRage;VRage.Game;VRage.Library;VRage.Math" />
+    <Reference Include="netstandard" />
+  </ItemGroup>
+  <PropertyGroup>
+    <AssemblySearchPaths>$(AssemblySearchPaths);$(SEBin)</AssemblySearchPaths>
+    <ResolveAssemblyWarnOrErrorOnTargetArchitectureMismatch>None</ResolveAssemblyWarnOrErrorOnTargetArchitectureMismatch>
+  </PropertyGroup>
+
+  <!-- The modules that the project of the script compiles (..\Modules\*.cs) come along by themselves. -->
+  <Target Name="ScriptModules" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <ScriptProject Include="$(SrcDir)*.csproj" />
+    </ItemGroup>
+    <XmlPeek XmlInputPath="@(ScriptProject)" Query="//*[local-name()='Compile']/@Include" Condition="'@(ScriptProject)' != ''">
+      <Output TaskParameter="Result" ItemName="ScriptFile" />
+    </XmlPeek>
+    <ItemGroup>
+      <Compile Include="$(SrcDir)%(ScriptFile.Identity)" Condition="$([System.String]::Copy('%(ScriptFile.Identity)').Contains('Modules'))" />
+    </ItemGroup>
+  </Target>
+</Project>

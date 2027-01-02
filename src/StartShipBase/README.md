@@ -8,7 +8,7 @@ Skrypt PB dla stacji `PaoloStartShipBase`, czyli `PaoloStartShip` przebudowanego
 2. PB -> Edit -> Ctrl+V -> Check Code -> OK.
 3. Wgraj do tego samego PB, w którym był StartShip: bloki, które stary skrypt wyłączył w trybie oszczędnym, nowy włączy z powrotem.
 
-Argumenty: `refresh` - szuka bloków od nowa (Recompile robi to samo); `strefa` - potwierdza, że zgaszone strefy wyłączyłeś celowo (gasi alarm `STREFA NIE DZIALA` po wyłączeniu strefy albo zdjęciu bloku; przy kolizji lub `Inactive` usuń przyczynę albo wyłącz przełącznik).
+Argumenty: `refresh` - szuka bloków od nowa (Recompile robi to samo); `zlecenia-kasuj` - zeruje dziennik zleceń; `strefa` - potwierdza, że zgaszone strefy wyłączyłeś celowo (gasi alarm `STREFA NIE DZIALA` po wyłączeniu strefy albo zdjęciu bloku; przy kolizji lub `Inactive` usuń przyczynę albo wyłącz przełącznik).
 
 Przy pierwszym starcie po StartShip skrypt raz wyłącza bloki AI Move, które stary skrypt włączył do ucieczki.
 
@@ -59,6 +59,10 @@ Skrypt tylko czyta. Strefy sam nie włącza ani nie wyłącza i chipów nie prze
 - `rafinerie` na żółto = jest ruda, a żadna rafineria nie pracuje.
 - Panel PB ma te same dane tekstem: `Strefa:`, `Rafinerie:`, `Assemblery:`.
 
+## Tankowanie statków
+
+Stacja tankuje wodorem mniejsze statki, więc trzyma zbiorniki pełne, dopóki ma lód: generator O2/H2 włącza się, gdy H2 albo O2 spadnie poniżej 95% (`GenOnPct`), i wyłącza przy 98% (`GenOffPct`). Stoi tylko bez lodu albo przy baterii poniżej 15% (`GenMinBat`); po takim postoju rusza dopiero od 20% baterii. Przy O2 poniżej 15% pracuje mimo słabej baterii.
+
 ## Surowce: czego jest mało
 
 Dodaj panel LCD i wpisz `[SUROWCE]` w jego nazwie (`MatTag`), potem `refresh`. Ekran pokazuje sztabki do komponentów, najgorszy na górze:
@@ -71,6 +75,7 @@ Ag  ████████ 120%   822 kg / 685 kg
 ```
 
 - **Ile to "mało":** tyle sztabek, ile trzeba, żeby zbudować tę bazę jeszcze raz (`BaseCost`, razy `MatBases = 1`), plus sztabki na komponenty z `StockList`, których jeszcze brakuje do zapasu. Dla `PaoloStartShipBase` to 317 t Fe, 12,2 t Co, 10,7 t Si, 8,9 t Ni, 2,1 t żwiru, 1026 kg Au, 685 kg Ag i 307 kg Pt. Każdy silnik jonowy i wodorowy jest liczony w obu wersjach, bo baza zaopatruje też statki z silnikami drugiego rodzaju (`--as-built` liczy blueprint taki, jaki jest).
+- **Zużycie:** każde zlecenie, które skrypt wstawia do assemblera, trafia do dziennika, linia na dzień: `2026-12-30 SteelPlate=1200 Motor=80`. Dziennik trzyma 7 dni (`MatLogDays`). Sztabki, które te zlecenia zjadły, dochodzą do potrzeb, a tytuł ekranu dostaje `+ 7 dni`. Zleceń wpisanych ręcznie dziennik nie widzi. **Dziennik żyje w pamięci bloku programowalnego (Storage)**, więc przeżywa Recompile i restart serwera. `Custom Data` jednego assemblera tylko go pokazuje: blok od linii `[ZLECENIA] zlecenia skryptu bazy...` do linii `[/ZLECENIA]`. Twoja własna linia, która tylko zaczyna się od `[ZLECENIA]`, blokiem nie jest. Skrypt ten blok pisze, ale nigdy z niego nie czyta: zmiana wierszy ręką niczego nie zmienia i zostanie poprawiona, skasowany blok wróci. Cały pozostały tekst w `Custom Data`, nad blokiem i pod nim, zostaje nietknięty, także dopisany w trakcie pracy skryptu. Gdy assembler z dziennikiem zniknie albo dostanie `Ignore` w nazwie, skrypt pokazuje dziennik w następnym; assembler z `Ignore` nigdy go nie dostaje. Gdy po Recompile blok jest na dwóch assemblerach, zostaje na jednym. Nowy blok programowalny zaczyna od pustego dziennika. Dzień z datą późniejszą niż zegar serwera czeka i nie liczy się do potrzeb. Kasowanie: argument `zlecenia-kasuj`. Wyłącznik: `MatLog`.
 - **Magnez** idzie na amunicję, a z komponentów tylko na `Explosives` (w `StockList` domyślnie 0), więc ma próg wpisany ręcznie: `MatExtra = "Magnesium=300"` (kg sztabek, czyli ok. 100 skrzynek do gatlinga po 3 kg). Tak samo dopiszesz inne surowce.
 - **Lód** ma własny wiersz (`lod`): potrzeba to lód na dopełnienie pustej części zbiorników H2 i O2 plus `IceSpare = 20000` kg rezerwy. 1 kg lodu daje 10 L O2 albo 20 L H2 (pliki gry: `IceO2`, `IceH2`), generator bierze lód na każdy gaz osobno.
 - **Po przebudowie bazy** odpal `python tools/bpcost.py "PaoloStartShipBase"` i wklej wypisany wiersz `BaseCost` do CONFIG. PB nie odczyta, ile kosztuje blok, więc ta liczba jest z blueprintu i plików gry.
@@ -91,4 +96,5 @@ Ag  ████████ 120%   822 kg / 685 kg
 
 - Kompiluje się pełny i zminifikowany skrypt, także kompilatorem gry z jej listą dozwolonych typów.
 - **W grze jeszcze nie uruchomiony.** Do sprawdzenia: odczyt przełącznika strefy (`SafeZoneCreate`) i opisu bloku (słowa `ZoneTxt...`), ikona chipa na ekranie gazu, ekran PRODUKCJA, dokowanie drona do stacji.
+- **Testy:** `bash tests/StartShipBaseSim/run.sh` (generator O2/H2 i dziennik zleceń: zapis, pamięć bloku, 7 dni, cudzy tekst w `Custom Data`, zmiana assemblera, kasowanie, doliczenie sztabek). Prawdziwy skrypt na atrapach bloków, potrzebna zainstalowana gra. Reszty skryptu testy nie obejmują.
 - Symulator StartShip nie obejmuje tej wersji.

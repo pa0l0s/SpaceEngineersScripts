@@ -24,7 +24,7 @@ namespace ScriptingClass
 
         // ------- CONFIG -------
         static readonly bool GenControl = true; // O2/H2 generator: on when a tank type is below GenOnPct and there is ice, off when full
-        const double GenOnPct = 0.30, GenOffPct = 0.98;
+        const double GenOnPct = 0.95, GenOffPct = 0.98;   // the station refuels ships: the tanks stay full as long as there is ice
         const double GenMinBat = 0.15;         // battery below this: generator off, unless O2 is below O2Alarm
         static readonly bool ReactorControl = true; // reactors: on when the solar panels are not enough and the batteries are below ReactorOn, off at ReactorOff or when the panels are enough
         const double ReactorOn = 0.40, ReactorOff = 0.70;
@@ -58,6 +58,9 @@ namespace ScriptingClass
         // Ice has a row too: what fills the empty part of the tanks, plus IceSpare kg. L of gas from 1 kg of ice: game files, the PB cannot read them.
         const double IceSpare = 20000, IceO2 = 10, IceH2 = 20;
         const double MatSpare = 2;             // sets of StockList the base wants ingots for, on top of the components it still has to make
+        static readonly bool MatLog = true;    // what this script orders in the assemblers is written to the Custom Data of one of them, a line a day
+        const int MatLogDays = 7;              // days kept; the ingots those orders took are wanted on top of BaseCost
+        const string MatLogTag = "[ZLECENIA]"; // first line of the log in the Custom Data; the text above it is left alone
         static readonly bool MatRadio = true;  // the list goes out by radio to the miners of the faction, kind SUROWCE on NetChannel (docs/net-protocol.md)
         const double MatRadioSec = 30;         // how often; it needs a working antenna on the base
         const string NetChannel = "SWFNet";    // the same text in all scripts of the faction
@@ -117,7 +120,7 @@ namespace ScriptingClass
             // Blocks switched off by the script must come back on even after a restart.
             var p = (Storage ?? "").Split(';');
             string ids = "";
-            if (p.Length >= 4 && p[0] == "B1") { _away = p[1] == "1"; _poor = p[2] == "1"; ids = p[3]; if (p.Length >= 5) foreach (var s in p[4].Split(',')) { long id; if (s.Length > 2 && long.TryParse(s, out id)) _zoneIds.Add(id); } }
+            if (p.Length >= 4 && p[0] == "B1") { _away = p[1] == "1"; _poor = p[2] == "1"; ids = p[3]; if (p.Length >= 6) _logStore = p[5]; if (p.Length >= 5) foreach (var s in p[4].Split(',')) { long id; if (s.Length > 2 && long.TryParse(s, out id)) _zoneIds.Add(id); } }
             else if (p.Length >= 13)   // left in this block by the StartShip script
             {
                 _away = p[10] == "1"; ids = p[12]; _poor = p.Length >= 15 && p[14] == "1";
@@ -134,7 +137,7 @@ namespace ScriptingClass
 
         public void Save()
         {
-            Storage = "B1;" + (_away ? "1" : "0") + ";" + (_poor ? "1" : "0") + ";" + string.Join(",", _offIds) + ";" + string.Join(",", _zoneIds);
+            Storage = "B1;" + (_away ? "1" : "0") + ";" + (_poor ? "1" : "0") + ";" + string.Join(",", _offIds) + ";" + string.Join(",", _zoneIds) + ";" + LogStore();
         }
 
         public void Main(string arg, UpdateType u)
@@ -169,6 +172,7 @@ namespace ScriptingClass
         {
             _cmd = arg;
             if (arg == "refresh") { Refresh(); AutoRefill(); SensorSetup(); }
+            else if (arg == "zlecenia-kasuj") LogReset();
             else if (arg == "strefa") { ZoneTick(); _zoneIds.RemoveAll(x => !_zoneOn.Contains(x)); ZoneTick(); Alarms(); }   // the zones that are off were switched off on purpose
             else _cmd += " - nie znam";
         }
@@ -548,6 +552,7 @@ namespace ScriptingClass
                 }
                 if (n < 1) { if (!_lack.Contains(lack)) _lack += (_lack.Length > 0 ? ", " : "") + lack + " (" + c.Name + ")"; continue; }
                 a.AddQueueItem(c.Bp, n);
+                LogAdd(c.Name, n);
                 Add(_have, c.Name, n);
                 for (int i = 0; i < c.Ing.Length; i++) Add(_ingots, c.Ing[i], -c.Kg[i] * n);
                 k++;
@@ -957,6 +962,7 @@ namespace ScriptingClass
             _sb.Append("Rafinerie: pracuje ").Append(_refOn).Append(" z ").Append(_refAll).Append(", ruda ").Append(Kg(_oreKg)).Append('\n');
             _sb.Append("Assemblery: pracuje ").Append(_asmOn).Append(" z ").Append(_asmAll).Append('\n');
             if (_matOrder.Count > 0) _sb.Append("Surowce do wydobycia: ").Append(_matLow.Length > 0 ? _matLow : "brak").Append('\n');
+            if (_logAsm != null && _logDay.Count > 0) _sb.Append("Dziennik zlecen: ").Append(_logAsm.CustomName).Append(", dni: ").Append(_logDay.Count).Append('\n');
             if (_stockMsg.Length > 0) _sb.Append("Produkcja: ").Append(_stockMsg).Append('\n');
             if (_jam.Length > 0) _sb.Append("Zapchane: ").Append(_jam).Append('\n');
             if (_lack.Length > 0) _sb.Append("Brakuje: ").Append(_lack).Append('\n');
@@ -1243,6 +1249,14 @@ namespace ScriptingClass
             }
             foreach (var t in MatExtra.Split(',')) { var q = t.Split('='); if (q.Length == 2 && Num(q[1]) > 0) { Add(_matNeed, q[0].Trim(), Num(q[1])); _matAny = true; } }
             foreach (var t in BaseCost.Split(',')) { var q = t.Split('='); if (q.Length == 2 && Num(q[1]) * MatBases > 0) { Add(_matNeed, q[0].Trim(), Num(q[1]) * MatBases); _matAny = true; } }
+            // What the orders of the last days took is used up in such a time again.
+            LogTick();
+            string today = DayStr(0);
+            for (int i = 0; i < _logCnt.Count; i++)
+                foreach (var e in _logCnt[i])
+                    if (string.CompareOrdinal(_logDay[i], today) <= 0)   // a day ahead of the clock (the clock was put back) waits for its turn
+                    for (int j = 0; j < _recipes.Count; j++)
+                        for (int k = 0; _recipes[j].Name == e.Key && k < _recipes[j].Ing.Length; k++) { Add(_matNeed, _recipes[j].Ing[k], _recipes[j].Kg[k] * e.Value); _matAny = true; }
             for (int i = 0; i < _refs.Count; i++)
             {
                 var r = _refs[i];
@@ -1280,6 +1294,167 @@ namespace ScriptingClass
             for (int i = 0; i < _matOrder.Count; i++) if (MatRatio(_matOrder[i]) < MatLow) _matLow += (_matLow.Length > 0 ? "," : "") + _matOrder[i];
         }
 
+        // The log of orders: a day and the pieces of each component ordered on it. It lives in memory and in Storage.
+        // The Custom Data of one assembler only shows it: the script writes that text and never takes the log from it.
+        readonly List<string> _logDay = new List<string>();
+        readonly List<Dictionary<string, double>> _logCnt = new List<Dictionary<string, double>>();
+        IMyAssembler _logAsm;
+        bool _logDirty, _logRead;
+        string _logStore = "";  // as it came from Storage: the rows, with | between
+        string _logHead = "", _logTail = "";   // the owner's text above the log and below it
+        readonly List<string> _logRows = new List<string>();
+        static readonly string LogEnd = MatLogTag.Insert(1, "/"), LogTop = MatLogTag + " zlecenia skryptu bazy";
+        static readonly char[] LogBad = { ';', '|', ',' };
+
+        // A row of the log: a day, then component=pieces (whole, 1 or more) and nothing else. A note that begins with a date is no row.
+        static bool LogRow(string line)
+        {
+            var q = line.Split(' ');
+            DateTime day; long n;
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            if (q.Length < 2 || !DateTime.TryParseExact(q[0], "yyyy-MM-dd", inv, System.Globalization.DateTimeStyles.None, out day)) return false;
+            for (int i = 1; i < q.Length; i++)
+            {
+                var p = q[i].Split('=');
+                if (p.Length != 2 || p[0].Length == 0 || p[0].IndexOfAny(LogBad) >= 0 || !long.TryParse(p[1], System.Globalization.NumberStyles.None, inv, out n) || n < 1) return false;
+            }
+            return true;
+        }
+
+        string LogLine(int i)
+        {
+            string r = _logDay[i];
+            foreach (var e in _logCnt[i]) r += " " + e.Key + "=" + e.Value.ToString("0");
+            return r;
+        }
+
+        // For Storage. Before the log was read: as it came, a Save at the wrong moment must not lose it.
+        string LogStore()
+        {
+            if (!_logRead) return _logStore;
+            string r = "";
+            for (int i = 0; i < _logDay.Count; i++) r += (i > 0 ? "|" : "") + LogLine(i);
+            return r;
+        }
+
+        // The log block in a Custom Data: from the line of the script (LogTop) to the end line, whatever stands between them.
+        // Without an end line (deleted by hand): that line and the rows right below it. A line of the owner that only begins
+        // with the tag is no block. All the rest is the owner's and goes to _logHead and _logTail. Tells whether there is a block.
+        bool LogSplit(string d)
+        {
+            _logRows.Clear(); _logHead = d; _logTail = "";
+            int at = 0;
+            while (at >= 0 && string.CompareOrdinal(d, at, LogTop, 0, LogTop.Length) != 0) { at = d.IndexOf('\n', at); if (at >= 0) at++; }
+            if (at >= 0)
+            {
+                _logHead = d.Substring(0, at);
+                int end = d.IndexOf('\n', at);
+                int pos = end < 0 ? d.Length : end + 1, stop = -1;
+                for (int p = pos; p < d.Length && stop < 0; )   // the end line, if there is one before another line with the tag
+                {
+                    end = d.IndexOf('\n', p);
+                    if (end < 0) end = d.Length;
+                    string line = d.Substring(p, end - p).Trim();
+                    if (line.StartsWith(MatLogTag)) break;   // the owner's section, indented or not: its end line is not ours
+                    if (line == LogEnd) stop = Math.Min(d.Length, end + 1);
+                    p = end + 1;
+                }
+                if (stop < 0) _logRows.Add("");   // no end line: the text is not what the script writes
+                while (pos < d.Length && pos != stop)
+                {
+                    end = d.IndexOf('\n', pos);
+                    if (end < 0) end = d.Length;
+                    string line = d.Substring(pos, end - pos).Trim();
+                    bool row = LogRow(line);
+                    if (!row && stop < 0) break;
+                    if (row) _logRows.Add(line); else if (line != LogEnd) _logRows.Add("");   // a spoiled row: the text is not what the log says
+                    pos = Math.Min(d.Length, end + 1);
+                }
+                _logTail = d.Substring(pos);
+            }
+            if (_logHead.Length > 0 && !_logHead.EndsWith("\n")) _logHead += "\n";
+            return at >= 0;
+        }
+
+        Func<DateTime> _clock = () => DateTime.Now;   // the clock of the server; the tests put their own here
+
+        string DayStr(int back) { return _clock().AddDays(-back).ToString("yyyy-MM-dd"); }
+
+        bool LogCan(IMyAssembler a) { return Ours(a) && !a.CustomName.Contains(IgnoreTag); }
+
+        // The first time: the log comes from Storage. Then the assembler that shows it: the one that has the block already,
+        // else the first of ours. A block on any other assembler of ours is an old picture of the same log and goes;
+        // the owner's text around it stays.
+        void LogFind()
+        {
+            if (!_logRead)
+            {
+                _logRead = true;
+                _logDay.Clear(); _logCnt.Clear();
+                foreach (var row in _logStore.Split('|'))
+                {
+                    if (!LogRow(row)) continue;
+                    var q = row.Split(' ');
+                    int day = _logDay.IndexOf(q[0]);   // the same day twice: one line
+                    if (day < 0) { day = _logDay.Count; _logDay.Add(q[0]); _logCnt.Add(new Dictionary<string, double>()); }
+                    for (int i = 1; i < q.Length; i++) { var p = q[i].Split('='); Add(_logCnt[day], p[0], Num(p[1])); }
+                }
+            }
+            if (_logAsm != null && LogCan(_logAsm)) return;
+            _logAsm = null;
+            IMyAssembler first = null;
+            for (int i = 0; i < _asms.Count; i++)
+            {
+                if (!LogCan(_asms[i])) continue;
+                if (first == null) first = _asms[i];
+                if (!LogSplit(_asms[i].CustomData)) continue;
+                if (_logAsm == null) _logAsm = _asms[i]; else _asms[i].CustomData = _logHead + _logTail;
+            }
+            if (_logAsm == null) _logAsm = first;
+            if (_logAsm == null) return;
+            // Written only when the text there says something else than the log.
+            LogSplit(_logAsm.CustomData);
+            bool same = _logRows.Count == _logDay.Count;
+            for (int i = 0; same && i < _logDay.Count; i++) same = _logRows[i] == LogLine(i);
+            if (!same) _logDirty = true;
+        }
+
+        void LogAdd(string name, double n)
+        {
+            if (!MatLog) return;
+            LogFind();
+            string day = DayStr(0); int i = _logDay.IndexOf(day);
+            if (i < 0) { i = _logDay.Count; _logDay.Add(day); _logCnt.Add(new Dictionary<string, double>()); }
+            Add(_logCnt[i], name, n); _logDirty = true;
+        }
+
+        // Argument zlecenia-kasuj: the log starts from nothing, at once in Storage and in the text.
+        void LogReset()
+        {
+            if (!MatLog) return;
+            LogFind();
+            _logDay.Clear(); _logCnt.Clear(); _logDirty = true;
+            LogTick();
+        }
+
+        // Old days go; Storage and the text are written only when something changed.
+        void LogTick()
+        {
+            if (!MatLog) return;
+            LogFind();
+            string old = DayStr(MatLogDays - 1);
+            for (int i = _logDay.Count - 1; i >= 0; i--) if (string.CompareOrdinal(_logDay[i], old) < 0) { _logDay.RemoveAt(i); _logCnt.RemoveAt(i); _logDirty = true; }
+            if (!_logDirty) return;
+            _logDirty = false;
+            Save();
+            if (_logAsm == null) return;
+            bool has = LogSplit(_logAsm.CustomData);          // read again: the owner may have written there since
+            if (_logDay.Count == 0 && !has) return;           // no empty log into a Custom Data that has none
+            _hb.Clear(); _hb.Append(_logHead).Append(LogTop).Append(", sztuki na dzien; nie edytuj\n");
+            for (int i = 0; i < _logDay.Count; i++) _hb.Append(LogLine(i)).Append('\n');
+            _logAsm.CustomData = _hb.Append(LogEnd).Append('\n').Append(_logTail).ToString();
+        }
+
         double _matSent = -1e9;
 
         // To everybody of the faction: every row, the worst first, as name:share of what is wanted. Names are those of the ores, Ice too.
@@ -1307,7 +1482,7 @@ namespace ScriptingClass
             var f = Open(s, out v);
             float hh = v.Height * 0.1f;   // a thin title, the rows are what matters here
             Box(f, "SquareSimple", v.Center.X, v.Y + hh / 2, v.Width * 0.98f, hh * 0.9f, _matLow.Length > 0 ? CRed : CCyan);
-            Txt(f, s, (_queueOdd ? "SUROWCE*  na " : "SUROWCE  na ") + (BaseCost.Length > 0 ? MatBases.ToString("0.#") + " x baza" : _matSets.ToString("0.#") + " zest.") + (_matLow.Length > 0 ? "  KOP!" : ""), v.X + v.Width * 0.04f, v.Y + hh / 2, v.Width * 0.92f, hh * 0.8f, Color.Black, AtLeft);
+            Txt(f, s, (_queueOdd ? "SUROWCE*  na " : "SUROWCE  na ") + (BaseCost.Length > 0 ? MatBases.ToString("0.#") + " x baza" : _matSets.ToString("0.#") + " zest.") + (_logDay.Count > 0 ? " + " + MatLogDays + " dni" : "") + (_matLow.Length > 0 ? "  KOP!" : ""), v.X + v.Width * 0.04f, v.Y + hh / 2, v.Width * 0.92f, hh * 0.8f, Color.Black, AtLeft);
             v = new RectangleF(v.X, v.Y + hh, v.Width, v.Height - hh);
             h = v.Height / Math.Max(MatRows, _matOrder.Count);
             if (_matOrder.Count == 0) Txt(f, s, _matAny ? "niczego nie potrzeba" : "StockList jest pusta", v.Center.X, v.Y + h, v.Width * 0.9f, h * 0.6f, CGray);
