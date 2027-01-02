@@ -72,7 +72,7 @@ public class Drone
                 case "CryoChamber": Cryos.Add(b); break;
                 case "OxygenGenerator": Gens.Add(b); w.GiveCargo(b, 10); break;
                 case "Reactor": Reactors.Add(b); b.V["MaxOutput"] = 15f; w.GiveCargo(b, 1); break;
-                case "OxygenTank": b.V["FilledRatio"] = 1.0; if (sub.Contains("Hydrogen")) H2.Add(b); else O2 = b; break;
+                case "OxygenTank": b.V["FilledRatio"] = 1.0; b.V["Capacity"] = sub == "LargeHydrogenTank" ? 15e6f : sub.Length > 0 ? 1e6f : 1e5f; if (sub.Contains("Hydrogen")) H2.Add(b); else O2 = b; break;
                 case "CargoContainer": Boxes.Add(b); w.GiveCargo(b, 15); break;
                 case "CameraBlock": Cams.Add(b); b.F["CanScan"] = a => true; break;
             }

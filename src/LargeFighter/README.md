@@ -275,7 +275,7 @@ Na przezroczystym LCD przed przednim kokpitem: kto jest wokół statku. Płaski 
 | wrogi duży statek albo stacja | czerwony |
 | wrogi mały statek | pomarańczowy |
 | wroga postać | różowy |
-| neutralny i bez właściciela | żółty |
+| neutralny i bez właściciela | biały |
 | sojusznik | zielony |
 
 - **Jasność** mówi, kto go jeszcze śledzi:

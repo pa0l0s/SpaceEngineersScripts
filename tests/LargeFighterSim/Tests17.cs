@@ -187,11 +187,11 @@ public class Scanner17
         // Who is no enemy has its colour of the relation, whatever it is, at the same three levels.
         foreach (var type in new[] { Large, Small })
         {
-            Assert.Equal(new Color(255, 220, 0), Program.TestTint(type, MyRelationsBetweenPlayerAndBlock.Neutral, 0, 0));
-            Assert.Equal(new Color(255, 220, 0), Program.TestTint(type, MyRelationsBetweenPlayerAndBlock.NoOwnership, 0, 0));
+            Assert.Equal(new Color(255, 255, 255), Program.TestTint(type, MyRelationsBetweenPlayerAndBlock.Neutral, 0, 0));
+            Assert.Equal(new Color(255, 255, 255), Program.TestTint(type, MyRelationsBetweenPlayerAndBlock.NoOwnership, 0, 0));
             Assert.Equal(new Color(0, 255, 0), Program.TestTint(type, MyRelationsBetweenPlayerAndBlock.Friends, 0, 0));
             Assert.Equal(new Color(0, 255, 0), Program.TestTint(type, MyRelationsBetweenPlayerAndBlock.FactionShare, 0, 0));
-            Assert.Equal(Share(new Color(255, 220, 0), 0.28), Program.TestTint(type, MyRelationsBetweenPlayerAndBlock.Neutral, 6, 6));
+            Assert.Equal(Share(new Color(255, 255, 255), 0.28), Program.TestTint(type, MyRelationsBetweenPlayerAndBlock.Neutral, 6, 6));
         }
     }
 

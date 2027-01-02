@@ -414,13 +414,13 @@ public class Scanner9
         else Assert.InRange(Points.Max(s => s.Position.Value.X), Mid.X + 50, rim - 1);
     }
 
-    [Fact(DisplayName = "t9 kolory: wrog czerwony, neutralny zolty, sojusznik zielony; liczy sie tylko wrog")]
+    [Fact(DisplayName = "t9 kolory: wrog czerwony, neutralny bialy, sojusznik zielony; liczy sie tylko wrog")]
     public void Colours()
     {
         Start();
         Seen(0, 100, 900, Foe, 0); Seen(300, 100, 0, Neutral, 1); Seen(600, 100, 0, MyRelationsBetweenPlayerAndBlock.Friends, 2);
         w.Sec(2);
-        Assert.Equal(new Color?[] { new Color(255, 0, 0), new Color(255, 220, 0), new Color(0, 255, 0) }, Points.Select(s => s.Color));
+        Assert.Equal(new Color?[] { new Color(255, 0, 0), new Color(255, 255, 255), new Color(0, 255, 0) }, Points.Select(s => s.Color));
         Assert.Contains("Wrogow: 1", Texts);
     }
 

@@ -157,7 +157,7 @@ public partial class Repair12
             if (at < 0 && was >= 0) checks++;            // the module has looked at every block
             was = at;
         }
-        Assert.InRange(checks, 4, 7);
+        Assert.InRange(checks, 1, 3);             // RepairScanSec = 30
         Assert.Empty(Net);
         Assert.Equal(writes, w.Writes());
         Assert.Equal(searches, w.Searches());

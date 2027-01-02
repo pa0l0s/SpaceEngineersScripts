@@ -98,7 +98,7 @@ public class ShipScanner
     }
 
     // Without the tag, with Ignore, and without power.
-    [Theory(DisplayName = "bez ekranu: zadnych pytan do wiezyczek, promieni i rysowania")]
+    [Theory(DisplayName = "bez ekranu: nic nie rysuje, ale szuka dalej i mowi innym")]
     [InlineData("LCD", true)]
     [InlineData("LCD [Skaner] Ignore", true)]
     [InlineData("LCD [Skaner]", false)]
@@ -108,12 +108,36 @@ public class ShipScanner
         lcd.V["IsWorking"] = power;
         Aim(turrets[0]);
         Start();
-        turrets[0].V["HasTarget"] = false;
-        w.Sec(10);
-        Assert.Empty(rays);
-        Assert.Equal(0, turrets[0].Count("GetTargetedEntity"));
+        w.Sec(5);
+        Assert.Equal(1, Contacts);
         Assert.Equal(0, lcd.Count("DrawFrame"));
-        if (power) Assert.Equal(0, w.Writes());                 // no camera switched on either
+        Assert.Contains(Told(), t => t.Contains("7,100,50,-900,"));
+    }
+
+    List<string> Told()
+    {
+        return w.Sent.Where(s => s.Tag == "SWFNet").Select(s => (VRage.MyTuple<long, long, string, string>)s.Data).Where(m => m.Item3 == "WIDZE").Select(m => m.Item4).ToList();
+    }
+
+    [Fact(DisplayName = "baza bez ekranu, kokpitu i kamer mowi, co widzi wiezyczka")]
+    public void BaseTells()
+    {
+        w.Destroy(lcd); w.Destroy(pit); foreach (var c in cams) w.Destroy(c);
+        Aim(turrets[0]);
+        Start();
+        w.Sec(5);
+        Assert.Contains(Told(), t => t.Contains("7,100,50,-900,"));
+    }
+
+    [Fact(DisplayName = "pokazuje to, co uslyszal, nie podaje dalej i nie zapomina z czasem")]
+    public void Hears()
+    {
+        Start();
+        w.Send(800, 0, "SWFNet", new VRage.MyTuple<long, long, string, string>(800, 0, "WIDZE", "lista=42,1,2,-300,0,0,0,3,3,obcy|zle|43,1;"));
+        w.Sec(120);
+        Assert.Equal(1, Contacts);
+        Assert.Equal(1, Drawn);
+        Assert.DoesNotContain(Told(), t => t.Contains("42,1,2,"));
     }
 
     [Fact(DisplayName = "skaner wylaczony: ekran gasnie, bez promieni; drugi raz wlacza")]

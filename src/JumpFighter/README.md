@@ -144,5 +144,5 @@ Wpisz linię w Custom Data bloku i podaj `odswiez`. `0` zamiast `1` = nie ten bl
 4. Ucieczka: wysiądź obok statku, poczekaj 15 s (panel: `Ucieczka: gotowa`), wsiądź. AI Move musi zgasnąć. Z prawdziwym wrogiem dopiero potem.
 5. Port z pełnymi kontenerami: po około 2 minutach w panelu pełne `amunicja` i `czesci`, w działkach są magazynki.
 6. Ostrzał neutralnych: kolega z neutralnej frakcji strzela seriami. Po kilku sekundach `WALKA: NEUTRALNI`, minutę po ostatnim trafieniu napis znika, a `Target neutrals` jest odznaczone.
-7. `namierz` na neutralnym statku z 1-3 km: żółta kropka na skanerze i zostaje, gdy odwrócisz dziób. `filtr`: kropki wrogów i neutralnych znikają zgodnie z napisem w rogu.
+7. `namierz` na neutralnym statku z 1-3 km: biała kropka na skanerze i zostaje, gdy odwrócisz dziób. `filtr`: kropki wrogów i neutralnych znikają zgodnie z napisem w rogu.
 8. Skok dalej niż 20 km od bazy i powrót: laser rozłącza się i wraca.

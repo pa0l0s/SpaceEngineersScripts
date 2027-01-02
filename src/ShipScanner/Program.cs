@@ -17,11 +17,14 @@ namespace ScriptingClass
         // =====================================================================
         // Ship Scanner: the scanner of LargeFighter for any ship. Who is around, on a panel with [Skaner] in its name.
         // Paste it into a programmable block of the ship and recompile. After rebuilding the ship: the command "odswiez". See README.md.
+        // With a radio antenna it also tells the other scanners of the faction what it sees and where it is, and shows what they see (Share.cs). In a base it needs
+        // neither a panel nor a cockpit for that.
         // It renames nothing and changes no settings but those of that panel, and it lets the cameras send rays, which no terminal can switch.
         // =====================================================================
 
         // ------- CONFIG -------
         const string IgnoreTag = "Ignore";         // a block with it in the name is left alone and not asked
+        const int ScanKept = 10;                   // grids it remembers. None is forgotten by time: a new one pushes out the one without a signal for longest
         // ----------------------
 
         double _time;                              // s since the start
@@ -35,6 +38,8 @@ namespace ScriptingClass
 
         public Program()
         {
+            _scanKeep = 1e9; _scanMax = ScanKept;
+            _netOn += ShareHear;
             Refresh();
             Runtime.UpdateFrequency = UpdateFrequency.Update10;
         }
@@ -54,8 +59,8 @@ namespace ScriptingClass
                 var c = b as IMyShipController;
                 if (c != null && !(c is IMyCryoChamber)) _seats.Add(c);
             }
-            // Off in every new camera, and it costs power: only for a scanner that is there.
-            for (int i = 0; i < _cams.Count && _scan != null; i++)
+            // Off in every new camera.
+            for (int i = 0; i < _cams.Count; i++)
                 if (Ok(_cams[i]) && !_cams[i].EnableRaycast) _cams[i].EnableRaycast = true;
             PickPit();
         }
@@ -79,6 +84,7 @@ namespace ScriptingClass
         {
             _time += Runtime.TimeSinceLastRun.TotalSeconds;
             _run++;
+            NetTick(Runtime.TimeSinceLastRun.TotalSeconds);
             // Typed with Polish letters too.
             string cmd = (argument ?? "").Trim().ToLowerInvariant().Replace('\u015b', 's').Replace('\u017c', 'z');
             if (cmd == "odswiez") { Refresh(); _msg = "Bloki odswiezone"; }
@@ -97,12 +103,12 @@ namespace ScriptingClass
             if (!Ok(_pit)) PickPit();
             var lcd = _scan as IMyTerminalBlock;
             bool shown = Ok(lcd) && lcd.IsWorking;
-            // Nobody looks: nothing is asked, and nothing old waits for later.
-            if (!shown || !_scanOn || _pit == null) _contacts.Clear();
+            // Without a panel it looks all the same: for the others. Switched off it forgets.
+            if (!_scanOn) _contacts.Clear();
             else
             {
-                _pos = _pit.GetPosition();
-                if (_run % 6 == 0) ScanLook();
+                _pos = (_pit as IMyTerminalBlock ?? Me).GetPosition();
+                if (_run % 6 == 0) { ScanLook(); ShareTick(_pit != null ? _pit.GetShipVelocities().LinearVelocity : Vector3D.Zero); }
                 else if (_run % 3 != 2) RayTick();
             }
             if (shown && _run % 3 == 2) ScanDraw();
