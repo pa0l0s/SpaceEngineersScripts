@@ -32,7 +32,7 @@ namespace ScriptingClass
         static readonly bool RepairAsk = true;     // asks the drone to repair this ship; Ignore in the name keeps a block out
         static readonly bool Rebuild = true;       // puts back destroyed blocks, when there is a projector and the list
         const double RepairBelow = 0.99;           // share of the integrity below which a block needs repair
-        const double RepairScanSec = 10;           // s between two checks of the ship
+        const double RepairScanSec = 30;           // s between two checks of the ship while nothing is repaired; more often costs the server time
         const double RepairPartsSec = 300;         // s until a block for which there were no parts is tried again
         const int RepairPerRun = 15;               // blocks checked in one run
         // ----------------------
@@ -96,7 +96,7 @@ namespace ScriptingClass
             if (!FixOn) return;
             FixListen();
             // The cockpit is gone (Refresh may find that out at any time): nothing to measure the ship by. It begins anew with the next one.
-            if (_pit == null || _pit.Closed) { _fxJob = _fxAlt = null; _fxAt = _fxAtMade = _fxTry = -1; return; }
+            if (_pit == null || _pit.Closed) { _fxJob = _fxAlt = null; _fxAt = _fxAtMade = _fxTry = -1; _fxSeekT = -1e9; return; }
             FixDocked();
             FixJob();
             if (_fxAt >= 0) FixScan();
@@ -115,8 +115,8 @@ namespace ScriptingClass
             FixMail();
             NetTick(Runtime.TimeSinceLastRun.TotalSeconds);
             // What is left is for another drone: this one may go.
-            if (_fxJob != null) _fxJobT = _time; else if (_time - _fxJobT > 20 && _netT > HelpWake) HelpEnd("nie ma bloku dla tego drona");
-            HelpTick(_fxAlt != null || _time - _fxJobT < 20, Me.CubeGrid.WorldVolume.Center, Me.CubeGrid.WorldVolume.Radius, _fxList.Count, (_fxJob ?? _fxAlt) != null ? FixOwner(_fxJob ?? _fxAlt, true) : 0);
+            if (_fxJob != null) _fxJobT = _time; else if (!FixSeeks && _time - _fxJobT > 20 && _netT > HelpWake) HelpEnd("nie ma bloku dla tego drona");
+            HelpTick(_fxAlt != null || _time - _fxJobT < 20 || FixSeeks, Me.CubeGrid.WorldVolume.Center, Me.CubeGrid.WorldVolume.Radius, _fxList.Count, (_fxJob ?? _fxAlt) != null ? FixOwner(_fxJob ?? _fxAlt, true) : 0);
             if (_fxWas != _fxWho) { _fxWas = _fxWho; _fxWayT = -1e9; }
             FixInbox();
         }
@@ -168,7 +168,12 @@ namespace ScriptingClass
         }
 
         // The next job comes from a fresh check.
-        void FixDrop() { _fxJob = null; _fxDoneT = -1; _fxTry = _fxAt = _fxAtMade = -1; _fxScanT = -1e9; }
+        void FixDrop() { if (_fxJob != null) _fxSeekT = _time; _fxJob = null; _fxDoneT = -1; _fxTry = _fxAt = _fxAtMade = -1; _fxScanT = -1e9; }
+
+        // The next block is being looked for: the drone that has the job stays. On a big ship, or above the limit of the load, that takes longer than its 20 s.
+        bool FixSeeks { get { return _nhWho != 0 && !_nhQuiet && _time - _fxSeekT < FixSeekSec; } }
+        const double FixSeekSec = 120;         // the same as SeekSec in WelderDrone
+        double _fxSeekT = -1e9;
 
         // null = gone, or armour.
         IMySlimBlock FixSlim(Hurt h)
@@ -439,7 +444,7 @@ namespace ScriptingClass
             {
                 // The drone that works now has no more blocks of its own: now one for another drone.
                 if (_fxJob == null && _fxAlt != null && FixMay(_fxAlt, 0)) { if (FixGive(_fxAlt, _fxAltDir)) HelpEnd("nastepny blok jest dla innego drona"); else _fxAlt = null; }
-                _fxTry = -1; _fxHand = _fxHandNew; _fxHands = _fxHandsNew;
+                _fxTry = -1; _fxSeekT = -1e9; _fxHand = _fxHandNew; _fxHands = _fxHandsNew;
                 var was = _fxHandB; _fxHandB = _fxHandBNew; _fxHandBNew = was;
                 return;
             }

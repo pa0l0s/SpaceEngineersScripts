@@ -82,6 +82,17 @@ W grze jeszcze nie sprawdzone, tylko w symulatorze (`tests/TrafficSim/Tests5.cs`
 
 Rodzaje `LASER` i `WROG`: `docs/laser-protocol.md`.
 
+## Skaner: co kto widzi
+
+Moduł `src/Modules/Share.cs`. Nadaje każdy statek i każda baza z nim, do wszystkich, co 2 s (`HydroFighter` co 10 s). Używają go `src/RailgunDrone`, `src/HydroFighter` i `src/ShipScanner`.
+
+| Kto | Rodzaj | Treść |
+|---|---|---|
+| każdy do wszystkich | `WIDZE` | `lista` = wpisy rozdzielone `\|`, każdy: `id,x,y,z,vx,vy,vz,relacja,typ,nazwa` |
+
+- `relacja` i `typ` to liczby z `MyRelationsBetweenPlayerAndBlock` i `MyDetectedEntityType`.
+- Nadaje się tylko to, co samemu się widziało w ostatnich 3 s, oraz własny grid jako przyjaciel. Usłyszanego nie powtarza się dalej.
+
 ## Moduły
 
 Do `.csproj` obok `Program.cs`: `Net.cs` oraz `NetHelp.cs` (statek) albo `NetWork.cs` (dron), wszystkie z `src/Modules`. Klasa: `public partial class Program : MyGridProgram`. Sklei je `tools/pbmin.py`.

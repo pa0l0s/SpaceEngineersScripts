@@ -10,7 +10,9 @@ Skrypt na stację z projektorem, z której dron spawający buduje statek. Wie, k
 
 Najpierw lista, potem skrypt: skrypt czyta listę tylko przy starcie i Recompile. PB musi być na tym samym gridzie co projektor. Nic nie wpisujesz w nazwy bloków.
 
-Na starcie skrypt sam włącza `Keep Projection`, antenę stacji (2 km), beacon stacji, jeśli jest (1 km), i ustawia baterie stacji na Auto. Bloków budowanego statku nie rusza.
+Na starcie skrypt sam włącza `Keep Projection`, antenę stacji (2 km), beacon stacji, jeśli jest (1 km), i ustawia baterie stacji na Auto.
+
+Na budowanym statku wyłącza od razu po postawieniu podwozie i płyty magnetyczne (razem z `AutoLock`), connectory, silniki, spawarki, szlifierki i wiertła: podwozie złapałoby drona, a dysza by go przypaliła. Po budowie wpisz w PB komendę `wlacz`: wracają do poprzedniego stanu i skrypt już ich nie rusza. `wylacz` włącza pilnowanie z powrotem. Connectora, w którym coś stoi, skrypt nie wyłącza.
 
 ## Panel
 
@@ -22,6 +24,7 @@ Na starcie skrypt sam włącza `Keep Projection`, antenę stacji (2 km), beacon 
 | `Niedospawane` | bloki z terminalem, które stoją, ale nie są skończone. **Pancerza i przenośników to nie obejmuje**, gra nie mówi skryptowi, czy są dospawane |
 | `INNY BLOK W TYM MIEJSCU` | trzeba go zeszlifować |
 | `BEZ DOJSCIA DLA DRONA` | obok nie ma miejsca na drona, zespawaj ręcznie |
+| `Wylaczone na czas budowy` | ile bloków statku skrypt wyłączył. Włącza je komenda `wlacz` |
 
 `Do postawienia teraz: 4 (projektor: 4)`: obie liczby powinny być takie same.
 
@@ -29,23 +32,54 @@ Buduje jeden dron naraz, ten, który pierwszy poprosi. Następny przejmuje budow
 
 `Dron: spawa ...` / `leci` / `nie melduje pracy`: ostatni meldunek drona. Komenda `reset` w PB kasuje zapamiętane niedospawane i nieudane bloki.
 
-## Plan budowy
+## Kolejność budowy
 
-`bplist.py` rozbiera na PC gotowy statek blok po bloku, zawsze taki, do którego jest wolna droga szerokości 3 bloków (dron ma 1, `Clear` = 1 z każdej strony) i na którym nic już nie wisi. Odwrócona kolejność to plan budowy.
+Statek rośnie od długiej osi na zewnątrz: najpierw rdzeń, potem kolejne warstwy, a w każdej bloki bliżej stacji. Pancerz, który gra stawia sama obok spawanego bloku, trafia wtedy za drona, a nie przed niego.
 
-- Plan zależy od stacji. Po przesunięciu projekcji albo przebudowie stacji zapisz jej blueprint jeszcze raz, zrób nową listę i kliknij Recompile.
-- Gdy blueprint stacji ma w projektorze inny statek, lista i tak powstaje, z ostrzeżeniem. Plan jest wtedy liczony dla starego przesunięcia. Jeśli statek się tam nie mieści, lista jest bez planu.
-- Spawarka stawia też sąsiednie bloki, których dotyka, więc kolejność w praktyce odbiega od planu. Skrypt wybiera wtedy stronę, z której dotknie ich najmniej, i pilnuje, żeby dokończyć też ten postawiony przy okazji pancerz.
-- Kamerę dron spawa od strony, w którą ona patrzy, i wjeżdża spawarką 1,6 m w głąb jej bloku. Zostaw przed kamerą wolne miejsce.
-- Wieżyczkę Gatling i rakietową (duża siatka, 3x3x3) dron spawa tylko z góry, środkiem. Gdy już stoi, zjeżdża spawarką w głąb: 2,6 m przy zwykłym Gatlingu, 1,8 m przy Gatlingu Reskin i zwykłej rakietowej. Sam dron przesuwa się o 0,5 m więcej, bo zaczyna pół metra nad blokiem. Budowany model wieżyczki kończy się daleko pod górną ścianą obszaru 3x3x3. Zostaw nad nią wolne miejsce.
-- W dziurę głęboką na jeden blok dron też wchodzi, bo spawarka ma tylko 1,5 m szerokości.
-- **Licz się z tym, że kilka bloków dokończysz ręcznie.** W symulatorze zwykle 2-3, w najgorszym przebiegu 10 ze 172. Bloki bez dojścia skrypt wypisze w `BEZ DOJSCIA DLA DRONA`.
-- Bez podania stacji lista nie ma planu, a skrypt układa kolejność sam, warstwami. Dla Minnera zabudowuje wtedy 5 bloków.
+- **Gdzie projektor:** ustaw go tak, żeby statek stykał się ze stacją blisko osi: jej końcem albo brzuchem, pod rdzeniem, byle nie skrzydłem. `bplist.py` wypisuje, przez które bloki oś idzie. Oś to najdłuższy wymiar statku. Gdy inny jest krótszy najwyżej o jedną komórkę, spośród nich wygrywa ten, wzdłuż którego patrzy pilot.
+- **Strażnik dojścia:** dla każdego nieskończonego bloku skrypt pamięta wolną drogę. Zanim odda dronowi następny blok, sprawdza, czy ten blok i wszystko, co spawarka postawi obok, nie odetnie innych. Jeśli odetnie, bierze inną stronę albo inny blok (porównuje do 25), a w ostateczności ten, który odcina najmniej.
+- **Droga** ma 3 komórki szerokości. Dron wchodzi też w dziurę głęboką na jeden blok, a przy ścianie wystarczą mu 2 komórki: trzyma się wtedy 0,8 m dalej od niej, tak samo jak przy naprawach.
+- **Części dla sąsiadów:** dron zabiera też części do niedokończonych bloków obok. Bez tego spawarka oddawała im to, co przywiózł dla właściwego bloku, i latał po to samo w kółko.
+
+`bplist.py` liczy plan z blueprintu stacji. Bez niego (albo gdy statek się tam nie mieści) skrypt układa kolejność sam, też od osi; w symulatorze wychodzi tak samo dobrze. Stara lista, sprzed tej zmiany, też działa, ale bez osi i wymiarów modeli. Zrób nową.
+
+## Z której strony
+
+`bplist.py` czyta z plików gry mocowania i modele wszystkich etapów budowy i zapisuje w liście, z której strony blok spawać i jak głęboko wjechać.
+
+| Blok | Strona |
+|---|---|
+| kamera | tylko od strony, w którą patrzy (`LargeCameraTopMounted`: od góry), 1,5 m w głąb |
+| wieżyczki 3x3 | tylko z góry, środkiem, do 0,8 m od budowanego modelu |
+| silnik | najchętniej od dyszy, bo ta strona i tak musi być odsłonięta. Przy dużej dyszy nie środkiem, tylko bokiem otworu |
+| connector, spawarka, szlifierka | najchętniej od przodu |
+| podwozie, płyta magnetyczna, lampa, czujnik | najchętniej od strony przeciwnej do mocowania |
+| wiertło | nigdy od głowicy |
+| płaskie panele, kratki, okna, półbloki | od strony, przy której leży model. Od pustej tylko w ostateczności |
+
+Zostaw wolne miejsce przed kamerami i nad wieżyczkami. Kamery, do których nie da się dolecieć nawet na pustej budowie, `bplist.py` wypisze jako `zespawaj je recznie`.
 
 ## Stan
 
-W symulatorze: 172 ze 172 bloków w kolejności z planu, każdy miał na czym wisieć i wolną drogę; 40 losowych obrotów i przesunięć projektora z 60 postawionymi blokami; ucięta, pusta i obca lista. **W grze** (2026-12-27): `LISTA OK` po 3 blokach postawionych ręcznie. Współpraca z dronem na razie tylko w symulatorze.
+**W grze** ta kolejność jeszcze nie była sprawdzona. Poprzednia wersja budowała w grze, razem z tym samym dronem.
+
+W symulatorze, z pancerzem stawiającym się samoczynnie obok spawanego bloku (bloki, które zostają do zrobienia ręcznie):
+
+| Statek | Poprzednia wersja | Teraz |
+|---|---|---|
+| LargeFighterMK1 (619 bloków) | 124-172 | 27-82 |
+| Fite Brite Drone (256 bloków) | 29-48 | 8-28 |
+
+To model ostrzejszy niż gra, licz się raczej z proporcją niż z samymi liczbami. W symulatorze lotu Minner (172 bloki) powstaje cały albo zostaje 1 blok.
 
 ## Obciążenie serwera
 
-Gdy dron nie spawa od 90 s, stacja zwalnia z 6 uruchomień na sekundę do jednego na ok. 1,7 s. Wraca do pełnego tempa, gdy dron zacznie spawać. Zmiany postawione ręcznie zauważa wtedy po ok. 30-60 s.
+Serwer może uszkodzić blok programowalny, który liczy za długo ("Your PB ... has overheated due to excessive usage"). Stacja pilnuje tego sama.
+
+- **Limit:** `CpuTick`, domyślnie 0,05 ms na tick gry (średnia z ok. 3 s, 60 ticków to sekunda). Powyżej skrypt pracuje rzadziej.
+- **Zmiana:** linia `CpuTick=0.03` w Custom Data tego PB nad listą bloków, potem Recompile. `CpuTick=0` wyłącza limit.
+- **Odczyt:** ostatnia linia panelu PB, np. `CPU 0.021 ms na tick, limit 0.05, najdluzszy cykl 1.2 ms`.
+- **Co widzi serwer:** wpisz na czacie `!pblimiter status`. Komenda działa, jeśli serwer używa wtyczki HaE PBLimiter (jej komunikat jest identyczny). Jej fabryczny próg to 0,5 ms na tick, dla każdego bloku albo dla wszystkich bloków gracza razem. Progu tego serwera nie znamy.
+- **Powyżej limitu** stacja odpowiada dronowi rzadziej, ale co najmniej raz na sekundę. Budowa trwa wtedy trochę dłużej.
+
+Gdy dron nie spawa od 90 s, stacja zwalnia z 6 uruchomień na sekundę do jednego na ok. 1,7 s. Statek z 600 blokami sprawdza w ok. 2 s, a wybór następnego bloku trwa zwykle 3-5 s. Jedno uruchomienie zużywa najwyżej ok. 20 000 z 50 000 instrukcji. Wraca do pełnego tempa, gdy dron zacznie spawać. Zmiany postawione ręcznie zauważa wtedy po ok. 30-60 s.

@@ -68,6 +68,7 @@
     <Compile Include="..\Modules\Lane.cs" />
     <Compile Include="..\Modules\Service.cs" />
     <Compile Include="..\Modules\ServiceGuest.cs" />
+    <Compile Include="..\Modules\Load.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

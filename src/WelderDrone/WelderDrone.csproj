@@ -75,6 +75,7 @@
     <Compile Include="Program.cs" />
     <Compile Include="..\Modules\Net.cs" />
     <Compile Include="..\Modules\NetWork.cs" />
+    <Compile Include="..\Modules\Load.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

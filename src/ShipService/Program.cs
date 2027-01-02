@@ -17,18 +17,19 @@ namespace ScriptingClass
         // =====================================================================
 
         // ------- CONFIG -------
-        const double RefreshSec = 15;              // s between two looks for new blocks
+        const double RefreshSec = 60;              // s between two looks for new blocks
         static readonly bool ShowPanel = true;     // the state on the screen of the programmable block
         // ----------------------
 
-        double _time, _refT;
+        double _time, _refT, _lag;
         IMyShipController _pit;
         readonly List<IMyTerminalBlock> _tmp = new List<IMyTerminalBlock>();
         readonly List<IMyShipConnector> _cons = new List<IMyShipConnector>();
-        string _shown = "";
+        string _shown = "", _echo = "";
 
         public Program()
         {
+            LoadRead(Me.CustomData);
             Refresh();
             Runtime.UpdateFrequency = UpdateFrequency.Update10;
         }
@@ -50,7 +51,11 @@ namespace ScriptingClass
 
         public void Main(string argument, UpdateType updateSource)
         {
-            _time += Runtime.TimeSinceLastRun.TotalSeconds;
+            double dt = Runtime.TimeSinceLastRun.TotalSeconds;
+            _time += dt;
+            LoadMeter();
+            if (LoadRest(LoadIdle)) { _lag += dt; Echo(_echo); return; }
+            _netT += _lag; _lag = 0;               // Service.cs runs the clock of Net.cs by the time of one run
             // Service checks the blocks of _tmp a few at a time: not in the middle of that.
             if (_time - _refT > RefreshSec && _fxAt < 0) Refresh();
             while (IGC.UnicastListener.HasPendingMessage) NetHear(IGC.UnicastListener.AcceptMessage());
@@ -64,7 +69,10 @@ namespace ScriptingClass
                 s.ContentType = ContentType.TEXT_AND_IMAGE;
                 s.WriteText(t);
             }
-            Echo(t + "\n\nCzas " + Runtime.LastRunTimeMs.ToString("0.00") + " ms, instr. " + Runtime.CurrentInstructionCount);
+            _echo = t + "\n\n" + LoadText();
+            Echo(_echo);
+            // Only a drone that is on its way or at work needs quick answers. Checking the ship and calling can be slow.
+            Runtime.UpdateFrequency = _nhWho != 0 ? UpdateFrequency.Update10 : UpdateFrequency.Update100;
         }
 
         //Copy to here

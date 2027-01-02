@@ -77,12 +77,32 @@ Ruch klawiszem albo myszą podczas sterowania przez Remote Control też przejmuj
 - Pamięta swoją bazę, a connector podaje mu baza. Gdy nie zna żadnej albo jego baza milczy 10 s po komendzie `dock`, bierze pierwszą, która odpowie. Bazę zmienisz też, dokując go ręcznie do nowej.
 - Port zajęty przez inny statek albo bez prądu: czeka obok.
 - Drugi dron: wklej ten sam skrypt, nic nie zmieniaj, kanał też nie. Baza daje każdemu inny connector, a stacja wpuszcza do budowy jednego naraz. Pozostałe po `start` czekają w portach (`buduje inny dron, czekam na kolej`) i przejmują budowę, gdy tamten milczy minutę, np. bo się ładuje.
-- Po 5 nieudanych podejściach albo poniżej 12% baterii w drodze do portu zatrzymuje się i woła o pomoc (`AWARIA`). Komenda `dock` próbuje od nowa.
+- Po 5 nieudanych podejściach zatrzymuje się i woła o pomoc (`AWARIA`). Komenda `dock` próbuje od nowa.
+- Poniżej 12% baterii dokuje też bez radia, z pamięci: patrz "Mało prądu i cisza w radiu".
 - Bez sygnału portu przez 30 s leci z ostatnią prędkością bazy, potem staje. **Nie widzi bazy bez radia:** gdy dryfująca baza straci łączność i zaraz zmieni prędkość, może w niego wlecieć. Dokuj, gdy baza stoi.
 - Sam wraca przy baterii 35% albo uszkodzonym silniku.
 - Bez żyroskopu, Remote Control albo ciągu w jedną stronę nie próbuje wracać. Hamuje i pisze na antenie `AWARIA`.
 - Przy odlocie wyłącza swój connector na pierwsze 6 m (od connectora do connectora), bo gra po 4 s od odpięcia znów zaczyna przyciągać. Potem sam go włącza.
 - W porcie ładuje wszystkie baterie oprócz jednej, która podtrzymuje skrypt.
+
+## Mało prądu i cisza w radiu
+
+Poniżej 12% baterii (`SosCharge`) dron nie czeka już na sygnał portu. Leci tam, gdzie port był ostatnio, i dokuje z pamięci (`malo pradu, dokuje z pamieci`).
+
+- **Pamięć portu** przetrwa Recompile i restart serwera. Zapisuje się przy każdej zmianie stanu drona.
+- **Gdy po drodze usłyszy bazę,** dokuje normalnie, także wtedy, gdy baza stoi już gdzie indziej.
+- **Gdy baza leciała albo się obracała,** gdy ją ostatnio słyszał, leci w okolice portu i czeka na sygnał. Pamięć mija się wtedy z portem o metry.
+- **Z sensorem** widzi z ok. 50 m, jak baza teraz stoi, i liczy z tego miejsce portu, także gdy się obróciła. Gdy dalej się obraca, czeka obok, aż stanie. Działa to dla każdego portu, w którym już stał albo który zobaczył sensorem, gdy baza stała i było ją słychać. Przy innym porcie tej bazy trzyma się z dala i czeka (`nie znam tego portu`). Gdy baza ma porty na ruchomych częściach (rotor, tłok), zadokuj drona raz w każdym używanym porcie i poczekaj, aż odbierze od bazy dane tego portu. Dron pamięta geometrię do 10 portów. Port poznany tylko sensorem może przypisać do niewłaściwej części bazy.
+- **Przebudowa bazy pod nieobecność drona:** gdy blok doszedł albo ubył na jej skraju, sensor nie powie dokładnie, gdzie jest port. Jeśli baza stoi tak jak wcześniej, dron dokuje z pamięci. Jeśli się obróciła albo przesunęła, trzyma się z dala od niej i czeka na sygnał (`baza przebudowana`). Nowy kształt zapisuje dopiero postój w porcie, podczas którego dron słyszy bazę. Dwóch rzeczy nie zauważy i może wtedy minąć się z portem o długość bloku: gdy z jednej strony doszło tyle samo, ile ubyło z drugiej (przy bazie obróconej o ok. 45° także z boku obok), oraz gdy baza po dobudowie przesunęła się dokładnie o całe bloki.
+- **Bez sensora** tego nie wie. Baza przestaje się obracać tylko na prośbę drona, więc po utracie radia może się obrócić, a dron otrzeć się o nią przy dokowaniu.
+- **Gdy baza odpowiada, że nie ma portu,** albo daje mu inny, nie dokuje z pamięci.
+- **Gdy baza odleciała później** i milczy, portu tam nie ma: po 5 próbach `AWARIA`.
+- **Poniżej 3%** (`LastCharge`) staje i woła o pomoc. Rozpoczęte podejście do portu kończy. Poniżej 12% staje też wtedy, gdy nie zna żadnego portu.
+- **Bez radia nie wie, czy port jest wolny.** Statek na osi portu widzi tylko sensorem i czeka przed nim, ale ostatnie 3 m leci bez niego. Bez sensora czeka też wtedy, gdy port był ostatnio zajęty. Dron z sensorem dokuje z pamięci tylko w bazie, w której już stał: inaczej nie odróżni jej od statków obok. Port na ruchomej części bazy (rotor, tłok) może tu dać fałszywą przeszkodę.
+
+Sprawdzone tylko w symulatorze.
+
+**Przerwa serwera:** serwer potrafi zamrozić drona, który jest daleko od graczy. Skrypt wtedy nie działa, a po powrocie bateria płaci naraz za cały ten czas. Dziennik pokazuje to linią `PRZERWA: serwer nie uruchamial skryptu przez ... s`.
 
 ## Sensor: omijanie przeszkód
 
@@ -136,6 +156,17 @@ Baza (`src/StartShip`) sama zgłasza dronowi uszkodzone bloki. Dajesz tylko `sta
 - Złom z naprawy zostawia w bazie.
 - `dock` i `stop` kończą dyżur.
 
+## Obciążenie serwera
+
+Serwer może uszkodzić blok programowalny, który liczy za długo ("Your PB ... has overheated due to excessive usage"). Dron pilnuje tego sam.
+
+- **Limit:** `CpuTick`, domyślnie 0,05 ms na tick gry (średnia z ok. 3 s, 60 ticków to sekunda). Powyżej skrypt pracuje rzadziej.
+- **Zmiana:** linia `CpuTick=0.03` w Custom Data tego PB nad dziennikiem, potem Recompile. `CpuTick=0` wyłącza limit.
+- **Odczyt:** ostatnia linia panelu PB, np. `CPU 0.021 ms na tick, limit 0.05, najdluzszy cykl 1.2 ms`.
+- **Co widzi serwer:** wpisz na czacie `!pblimiter status`. Komenda działa, jeśli serwer używa wtyczki HaE PBLimiter (jej komunikat jest identyczny). Jej fabryczny próg to 0,5 ms na tick, dla każdego bloku albo dla wszystkich bloków gracza razem. Progu tego serwera nie znamy.
+- **W locie** dron powyżej limitu steruje 3 razy na sekundę zamiast 6. Przed portem, który się porusza, bezpieczeństwo ma pierwszeństwo przed limitem: reaguje na każdą wiadomość bazy.
+- Przy bazie, która stoi, dokuje z 6 uruchomieniami na sekundę. Wcześniej było ich 60.
+
 ## Dziennik w Custom Data
 
 Dron zapisuje w Custom Data swojego bloku programowalnego ostatnie 80 zdarzeń: komendy, zmiany stanu, powody powrotu i błędy skryptu. Zapis przetrwa Recompile. Twoje ustawienia i notatki w tym polu zostają, także dopisane w trakcie pracy: skrypt czyta pole przed każdym zapisem i zmienia tylko dziennik. Tekst wpisany pod linią `=== DZIENNIK DRONA ===` przenosi nad nią. Gdy edytujesz pole, kliknij OK dopiero po skończeniu: gra zapisuje wtedy całe okno.
@@ -146,6 +177,7 @@ Gdy dron w locie stoi dłużej niż 10 s, dochodzi linia `STOI od ...`. Jak ją 
 - `w bok` ponad 0,05 m tuż przy bloku: nie może się wycelować.
 - `kat` lub `obrot` ponad 3,6: nie może się obrócić.
 - `sygnal stacji` rośnie: nie słyszy stacji.
+- `bateria` i `do portu`: stan baterii i odległość od miejsca portu, także zapamiętanego.
 
 ## Test w grze: spawanie
 
