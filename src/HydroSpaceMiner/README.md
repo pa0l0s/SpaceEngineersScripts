@@ -22,7 +22,7 @@ Nie potrzebuje żadnych dodatkowych bloków: ekrany są na fotelu, kamień wycho
 | `gps` | Zapisuje wszystkie zakładki złóż jako linie GPS w Custom Data tego PB i fotela |
 | `zloza` | Następna strona listy złóż na ekranie (po cztery, od najbliższych); po ostatniej wraca do pierwszej |
 | `usun 3` | Usuwa zakładkę numer 3; następne przesuwają się o jeden numer |
-| `lec 3` | Leci autopilotem do zakładki numer 3 i staje 150 m przed nią. `lec baza`: do miejsca, gdzie ostatnio było słychać bazę (staje 500 m przed). Samo `lec` przerywa lot |
+| `lec 3` | Leci autopilotem do zakładki numer 3 i staje 1000 m przed nią albo 1000 m przed skałą, którą po drodze zobaczy kamera. `lec baza`: do miejsca, gdzie ostatnio było słychać bazę (staje 500 m przed). Samo `lec` przerywa lot |
 | `dok` | Prosi bazę (PB ze skryptem `TrafficControl`) o wolny port, a w porcie o zgodę na odlot. Drugi raz: odwołuje prośbę |
 
 ## Lot do złoża autopilotem
@@ -31,14 +31,17 @@ Potrzebny jeden blok Remote Control na siatce z PB. Leci autopilot gry, skrypt p
 
 1. Numer złoża odczytaj z ekranu ładunku (`zloza` przewija listę) albo z Custom Data fotela.
 2. Uruchom PB z argumentem `lec 3`. Stan zmienia się na `AUTOPILOT`, panel PB pokazuje, ile metrów zostało.
-3. Statek staje 150 m przed zakładką (`FlyStopM`), bo zakładka leży w środku asteroidy. Ostatni odcinek lecisz sam.
+3. Statek staje 1000 m przed zakładką (`FlyStopM`), bo zakładka leży w środku asteroidy. Ostatni odcinek lecisz sam.
+   - Z kamerą patrzącą w przód skrypt w locie mierzy raycastem odległość do skały na linii do zakładki (na 1000 m plus drogę hamowania z zapasem, co najmniej 2500 m, `FlyLookM`; gdy przez 4 s kamery nie sięgają tak daleko - limit serwera albo kamera zajęta przez inny skrypt - skrypt zmniejsza prędkość lotu do tego, co widzi, i wraca do pełnej, gdy dalszy zasięg wróci (limit prędkości w bloku Remote Control ustawia w locie skrypt); gdy widzi nie dalej niż 1000 m, kamera zahamuje statek dopiero na granicy swojego zasięgu i skrypt o tym pisze). Gdy skała jest bliżej, niż wynikało z zakładki, przesuwa punkt postoju na 1000 m przed skałę; gdy statek jest już bliżej niż 1000 m, wyłącza autopilota i statek hamuje.
+   - Komunikaty lotu (zmiana punktu postoju, hamowanie, krótki zasięg) stoją na panelu PB przez minutę w osobnym wierszu. Kamera: dowolna bez `Ignore` w nazwie; przy kilku skrypt bierze tę, która ma zakładkę w stożku i sięga najdalej. Ma być skierowana w przód statku (promień działa w stożku 45 stopni od osi kamery). Raycast włącza i po locie wyłącza skrypt. Bez kamery zostaje samo 1000 m przed zakładką, a stan po `lec` kończy się na `brak kamery`.
+   - `lec baza` używa kamery tak samo, z odstępem 500 m (`FlyBaseStopM`): oprócz skały liczy się kadłub bazy albo inny statek na linii lotu. Promień, który kończy się na własnej części koparki (także na rotorze albo tłoku), nie liczy się i skrypt próbuje wtedy innej kamery. Wyjątek: lot do bazy rozpoczęty wersją sprzed kamer leci po aktualizacji dalej bez skanu (panel o tym pisze), ponowne `lec baza` włącza kamerę. Przy każdym locie, także do bazy: gdy statek leci szybciej niż 5 m/s i nie ma ciągu przeciw prędkości (silniki hamujące wyłączone albo zniszczone), skrypt wyłącza autopilota, włącza tłumienie i pisze `brak ciagu hamujacego`.
 4. Przerwanie: `lec` bez numeru, `stop` albo wyłączenie autopilota w bloku Remote Control.
 
 - Przed startem skrypt wyłącza wiertła, zdejmuje override z żyroskopów, włącza tłumienie i unikanie kolizji. Prędkość: `FlySpeed` (95 m/s).
 - Dziób statku to dziób fotela, niezależnie od tego, jak obrócony jest Remote Control.
 - Skrypt kasuje punkty zapisane wcześniej w bloku Remote Control.
 - Nie wystartuje z portu, z korytarza portu (najpierw wyleć po osi) ani gdy dron naprawia statek. Podłączenie do portu albo wejście w korytarz przerywa lot. W trakcie lotu dron naprawczy nie przylatuje.
-- Punkt postoju leży na prostej między statkiem a złożem. Przy dużej asteroidzie albo podejściu od drugiej strony może wypaść w skale; wtedy liczysz na unikanie kolizji autopilota gry, więc patrz na ekran i miej `stop` pod ręką.
+- Punkt postoju leży na prostej między statkiem a złożem. Bez kamery, przy asteroidzie większej niż 1000 m albo podejściu od drugiej strony, może wypaść w skale; wtedy liczysz na unikanie kolizji autopilota gry, więc patrz na ekran i miej `stop` pod ręką.
 - Lot jest zapamiętany: po Recompile albo wczytaniu świata skrypt dalej go pilnuje (i `stop` działa), o ile Remote Control nadal leci do tego samego punktu.
 
 ## Dokowanie do bazy przez radio
@@ -144,7 +147,7 @@ Raport z setupu (z wartościami odczytanymi z bloków) jest w panelu informacji 
 
 ## Konfiguracja
 
-Blok `CONFIG` na górze skryptu: zasięgi, progi generatorów (`GenOnPct`, `GenOffPct`) i silników (`EngOnPct`, `EngOffPct`, `EngMinH2`), próg ładowni (`MaxFill`), kamień (`DumpStone`, `DumpMinKg`), port (`AutoUnload`, `UnloadStone`, `IceKeepKg`, `DockCharge`, `DockRearm`, `DockQuiet`, `DockAsk`), zakładki złóż (`DepositMarks`, `DepositMinKg`, `DepositMergeM`, `DepositMax`, `DepositsToSeat`), autopilot (`FlyTo`, `FlyStopM`, `FlyBaseStopM`, `FlySpeed`), ostrzeżenia (`LowH2`, `LowBat`), numery ekranów (`ScreenNo`, `-1` wyłącza ekran).
+Blok `CONFIG` na górze skryptu: zasięgi, progi generatorów (`GenOnPct`, `GenOffPct`) i silników (`EngOnPct`, `EngOffPct`, `EngMinH2`), próg ładowni (`MaxFill`), kamień (`DumpStone`, `DumpMinKg`), port (`AutoUnload`, `UnloadStone`, `IceKeepKg`, `DockCharge`, `DockRearm`, `DockQuiet`, `DockAsk`), zakładki złóż (`DepositMarks`, `DepositMinKg`, `DepositMergeM`, `DepositMax`, `DepositsToSeat`), autopilot (`FlyTo`, `FlyStopM`, `FlyLookM`, `FlyBaseStopM`, `FlySpeed`), ostrzeżenia (`LowH2`, `LowBat`), numery ekranów (`ScreenNo`, `-1` wyłącza ekran).
 
 `GenControl = false` i `EngineControl = false` oddają generatory i silniki H2 w Twoje ręce.
 

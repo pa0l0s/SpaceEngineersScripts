@@ -72,7 +72,9 @@ namespace ScriptingClass
         // "lec 3" flies to bookmark 3 with the autopilot of a Remote Control block, "lec baza" to the place where the
         // base was heard last. "lec" or "stop" ends the flight. The pilot flies the last stretch.
         static readonly bool FlyTo = true;
-        const double FlyStopM = 150;            // m before the bookmark where it stops: the bookmark lies inside the asteroid
+        const double FlyStopM = 1000;           // m before the bookmark where it stops: the bookmark lies inside the asteroid.
+                                                // A camera that looks ahead keeps the same distance from the rock it sees
+        const double FlyLookM = 1500;           // m past that distance the camera looks: the room to brake in
         const double FlyBaseStopM = 500;        // m before the base
         const float FlySpeed = 95;              // m/s
         static readonly bool CockpitHud = true;
@@ -118,7 +120,26 @@ namespace ScriptingClass
         bool _fly;
         bool _dkInside;                             // the connector is in the lane of the known port now, with leave or without
         string _flyKey;                             // "lec" waits for this run to know the port
-        Vector3D _flyAt;
+        Vector3D _flyAt, _flyTo;                    // where it stops; the bookmark itself
+        bool _flyLook;                              // cameras look for the rock (to the base: for a hull too) on the way; false: an old flight to the base, its place not written down
+        const string FlyBaseName = "baza";          // the name of the flight to the base, in Storage too
+        double _flyLookT;
+        string _flyMsg = "";                        // what the flight has to say, on a line of its own for 60 s
+        double _flyMsgT, _flyGraceT, _flyRay1T, _flyAcc;   // until when a flight with no ray yet is not judged by its sight; time of its first ray (-1: none); last braking measured, m/s2
+        const double FlyGraceS = 10;                // s: the turn to the bookmark and the first charge of the camera
+        readonly List<double> _flyRayM = new List<double>(), _flyRayT = new List<double>();   // rays of the last 4 s: reach from the Remote Control, time
+        bool _flyMsgEnd;                            // the message tells why the flight was ended: on the screen of the seat too
+        readonly HashSet<long> _own = new HashSet<long>();   // the grids of this ship, read anew at every ray that hits a grid
+        readonly List<IMyTerminalBlock> _ownB = new List<IMyTerminalBlock>();
+        readonly Dictionary<long, double> _flyHid = new Dictionary<long, double>();   // camera: until when it is left out, its ray ended on this ship
+        readonly Dictionary<long, double> _flyUsed = new Dictionary<long, double>();  // camera: time of its last ray
+        const double FlyHidS = 30;
+        // The cameras that could send the ray of this second: block, reach, end of the ray, time of its last ray.
+        readonly List<IMyCameraBlock> _lkC = new List<IMyCameraBlock>();
+        readonly List<double> _lkM = new List<double>(), _lkU = new List<double>();
+        readonly List<Vector3D> _lkA = new List<Vector3D>();
+        bool _flyShort;                             // told once: the raycast of the server is shorter than FlyStopM
+        readonly List<IMyCameraBlock> _cams = new List<IMyCameraBlock>(), _camsOn = new List<IMyCameraBlock>();
         string _flyName = "";
         bool _refDue, _port;                        // _port: something is docked to a connector, also to one with Ignore
         double _time;
@@ -183,12 +204,25 @@ namespace ScriptingClass
             if (a.Length >= 2 && a[1].Length >= 3) { _dump = a[1][0] == '1'; _auto = a[1][1] == '1'; _wasDocked = a[1][2] == '1'; }
             if (a.Length >= 2 && a[1].Length >= 5) { _genOn = a[1][3] == '1'; _engOn = a[1][4] == '1'; }
             if (a.Length >= 2 && a[1].Length >= 6) _quiet = a[1][5] == '1';
-            long flyId = 0;
+            long flyId = 0; bool flyOld = false;
             for (int i = 2; i < a.Length; i++)
             {
                 string[] z = a[i].Split('|'); double x, y, w, kg;
                 if (z.Length == 4 && z[0] == "B" && double.TryParse(z[1], out x) && double.TryParse(z[2], out y) && double.TryParse(z[3], out w)) { _dkLast = _dkMark = new Vector3D(x, y, w); _dkLastOk = true; }
-                if (z.Length == 6 && z[0] == "F" && long.TryParse(z[1], out flyId) && double.TryParse(z[2], out x) && double.TryParse(z[3], out y) && double.TryParse(z[4], out w)) { _flyAt = new Vector3D(x, y, w); _flyName = z[5]; } else if (z[0] == "F") flyId = 0;
+                if ((z.Length == 6 || z.Length == 9) && z[0] == "F" && long.TryParse(z[1], out flyId) && double.TryParse(z[2], out x) && double.TryParse(z[3], out y) && double.TryParse(z[4], out w))
+                {
+                    _flyAt = new Vector3D(x, y, w); _flyName = z[5];
+                    // The bookmark of the flight: with it the cameras go on looking after a reload.
+                    _flyLook = z.Length == 9 && double.TryParse(z[6], out x) && double.TryParse(z[7], out y) && double.TryParse(z[8], out w);
+                    if (_flyLook) _flyTo = new Vector3D(x, y, w);
+                    flyOld = z.Length == 6 && z[5] != FlyBaseName;   // a flight to a bookmark of the version before the cameras
+                }
+                else if (z[0] == "F") flyId = 0;
+                if (z[0] == "C") for (int j = 1; j < z.Length; j++)
+                {
+                    long id; IMyCameraBlock c = long.TryParse(z[j], out id) ? GridTerminalSystem.GetBlockWithId(id) as IMyCameraBlock : null;
+                    if (c != null && !_camsOn.Contains(c)) _camsOn.Add(c);
+                }
                 if (z[0] == "H") for (int j = 1; j < z.Length; j++) { long id; if (long.TryParse(z[j], out id)) _hud.Add(id); }
                 if (z.Length >= 2 && z[0] == "D")
                 {
@@ -214,7 +248,11 @@ namespace ScriptingClass
             Measure(); CountCargo(); OreBase();
             // The repair module starts to listen here: a drone at work may speak before the first run reads the mail.
             // Also with FlyTo switched off since: a flight of this script must be found to be stopped.
-            if (flyId != 0) { FlyResume(flyId); if (!FlyTo) FlyEnd(); }
+            if (flyId != 0) { FlyResume(flyId); if (!FlyTo) FlyEnd(); if (_fly) Measure(); }   // in flight the Remote Control tells speed and mass
+            // The old version stopped 150 m before the bookmark and did not write the bookmark down: not flown on.
+            if (_fly && !flyOld && !_flyLook) FlySay("lec: lot do bazy sprzed aktualizacji, bez kamery; lec baza wlaczy ja");
+            if (_fly && flyOld) { FlyEnd(); _status = "lec: przerwane po aktualizacji skryptu, podaj lec <nr> jeszcze raz"; }
+            if (!_fly && _camsOn.Count > 0) { CamsOff(); Save(); }   // cameras of a flight that is over
             _nhQuiet = _fly;
             _hudList = _fxList;   // before the module looks the ship over for the first time
             GuestTick("start");
@@ -329,6 +367,8 @@ namespace ScriptingClass
             if (DockAsk) b.Append("\nD|").Append(DockRadioSave()).Append('|').Append(DkBits).Append('|').Append(_dkPort).Append('|').Append(_dkCon);
             if (_dkLastOk) { _dkMark = _dkLast; b.Append("\nB|").Append(Whole(_dkLast.X)).Append('|').Append(Whole(_dkLast.Y)).Append('|').Append(Whole(_dkLast.Z)); }
             if (_fly && _flyRc != null) b.Append("\nF|").Append(_flyRc.EntityId).Append('|').Append(Whole(_flyAt.X)).Append('|').Append(Whole(_flyAt.Y)).Append('|').Append(Whole(_flyAt.Z)).Append('|').Append(_flyName.Replace('|', ' '));
+            if (_fly && _flyRc != null && _flyLook) b.Append('|').Append(Whole(_flyTo.X)).Append('|').Append(Whole(_flyTo.Y)).Append('|').Append(Whole(_flyTo.Z));
+            if (_camsOn.Count > 0) { b.Append("\nC"); for (int i = 0; i < _camsOn.Count; i++) b.Append('|').Append(_camsOn[i].EntityId); }
             if (_hud.Count > 0) { b.Append("\nH"); foreach (long id in _hud) b.Append('|').Append(id); }
             Storage = b.ToString(); _depDirty = false;
         }
@@ -345,9 +385,10 @@ namespace ScriptingClass
             Dock();
             Mail();
             if (DockAsk) DockAskTick();
+            if (sec) Measure();   // before the flight is judged by it
             if (_flyKey != null) { string key = _flyKey; _flyKey = null; Fly(key); }
             FlyTick();
-            if (sec) { Measure(); CountCargo(); DepositTick(); GenTick(); EngineTick(); DrillStop(); GpsSync(); }
+            if (sec) { CountCargo(); DepositTick(); GenTick(); EngineTick(); DrillStop(); GpsSync(); }
             if (_docked) DockTick(sec);
             StoneTick(sec);
             RepairTick();
@@ -395,7 +436,7 @@ namespace ScriptingClass
             if (a == "baza")
             {
                 if (!_dkLastOk) { _status = "lec: nie znam pozycji bazy"; return; }
-                to = _dkLast; keep = FlyBaseStopM; name = "baza";
+                to = _dkLast; keep = FlyBaseStopM; name = FlyBaseName;
             }
             else if (int.TryParse(a, out n) && n >= 1 && n <= _deps.Count) { to = _deps[n - 1].Pos; keep = FlyStopM; name = _deps[n - 1].Ore + " #" + n; }
             else { _status = _deps.Count == 0 ? "lec: nie ma zakladek" : "lec: podaj numer 1-" + _deps.Count + " albo baza"; return; }
@@ -417,6 +458,7 @@ namespace ScriptingClass
             for (int i = 0; i < _gyros.Count; i++) if (!_gyros[i].Closed && _gyros[i].GyroOverride) _gyros[i].GyroOverride = false;
             // Whole meters: the same numbers go to Storage, and after a reload the route is known by them.
             _flyAt = Vector3D.Round(to + (from - to) / d * keep); _flyName = name; _flyRc = _rc;
+            _flyTo = Vector3D.Round(to); _flyLook = true; _flyLookT = 0; _flyHid.Clear(); _flyUsed.Clear(); _flyShort = false; _flyRayM.Clear(); _flyRayT.Clear(); _flyGraceT = _time + FlyGraceS; _flyRay1T = -1; _flyAcc = 0;
             _rc.ClearWaypoints();
             _rc.AddWaypoint(_flyAt, "HSM " + name);
             _rc.FlightMode = FlightMode.OneWay;
@@ -430,8 +472,11 @@ namespace ScriptingClass
             _rc.DampenersOverride = true;
             _rc.SetAutoPilotEnabled(true);
             if (!_rc.IsAutoPilotEnabled) { _flyRc = null; _status = "lec: autopilot sie nie wlaczyl"; return; }
-            _fly = true; Save();
-            _status = "lec: " + name + ", " + Whole(d - keep) + " m, stop " + Whole(keep) + " m przed celem";
+            _fly = true; _flyMsg = ""; _flyMsgEnd = false; Save();
+            Measure();   // the drive may have been switched on a moment ago: the old measure knows no thrust
+            _status = "lec: " + name + ", " + Whole(d - keep) + " m, stop " + Whole(keep) + " m przed celem" + (_flyLook && _cams.Count == 0 ? ", brak kamery" : "");
+            // On its own line too, the status line may be taken over at once; said, so not said again in flight.
+            if (_flyLook && _cams.Count == 0) { _flyShort = true; FlySay("lec: brak kamery, stop tylko wedlug zapisanej pozycji"); }
         }
 
         // Always on the block the flight was started with, whatever Refresh has chosen since.
@@ -440,7 +485,170 @@ namespace ScriptingClass
             if (!_fly) return;
             _fly = false;
             if (_flyRc != null && !_flyRc.Closed && _flyRc.IsAutoPilotEnabled) _flyRc.SetAutoPilotEnabled(false);
-            _flyRc = null; Save();
+            _flyRc = null; CamsOff(); Save();
+        }
+
+        // Only the cameras this flight switched to raycast; their ids are in Storage, so a reload in flight does not lose them.
+        // A camera that left the ship or got Ignore since is not touched.
+        void CamsOff()
+        {
+            for (int i = 0; i < _camsOn.Count; i++) if (Ours(_camsOn[i]) && !Ignored(_camsOn[i])) _camsOn[i].EnableRaycast = false;
+            _camsOn.Clear();
+        }
+
+        // The flight ends and the ship stops. The pilot may have switched the dampeners off in flight: without them it drifts on.
+        void FlyBrake(string why)
+        {
+            var rc = _flyRc;
+            FlyEnd();
+            rc.DampenersOverride = true;
+            FlySay(why); _flyMsgEnd = true; _status = why;   // the end of the flight: on the screen of the seat too
+        }
+
+        // On a line of its own for a minute: the status line is taken over by other things (stone, port).
+        void FlySay(string what) { _flyMsg = what; _flyMsgT = _time; _flyMsgEnd = false; }
+
+        // Is it a grid of this ship as it is now: a rotor head may have come off or on since the last Refresh.
+        // A list of its own: _tmp belongs to Refresh and the repair module.
+        bool OwnGrid(long id)
+        {
+            _own.Clear(); _ownB.Clear();
+            GridTerminalSystem.GetBlocksOfType(_ownB, b => b.IsSameConstructAs(Me));
+            for (int i = 0; i < _ownB.Count; i++)
+            {
+                _own.Add(_ownB[i].CubeGrid.EntityId);
+                var mech = _ownB[i] as IMyMechanicalConnectionBlock;   // its top part may hold no terminal block
+                if (mech != null && mech.TopGrid != null) _own.Add(mech.TopGrid.EntityId);
+            }
+            _ownB.Clear();
+            return _own.Contains(id);
+        }
+
+        // A camera looks along the line from the Remote Control to the bookmark. Rock nearer than the bookmark says:
+        // the stop point goes FlyStopM before the rock; when the ship is already nearer than that, it brakes at once.
+        // One ray a second at most. All distances are counted from the Remote Control, wherever the camera sits.
+        void FlyLook()
+        {
+            if (!_flyLook || _time < _flyLookT) return;
+            // To the base: its hull or another ship on the line counts as the rock does, with the distance of the base.
+            bool toBase = _flyName == FlyBaseName; double keep = toBase ? FlyBaseStopM : FlyStopM;
+            // The way to brake from the speed limit, by the thrust measured against the present velocity (Measure).
+            // Unknown while the ship stands: FlyLookM then.
+            // The limit the flight began with, not one lowered below: the sight wanted stays the same.
+            // While the ship stands for a moment the last measure of this flight holds.
+            double acc = _stopM > 0 ? _speed * _speed / (2 * _stopM) : 0, top = FlySpeed;
+            bool fresh = acc > 0;   // measured in this second: only then may the limit go up
+            if (fresh) _flyAcc = acc; else acc = _flyAcc;
+            double look = acc > 0 ? Math.Max(FlyLookM, top * top / (2 * acc) * 1.2 + top * 4) : FlyLookM;   // 4 s: charging and the gap between rays
+            Vector3D from = _flyRc.GetPosition(), dir = _flyTo - from; double left = dir.Length();
+            if (left < 1) return;
+            dir /= left;
+            double want = Math.Min(left, keep + look);   // how far ahead of the Remote Control the ray should end
+            Vector3D end = from + dir * want;
+            // The ray comes from the camera that reaches the farthest of those that have that point in the cone and are charged now.
+            IMyCameraBlock cam = null; double reach = 0, hidM = 0, camU = 0, hidU = 0, far = 0;
+            _lkC.Clear(); _lkM.Clear(); _lkA.Clear(); _lkU.Clear(); Vector3D aim = Vector3D.Zero, hidAim = Vector3D.Zero; IMyCameraBlock hid = null;
+            for (int i = 0; i < _cams.Count; i++)
+            {
+                var c = _cams[i];
+                if (!Ours(c) || Ignored(c) || !c.IsFunctional || !c.Enabled) continue;
+                if (!c.EnableRaycast)
+                {
+                    c.EnableRaycast = true;
+                    if (!_camsOn.Contains(c)) { _camsOn.Add(c); Save(); }   // another script may switch it off again and again
+                }
+                Vector3D cp = c.GetPosition(), cd = end - cp; double cl = cd.Length();
+                if (cl < 1) continue;
+                cd /= cl;
+                if (Vector3D.Dot(c.WorldMatrix.Forward, cd) < Math.Cos(MathHelper.ToRadians(c.RaycastConeLimit))) continue;   // looks elsewhere
+                double cm = c.RaycastDistanceLimit;   // the limit of the block on this server, below 0: none
+                Vector3D ca = cm >= 0 && cl > cm ? cp + cd * cm : end;
+                double cr = Vector3D.Distance(from, ca);
+                if (!c.CanScan(ca)) continue;
+                // A camera whose ray ended on this ship is left out for FlyHidS, then tried again; sooner only when
+                // no other is ready, the one not used for the longest time first.
+                // Of the others the farthest reach wins, and of those that reach the same the one not used for the longest time:
+                // so every camera gets its try before one that was hidden gets its second.
+                double ht, ut;
+                if (!_flyUsed.TryGetValue(c.EntityId, out ut)) ut = -1;
+                if (_flyHid.TryGetValue(c.EntityId, out ht) && _time < ht) { if (hid == null || ut < hidU) { hid = c; hidM = cr; hidAim = ca; hidU = ut; } }
+                else { _lkC.Add(c); _lkM.Add(cr); _lkA.Add(ca); _lkU.Add(ut); if (cr > far) far = cr; }
+            }
+            for (int i = 0; i < _lkC.Count; i++)
+                if (_lkM[i] >= far - 1 && (cam == null || _lkU[i] < camU)) { cam = _lkC[i]; reach = _lkM[i]; aim = _lkA[i]; camU = _lkU[i]; }
+            _lkC.Clear();
+            if (cam == null && hid != null) { cam = hid; reach = hidM; aim = hidAim; }
+            // The ray first, the speed after it: the speed goes by what the cameras really reached in the last 4 s.
+            bool got = false; MyDetectedEntityInfo hit = new MyDetectedEntityInfo();
+            if (cam != null)
+            {
+                hit = cam.Raycast(aim);
+                _flyLookT = _time + 1; _flyUsed[cam.EntityId] = _time;
+                // A ray that ended on a grid of this ship (rotor and piston parts too) saw nothing: it is not counted.
+                if (!hit.IsEmpty() && (hit.Type == MyDetectedEntityType.LargeGrid || hit.Type == MyDetectedEntityType.SmallGrid) && OwnGrid(hit.EntityId)) _flyHid[cam.EntityId] = _time + FlyHidS;
+                else
+                {
+                    got = true;
+                    _flyHid.Remove(cam.EntityId);
+                    _flyRayM.Add(reach); _flyRayT.Add(_time);
+                    if (_flyRay1T < 0) _flyRay1T = _time;
+                }
+            }
+            double sight = 0;
+            for (int i = _flyRayT.Count - 1; i >= 0; i--)
+            {
+                if (_time - _flyRayT[i] > 4) { _flyRayT.RemoveAt(i); _flyRayM.RemoveAt(i); }
+                else if (_flyRayM[i] > sight) sight = _flyRayM[i];
+            }
+            // 4 s without a ray as long as wanted (charging, used by another script, the limit of the block, no camera
+            // that looks there): the ship flies by the shorter sight it has. Judged from 4 s after the first ray of the
+            // flight (a camera that reaches farther gets its time); with no ray at all from the end of the grace,
+            // in which the ship turns to the bookmark and the cameras charge.
+            if (_flyRay1T >= 0 ? _time >= _flyRay1T + 4 : _time >= _flyGraceT)
+            {
+                float sp = FlySpeed;
+                if (sight < want - 5)
+                {
+                    if (sight <= keep)
+                    {
+                        // It cannot keep keep at all. Still no worse than no camera: rock in its sight brakes the ship.
+                        sp = _flyRc.SpeedLimit;
+                        if (!_flyShort)
+                        {
+                            _flyShort = true;
+                            FlySay(sight > 0 ? "lec: kamera siega tylko " + Whole(sight) + " m, zahamuje dopiero tam" : "lec: kamera nie skanuje (brak, nie patrzy na cel, laduje sie albo jest zajeta), lot bez niej");
+                        }
+                    }
+                    else if (acc > 0)
+                    {
+                        // Slower, so that braking (1.2 times) and 4 s of flight fit in what it sees past keep:
+                        // 1.2 v^2 / (2 acc) + 4 v <= sight - keep.
+                        double k = 0.6 / acc;
+                        sp = (float)Math.Min(FlySpeed, (Math.Sqrt(16 + 4 * k * (sight - keep)) - 4) / (2 * k));
+                    }
+                    else sp = _flyRc.SpeedLimit;
+                }
+                // Down at once; up again (the far camera is back) by more than 1 m/s only. The limit in the block is the script's own.
+                if (sp < _flyRc.SpeedLimit || fresh && sp > _flyRc.SpeedLimit + 1)
+                {
+                    _flyRc.SpeedLimit = sp;
+                    if (_flyRc.SpeedLimit > sp + 0.01f) { FlyBrake("lec: kamera siega " + Whole(sight) + " m, za malo nawet przy najmniejszej predkosci (" + _flyName + ")"); return; }
+                }
+            }
+            if (!got || hit.IsEmpty() || !hit.HitPosition.HasValue) return;
+            bool grid = hit.Type == MyDetectedEntityType.LargeGrid || hit.Type == MyDetectedEntityType.SmallGrid;
+            if (grid ? !toBase : hit.Type != MyDetectedEntityType.Asteroid && hit.Type != MyDetectedEntityType.Planet) return;
+            string what = grid ? "statek albo baza" : "asteroida";
+            double rock = Vector3D.Distance(from, hit.HitPosition.Value), room = rock - keep;
+            if (room <= 0) { FlyBrake("lec: " + what + " " + Whole(rock) + " m przed dziobem, hamuje (" + _flyName + ")"); return; }
+            // The stop point of now is as far from the rock or farther (2 m: whole meters of the point): nothing to change.
+            if (room >= Vector3D.Distance(from, _flyAt) - 2) return;
+            _flyAt = Vector3D.Round(from + dir * room);
+            _flyRc.ClearWaypoints();
+            _flyRc.AddWaypoint(_flyAt, "HSM " + _flyName);
+            _flyRc.SetAutoPilotEnabled(true);
+            Save();
+            FlySay("lec: kamera widzi: " + what + ", stop " + Whole(keep) + " m przed");
         }
 
         // After a reload: the flight goes on by itself. It is taken back under watch when the block still flies to the same place.
@@ -450,23 +658,27 @@ namespace ScriptingClass
             if (rc == null || !rc.IsSameConstructAs(Me) || !rc.IsAutoPilotEnabled) return;
             var w = rc.CurrentWaypoint;
             if (w.IsEmpty() || Vector3D.Distance(w.Coords, _flyAt) > 2) return;
-            _flyRc = rc; _fly = true;
+            _flyRc = rc; _fly = true; _flyGraceT = _time + FlyGraceS; _flyRay1T = -1; _flyAcc = 0;
         }
 
         // Every run: a port, its lane or a drone at the hull end the flight at once.
         void FlyTick()
         {
             if (!_fly) return;
-            if (_flyRc == null || _flyRc.Closed || !_flyRc.IsFunctional) { _fly = false; _flyRc = null; Save(); _status = "lec: Remote Control przestal dzialac"; return; }
+            if (_flyRc == null || _flyRc.Closed || !_flyRc.IsFunctional) { _fly = false; _flyRc = null; CamsOff(); Save(); _status = "lec: Remote Control przestal dzialac"; return; }
             if (_docked || _port) { FlyEnd(); _status = "lec: przerwane, statek podlaczony"; }
             else if (_dkIn || _dkInside) { FlyEnd(); _status = "lec: przerwane, korytarz portu"; }
             else if (!_flyRc.IsAutoPilotEnabled)
             {
                 double d = Vector3D.Distance(_flyRc.GetPosition(), _flyAt);
                 bool there = d < 10 && _flyRc.GetShipSpeed() < 2;   // less than the shortest flight, so switching it off at the start is not an arrival
-                _fly = false; _flyRc = null; Save();
+                _fly = false; _flyRc = null; CamsOff(); Save();
                 _status = there ? "lec: u celu (" + _flyName + ")" : "lec: autopilot wylaczony " + Whole(d) + " m od punktu postoju";
             }
+            // Moving with no thrust against the velocity: nothing would stop the ship. Above 5 m/s only:
+            // a slow drift to a side the ship has no thrusters for is not that.
+            else if (_stopM < 0 && _speed > 5) FlyBrake("lec: brak ciagu hamujacego, autopilot wylaczony (" + _flyName + ")");
+            else FlyLook();
         }
 
         static bool Ignored(IMyTerminalBlock b) { return b.CustomName.Contains("Ignore"); }
@@ -486,7 +698,7 @@ namespace ScriptingClass
             GridTerminalSystem.GetBlocksOfType(_tmp, b => b.IsSameConstructAs(Me));
             if (_fxAt >= 0 || _fxAtMade >= 0) { _fxAt = 0; _fxAtMade = -1; _fxNew.Clear(); }   // the repair module was going through the old blocks: from the start
             _thr.Clear(); _gyros.Clear(); _seats.Clear(); _drills.Clear(); _boxes.Clear(); _myCons.Clear(); _cons.Clear(); _bats.Clear(); _tanks.Clear(); _gens.Clear(); _engs.Clear(); _guns.Clear(); _inv.Clear();
-            _seat = _pit = null; _rc = null; int pitRank = 0; _drillsAll.Clear(); _ants.Clear(); _gyrosAll.Clear();
+            _seat = _pit = null; _rc = null; int pitRank = 0; _cams.Clear(); _drillsAll.Clear(); _ants.Clear(); _gyrosAll.Clear();
             for (int i = 0; i < _tmp.Count; i++)
             {
                 var b = _tmp[i];
@@ -497,6 +709,7 @@ namespace ScriptingClass
                 var ctl = b as IMyShipController;
                 if (ctl != null && ctl.CanControlShip && ctl.IsFunctional && ctl.CubeGrid == Me.CubeGrid && (_pit == null || ctl.IsMainCockpit)) _pit = ctl;
                 if (Ignored(b)) continue;
+                if (b is IMyCameraBlock) _cams.Add((IMyCameraBlock)b);
                 var pit = b as IMyShipController;
                 if (pit != null && pit.CanControlShip)
                 {
@@ -670,9 +883,11 @@ namespace ScriptingClass
             for (int i = 0; i < _gens.Count; i++) if (!_gens[i].Closed && _gens[i].Enabled && _gens[i].IsFunctional) _gensOn++;
 
             _mass = _speed = _stopM = 0;
-            if (_seat == null || _seat.Closed) return;
-            _mass = _seat.CalculateShipMass().PhysicalMass;
-            Vector3D vel = _seat.GetShipVelocities().LinearVelocity;
+            // In flight the Remote Control that flies tells it: the seat may be broken or on a part that came off.
+            IMyShipController ctl = _fly && _flyRc != null ? _flyRc : _seat;
+            if (ctl == null || ctl.Closed) return;
+            _mass = ctl.CalculateShipMass().PhysicalMass;
+            Vector3D vel = ctl.GetShipVelocities().LinearVelocity;
             _speed = vel.Length();
             if (_speed < 0.5 || _mass <= 0) return;
             // Thrust that can work against the present velocity: the way the ship needs to stop.
@@ -680,7 +895,7 @@ namespace ScriptingClass
             for (int i = 0; i < _thr.Count; i++)
             {
                 var t = _thr[i];
-                if (t.Closed || !t.IsWorking) continue;
+                if (!Ours(t) || !t.IsWorking) continue;   // not the thrusters of a part that came off
                 double d = Vector3D.Dot(t.WorldMatrix.Backward, back);
                 if (d > 0.1) force += t.MaxEffectiveThrust * d;
             }
@@ -1401,6 +1616,7 @@ namespace ScriptingClass
             if (warn.Length > 0) _sb.Append(warn).Append('\n');
             if (_status.Length > 0) _sb.Append(_status).Append('\n');
             if (_gpsMsg.Length > 0 && _time - _gpsMsgT < 30) _sb.Append(_gpsMsg).Append('\n');
+            if (_flyMsg.Length > 0 && _time - _flyMsgT < 60 && _flyMsg != _status) _sb.Append(_flyMsg).Append('\n');
             if (_gpsErr.Length > 0) _sb.Append("Zloza w fotelu: ").Append(_gpsErr).Append('\n');
             if (_fly && _flyRc != null && !_flyRc.Closed) _sb.Append("Autopilot: ").Append(_flyName).Append(", jeszcze ").Append(Whole(Vector3D.Distance(_flyRc.GetPosition(), _flyAt))).Append(" m (stop albo lec przerywa)\n");
             if (_fixText.Length > 0) _sb.Append(_fixText).Append('\n');   // near the top: the screen of the block cuts the end off
@@ -1448,7 +1664,7 @@ namespace ScriptingClass
             RectangleF v; float h;
             var f = Frame(s, Title, warn.Length > 0 ? CRed : ModeColor(), 3, out v, out h);
             float pad = v.Width * 0.04f, ic = h * 0.75f, y = v.Y + h / 2, half = v.Width / 2;
-            string msg = DockBusy ? DockAskText : warn.Length > 0 ? warn : _docked ? DockLine : _status;
+            string msg = DockBusy ? DockAskText : _flyMsgEnd && _time - _flyMsgT < 60 ? _flyMsg : warn.Length > 0 ? warn : _docked ? DockLine : _status;
             Txt(f, s, msg, v.Center.X, y, v.Width * 0.94f, h * 0.6f, DockBusy ? (DockBack ? CRed : _dkGo ? CGreen : CYellow) : warn.Length > 0 ? CRed : CWhite, TextAlignment.CENTER);
             y += h;
             CrateIcon(f, v.X + pad + ic / 2, y, ic);
