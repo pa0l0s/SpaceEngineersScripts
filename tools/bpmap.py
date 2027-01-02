@@ -142,22 +142,27 @@ def read_blueprint(path, sizes):
             'p': pos,
             'e': list(ext),
             'f': forward,
+            'k': up,
         })
     name = grid.findtext('DisplayName') or os.path.basename(os.path.dirname(path))
     return name, grid.findtext('GridSizeEnum') or '', blocks, unknown
 
 
 def guess_front(blocks):
-    """Ship front as (axis, sign): where the forward-facing seats look."""
+    """Ship front and top as (front axis, sign, up axis, sign), from the seats.
+
+    A ship can be built along any grid axis, so both directions come from how
+    the cockpits (or, without them, the remote controls) are placed.
+    """
     votes = {}
     for b in blocks:
-        if b['t'] == 'Cockpit' and 'Cockpit' in b['s']:
-            key = (AXIS[b['f']], SIGN[b['f']])
+        if b['t'] == 'Cockpit' and 'Cockpit' in b['s'] and AXIS[b['f']] != AXIS[b['k']]:
+            key = (AXIS[b['f']], SIGN[b['f']], AXIS[b['k']], SIGN[b['k']])
             votes[key] = votes.get(key, 0) + 1
     if not votes:
         for b in blocks:
-            if b['t'] == 'RemoteControl':
-                key = (AXIS[b['f']], SIGN[b['f']])
+            if b['t'] == 'RemoteControl' and AXIS[b['f']] != AXIS[b['k']]:
+                key = (AXIS[b['f']], SIGN[b['f']], AXIS[b['k']], SIGN[b['k']])
                 votes[key] = votes.get(key, 0) + 1
     if not votes:
         return None
@@ -303,7 +308,7 @@ function drawDeck() {
       const d = t.p[W] - level;
       const r = el('rect', {x:x*C + 2, y:y*C + 2, width:w*C - 4, height:h*C - 4, rx:4, class:'ghost'}, g);
       r.addEventListener('click', () => { level = t.p[W]; sync(); });
-      label(g, cx, y*C - 8, t.n + ': ' + Math.abs(d) + (d > 0 ? ' wyżej' : ' niżej'), cols * C);
+      label(g, cx, y*C - 8, t.n + ': ' + Math.abs(d) + ((d > 0) === D.upPos ? ' wyżej' : ' niżej'), cols * C);
     }
   }
 }
@@ -323,11 +328,11 @@ function drawSide() {
   svg.setAttribute('viewBox', '0 0 ' + (cols * C + pad * 2) + ' ' + (rows * C + 8));
   const g = el('g', {transform: 'translate(' + pad + ',4)'}, svg);
   for (const b of B) {
-    const [x, w] = span(b, U, D.flipU), [y, h] = span(b, W, true);
+    const [x, w] = span(b, U, D.flipU), [y, h] = span(b, W, D.upPos);
     el('rect', {x:x*C, y:y*C, width:w*C, height:h*C, fill:D.cats[b.c][1], opacity:b.c === 0 ? 0.35 : 0.5}, g);
   }
   for (let l = lo[W]; l <= hi[W]; l++) {
-    const y = (hi[W] - l) * C;
+    const y = (D.upPos ? hi[W] - l : l - lo[W]) * C;
     if (l === level) el('rect', {x:-pad, y:y, width:cols*C + pad*2, height:C, fill:'rgba(111,155,234,.35)', stroke:'#6f9bea'}, g);
     el('text', {x:-3, y:y + C - 2, 'text-anchor':'end', class:'axis'}, g).textContent = l;
     const r = el('rect', {x:-pad, y:y, width:cols*C + pad*2, height:C, class:'row'}, g);
@@ -335,7 +340,7 @@ function drawSide() {
   }
   const t = B[target];
   if (t) {
-    const [x, w] = span(t, U, D.flipU), [y, h] = span(t, W, true);
+    const [x, w] = span(t, U, D.flipU), [y, h] = span(t, W, D.upPos);
     el('rect', {x:x*C, y:y*C, width:w*C, height:h*C, class:'mark', 'stroke-width':2}, g);
   }
 }
@@ -344,7 +349,10 @@ function drawLevels() {
   const box = document.getElementById('levels');
   box.innerHTML = '';
   const t = B[target];
-  for (let l = hi[W]; l >= lo[W]; l--) {
+  const all = [];
+  for (let l = lo[W]; l <= hi[W]; l++) all.push(l);
+  if (D.upPos) all.reverse();   // the top level first
+  for (const l of all) {
     const btn = document.createElement('button');
     btn.textContent = 'Poziom ' + l;
     if (l === level) btn.className = 'on';
@@ -386,8 +394,9 @@ function sync() {
   });
   document.addEventListener('keydown', e => {
     if (e.target.tagName === 'SELECT') return;
-    if (e.key === 'ArrowUp' && level < hi[W]) { level++; sync(); e.preventDefault(); }
-    if (e.key === 'ArrowDown' && level > lo[W]) { level--; sync(); e.preventDefault(); }
+    const step = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0;
+    const next = level + (D.upPos ? step : -step);
+    if (step && next >= lo[W] && next <= hi[W]) { level = next; sync(); e.preventDefault(); }
   });
   level = B[target] ? B[target].p[W] : Math.max(lo[W], Math.min(hi[W], 0));
   sync();
@@ -422,15 +431,17 @@ def main():
               ', '.join(sorted(t + '/' + s for t, s in unknown)))
 
     # Screen axes: U runs along the ship (front on the left), W is height, V is across.
-    front = guess_front(blocks) or (0, -1)
-    u = front[0] if front[0] != 1 else 0
-    w = 1
+    front = guess_front(blocks) or (0, -1, 1, 1)
+    u, w = front[0], front[2]
     v = 3 - u - w
-    flip_u = front[1] > 0 if front[0] == u else False
+    flip_u = front[1] > 0
+    up_pos = front[3] > 0
     # Right-hand side of the ship on top: right = forward x up.
     fwd = [0, 0, 0]
-    fwd[u] = 1 if flip_u else -1
-    right = [fwd[1] * 0 - fwd[2] * 1, 0, fwd[0] * 1 - fwd[1] * 0]
+    fwd[u] = front[1]
+    up = [0, 0, 0]
+    up[w] = front[3]
+    right = [fwd[1] * up[2] - fwd[2] * up[1], fwd[2] * up[0] - fwd[0] * up[2], fwd[0] * up[1] - fwd[1] * up[0]]
     flip_v = right[v] > 0
 
     target = -1
@@ -448,7 +459,7 @@ def main():
 
     data = {
         'grid': name, 'size': grid_size, 'blocks': blocks, 'cats': CATEGORIES,
-        'u': u, 'v': v, 'w': w, 'flipU': flip_u, 'flipV': flip_v, 'target': target,
+        'u': u, 'v': v, 'w': w, 'flipU': flip_u, 'flipV': flip_v, 'upPos': up_pos, 'target': target,
         'dirs': {'left': 'przód', 'right': 'tył', 'top': 'prawa burta', 'bottom': 'lewa burta'},
     }
     payload = json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')
@@ -460,7 +471,8 @@ def main():
     counts = {}
     for b in blocks:
         counts[b['c']] = counts.get(b['c'], 0) + 1
-    print('%s: %d blocks, front = %s%s' % (name, len(blocks), '+' if front[1] > 0 else '-', 'XYZ'[front[0]]))
+    print('%s: %d blocks, front = %s%s, top = %s%s' % (name, len(blocks), '+' if front[1] > 0 else '-', 'XYZ'[front[0]],
+                                                    '+' if front[3] > 0 else '-', 'XYZ'[front[2]]))
     for i, (label, _) in enumerate(CATEGORIES):
         if counts.get(i):
             print('  %-24s %d' % (label, counts[i]))

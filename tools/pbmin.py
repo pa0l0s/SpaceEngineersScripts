@@ -319,6 +319,130 @@ def squeeze(src, line=LINE):
     return "".join(out)
 
 
+DECL = re.compile(r"((?:static |const )?)([A-Za-z_][\w.]*(?:<[\w.,<>\[\] ]*>)?(?:\[\])*) ?\b([A-Za-z_]\w*)\s*(=(?!>).*|,.*|)", re.S)
+
+
+def members(src):
+    """The members of the class one by one: what ends with ; or } outside every bracket. No comments may be left in src."""
+    start = pos = depth = 0
+    for kind, t in code_spans(src):
+        if kind == "code":
+            for k, c in enumerate(t):
+                if c in "({[":
+                    depth += 1
+                elif c in ")}]":
+                    depth -= 1
+                # "{ ... }" ends a method, but not the value of a field: there a ; , ) or . comes next
+                if depth == 0 and (c == ";" or c == "}" and not re.match(r"\s*[;,).=]", src[pos + k + 1:])):
+                    yield src[start:pos + k + 1]
+                    start = pos + k + 1
+        pos += len(t)
+    yield src[start:]
+
+
+def merge_fields(src):
+    """double a; ... double b = 1; -> double a, b = 1; for the fields and constants of the class. A static field stays behind
+    what stands before it, its value may need that: only neighbours are put together. The values of the others need no order."""
+    out, at, last = [], {}, None
+    for m in members(src):
+        s = re.sub(r"\breadonly\s+", "", m.strip())
+        d = DECL.fullmatch(s[:-1]) if s.endswith(";") else None
+        if not d or d.group(2) in ("using", "event", "return", "enum", "class", "public", "private", "delegate", "static", "const"):
+            out.append(m)
+            last = None
+            continue
+        key = d.group(1) + d.group(2).replace(" ", "")
+        if key in at and (d.group(1) != "static " or key == last):
+            i = at[key]
+            out[i] = out[i].rstrip()[:-1] + "," + d.group(3) + d.group(4) + ";"
+        else:
+            at[key] = len(out)
+            out.append("\n" + s)
+        last = key
+    return "".join(out)
+
+
+# Long static calls of the game with one clear set of arguments: what stands before "(", and the method of the script that makes the call.
+CALLS = [("Vector3D.Dot", "static double _pbDot(Vector3D a,Vector3D b){return Vector3D.Dot(a,b);}"),
+         ("Vector3D.Distance", "static double _pbFar(Vector3D a,Vector3D b){return Vector3D.Distance(a,b);}"),
+         ("Vector3D.TransformNormal", "static Vector3D _pbTurn(Vector3D a,MatrixD b){return Vector3D.TransformNormal(a,b);}"),
+         ("Vector3D.DistanceSquared", "static double _pbSq(Vector3D a,Vector3D b){return Vector3D.DistanceSquared(a,b);}"),
+         ("Vector3D.Normalize", "static Vector3D _pbOne(Vector3D a){return Vector3D.Normalize(a);}"),
+         ("MatrixD.Transpose", "static MatrixD _pbBack(MatrixD a){return MatrixD.Transpose(a);}"),
+         ("GridTerminalSystem.GetBlocksOfType", "void _pbAll<T>(List<T> a,Func<T,bool> b=null)where T:class{GridTerminalSystem.GetBlocksOfType(a,b);}"),
+         ("Base6Directions.GetIntVector", "static Vector3I _pbDir(Base6Directions.Direction a){return Base6Directions.GetIntVector(a);}")]
+
+
+def short_calls(src):
+    """Vector3D.Dot(a, b) -> _pbDot(a, b), with the method added, where the script makes the call often enough to gain by it."""
+    for call, method in CALLS:
+        src, n = re.subn(r"(?<![\w.])" + re.escape(call) + r"\s*\(", re.search(r"_pb\w+", method).group() + "(", src)
+        if n:
+            src = src + "\n" + method if n * (len(call) - 2) > len(method) else src.replace(re.search(r"_pb\w+", method).group() + "(", call + "(")
+    return src
+
+
+STATIC = re.compile(r"\bstatic\s+(?!readonly\b|class\b)(?=[\w.]+(?:<[^=;(]*?>)?(?:\[\])?\s+(\w+)\s*(?:<\w+>)?\()")
+
+
+def loose_statics(src):
+    """Drops "static" from the methods of the script that nothing calls without an object: no nested class and no value of a field."""
+    parts = list(members(src))
+    tied = " ".join(m for m in parts if re.match(r"\s*(?:\w+\s+)*(?:class|struct)\s", m) or m.rstrip().endswith(";"))
+    while True:             # a method that stays static ties those it calls
+        more = "".join(m for m in parts if (k := STATIC.match(m.strip())) and re.search(r"\b%s\b" % k.group(1), tied) and m not in tied)
+        if not more:
+            break
+        tied += more
+    out = []
+    for m in parts:
+        k = STATIC.match(m.strip())
+        out.append(m.replace("static ", "", 1) if k and not re.search(r"\b%s\b" % k.group(1), tied) else m)
+    return "".join(out)
+
+
+# Long words of the game: pattern, what stands there instead, and the member of the script that holds it.
+WORDS = [(r"(?<![\w.])Vector3D\.Zero\b", "_pbNil", "static Vector3D _pbNil;"),
+         (r"(?<![\w.])StringComparison\.OrdinalIgnoreCase\b", "_pbCase", "const StringComparison _pbCase=StringComparison.OrdinalIgnoreCase;"),
+         (r"(?<![\w.])Runtime\.TimeSinceLastRun\.TotalSeconds\b", "_pbSince", "double _pbSince{get{return Runtime.TimeSinceLastRun.TotalSeconds;}}"),
+         (r"(?<![\w.])(\w+)\s*\.\s*IsSameConstructAs\(Me\)", r"_pbMine(\1)", "bool _pbMine(IMyTerminalBlock a){return a.IsSameConstructAs(Me);}"),
+         (r"(?<![\w.])Me\.CubeGrid\b", "_pbGrid", "IMyCubeGrid _pbGrid{get{return Me.CubeGrid;}}")]
+
+
+def short_words(src):
+    """true -> 1>0, false -> 1>2, and WORDS where the script has them often enough to gain by it."""
+    added = ""
+    for pattern, short, member in WORDS:
+        if sum(len(m.group()) - 3 - (len(m.group(1)) + 2 if m.re.groups else 0) for m in re.finditer(pattern, src)) > len(member):
+            src = re.sub(pattern, short, src)
+            added += "\n" + member
+    out = []
+    for kind, t in code_spans(src):
+        if kind == "code":
+            t = re.sub(r"\bfalse\b", "1>2", re.sub(r"\btrue\b", "1>0", t))
+        out.append(t)
+    return "".join(out) + added
+
+
+NEXT = re.compile(r"(?<=[;{}])(\s*)(double|float|int|long|bool|string|Vector3D) (\w+(?:=[^;{}\"']*)?);\s*\2 (?=\w+[=;,])")
+
+
+def merge_locals(src):
+    """double a=1;double b=a; -> double a=1,b=a; for neighbours in a method: same order, same values. After squeeze."""
+    n = 1
+    while n:
+        src, n = NEXT.subn(r"\1\2 \3,", src)
+    return src
+
+
+def tight(line):
+    """A line of CONFIG without the spaces that its code does not need. Comments stay as they are."""
+    if line.startswith("//") or '"' in line:
+        return line
+    code, mark, note = line.partition("//")
+    return re.sub(r"\s*([=;,{}()])\s*", r"\1", code.replace("static readonly ", "static ").strip()) + mark + note.strip()
+
+
 def body_of(path):
     """The code between the copy markers as (before CONFIG, CONFIG, after it); None without markers."""
     text = open(path, encoding="utf-8").read()
@@ -364,12 +488,20 @@ def main(path, rename=True, clip=True):
         sys.exit("pbmin: no copy markers in " + path)
     # What does not fit gets longer lines, then CONFIG blocks of the modules without comments, then these as code like
     # any other, with short names, still before the code that may start with their values: the CONFIG of the script itself stays.
-    for line, bare, fold in ((LINE, False, False), (LONG_LINE, False, False), (LONG_LINE, True, False), (LONG_LINE, True, True)):
+    # Then the fields of one type are put together, and at last long calls and words get short ones and CONFIG loses its spaces.
+    for line, bare, fold, merge, calls in ((LINE, 0, 0, 0, 0), (LONG_LINE, 0, 0, 0, 0), (LONG_LINE, 1, 0, 0, 0), (LONG_LINE, 1, 1, 0, 0), (LONG_LINE, 1, 1, 1, 0),
+                                           (LONG_LINE, 1, 1, 1, 1)):
         cfg = "\n".join(strip_code(b[1]) if bare and i else b[1] for i, b in enumerate(bodies) if b[1] and not (fold and i))
         parts = [squeeze(strip_code("\n".join(b[0] for b in bodies)), line)]
         if cfg:
             parts.append(CFG_START + "\n" + cfg + "\n" + CFG_END)
-        parts.append(squeeze(strip_code("\n".join([b[1] for b in bodies[1:] if fold] + [b[2] for b in bodies])), line))
+        post = strip_code("\n".join([b[1] for b in bodies[1:] if fold] + [b[2] for b in bodies]))
+        if calls:
+            post = short_words(loose_statics(short_calls(post)))
+            # CONFIG keeps its comments and its lines, not the spaces around them.
+            parts[-1] = "\n".join(tight(l) for l in parts[-1].split("\n"))
+        post = squeeze(merge_fields(post) if merge else post, line)
+        parts.append(merge_locals(post) if calls else post)
         result = "\n".join(p for p in parts if p) + "\n"
         if rename:
             result = rename_fields(result)
