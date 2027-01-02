@@ -1,0 +1,73 @@
+<!-- The tests of FiteBriteDrone (tests/FiteBriteSim, her ship) with src/RailgunDrone: what both have in common. README says which must fail.
+     Needs the installed game (its DLLs): -p:SEBin=<folder>. Another script file: -p:Src=<full path>. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>9</LangVersion>
+    <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
+    <SEBin Condition="'$(SEBin)' == ''">C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64</SEBin>
+    <Src Condition="'$(Src)' == ''">$(MSBuildThisFileDirectory)..\..\..\src\RailgunDrone\Program.cs</Src>
+    <SrcDir>$([System.IO.Path]::GetDirectoryName('$(Src)'))\</SrcDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\FiteBriteSim\Mock.cs;..\..\FiteBriteSim\World.cs;..\..\FiteBriteSim\Radio.cs;..\..\FiteBriteSim\Drone.cs;..\..\FiteBriteSim\Tests*.cs;..\Access.cs;Hers.cs" />
+    <!-- The script of the base, apart from that of the ship: both are called ScriptingClass.Program. -->
+    <ProjectReference Include="..\..\FiteBriteSim\BaseSide\base.csproj" Aliases="baseside" />
+  </ItemGroup>
+
+  <!-- The game DLLs are copied to bin (not in git): the test runner loads every type before any code of ours could help it find them. -->
+  <ItemGroup>
+    <Reference Include="Sandbox.Common;Sandbox.Game;SpaceEngineers.Game;SpaceEngineers.ObjectBuilders;VRage;VRage.Game;VRage.Library;VRage.Math" />
+    <Reference Include="netstandard" />
+  </ItemGroup>
+  <PropertyGroup>
+    <AssemblySearchPaths>$(AssemblySearchPaths);$(SEBin)</AssemblySearchPaths>
+    <ResolveAssemblyWarnOrErrorOnTargetArchitectureMismatch>None</ResolveAssemblyWarnOrErrorOnTargetArchitectureMismatch>
+  </PropertyGroup>
+
+  <!-- Her ship has a cannon, one gyro and one thruster for some ways. With her numbers in CONFIG, and her gun as the big one, what fails is a real difference. -->
+  <Target Name="ScriptForHer" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <Hers>$([System.IO.File]::ReadAllText('$(Src)'))</Hers>
+      <Hers>$(Hers.Replace('MinThrust = 2, MinGyros = 2','MinThrust = 1, MinGyros = 1'))</Hers>
+      <Hers>$(Hers.Replace('UranAll = 200','UranAll = 40'))</Hers>
+      <Hers>$(Hers.Replace('ShellDefault = 150, AmmoDefault = 200','ShellDefault = 20, AmmoDefault = 20'))</Hers>
+      <Hers>$(Hers.Replace('LeashM = 4500','LeashM = 3000'))</Hers>
+      <Hers>$(Hers.Replace('LowUran = 50','LowUran = 1'))</Hers>
+      <Hers>$(Hers.Replace('LowShots = 10','LowShots = 5'))</Hers>
+      <Hers>$(Hers.Replace('RadioRange = 5000','RadioRange = 3500'))</Hers>
+      <Hers>$(Hers.Replace('BeaconRange = 0%3B','BeaconRange = 1500%3B'))</Hers>
+      <Hers>$(Hers.Replace('bool OwnOrbit = true','bool OwnOrbit = false'))</Hers>
+      <Hers>$(Hers.Replace('bool UnloadRest = true','bool UnloadRest = false'))</Hers>
+      <Hers>$(Hers.Replace('_big.Add(Rail(_guns[i]))','_big.Add(Hers(_guns[i]))'))</Hers>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)Hers.cs" Lines="$([MSBuild]::Escape($(Hers)))" Overwrite="true" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)Hers.cs" />
+    </ItemGroup>
+  </Target>
+
+  <!-- The modules that the project of the script compiles (..\Modules\*.cs) come along by themselves. -->
+  <Target Name="ScriptModules" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <ScriptProject Include="$(SrcDir)*.csproj" />
+    </ItemGroup>
+    <XmlPeek XmlInputPath="@(ScriptProject)" Query="//*[local-name()='Compile']/@Include" Condition="'@(ScriptProject)' != ''">
+      <Output TaskParameter="Result" ItemName="ScriptFile" />
+    </XmlPeek>
+    <ItemGroup>
+      <Compile Include="$(SrcDir)%(ScriptFile.Identity)" Condition="$([System.String]::Copy('%(ScriptFile.Identity)').Contains('Modules'))" />
+    </ItemGroup>
+  </Target>
+</Project>
