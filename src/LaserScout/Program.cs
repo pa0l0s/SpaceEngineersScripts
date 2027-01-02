@@ -39,8 +39,8 @@ namespace ScriptingClass
         const double LinkPlaceSec = 45;              // s at each place: two tries of an antenna
         const double LinkWait = 120;                 // s, only without NeedLink: then it leaves without the link
         const double LinkAgain = 300;                // s in the port until the next try
-        const double LinkLost = 60;                  // s without the link on the way, then towards the base until it is there again, and on with the patrol
-        const double LinkStop = 8;                   // s without it: it flies aside, out from behind what stands between, for the rest of LinkLost
+        const double LinkLost = 105;                 // s without the link on the way, then towards the base until it is there again, and on with the patrol
+        const double LinkStop = 45;                  // s without it, on with the patrol, it may be back in a moment; then it flies aside, out from behind what stands between, for the rest of LinkLost
         const double LinkFirm = 5;                   // s the link has to stand before the drone leaves the base
         // The enemy
         const double CalmSec = 30;                   // s without an enemy until the flee ends
@@ -59,6 +59,7 @@ namespace ScriptingClass
                                                      // or to her the laser would go along the own hull. So it flies a bow (up to 10 % longer) and its nose
                                                      // and cameras still look exactly where it flies. 0 = straight
         const double BlindSpeed = 20;                // m/s at most until the nose points where it flies
+        const int LinkLogMax = 200;                  // lines about the laser link in Custom Data of the first laser antenna, the oldest go first. 0 = none
         const int LogMax = 100;                      // targets, and as many asteroids, kept as GPS lines in Custom Data of the Remote Control; the oldest go first. 0 = none
         const float QuietRange = 50;                 // m: antenna and beacon on patrol and in a flee
         const double RadioM = 3000;                  // m from the hull of the base: nearer, on the way in or out, the antenna reaches her
@@ -218,6 +219,7 @@ namespace ScriptingClass
         public void Save()
         {
             LogWrite(true);
+            LinkWrite(true);
             string r = "";
             if (_random) foreach (var q in _route) r += (r.Length > 0 ? "/" : "") + Whole(q, ",");
             Storage = (int)_st + "|" + DockRadioSave() + "|" + _seatPort + "|" + Whole(_seatUp * 1e4, ",") + "|" + (_hold ? 1 : 0) + "|" + (_auto ? 1 : 0) + "|" + _wp + "|" + r + "|" + _leg + "|" + _lap + "@" + Me.EntityId;
@@ -559,6 +561,8 @@ namespace ScriptingClass
         bool Ok(IMyTerminalBlock b) { return b != null && !b.Closed && b.IsFunctional && b.IsSameConstructAs(Me) && !((b is IMyLargeTurretBase || b is IMySensorBlock || b is IMyCameraBlock) && Ignored(b)); }
 
         bool Attached { get { return _con != null && !_con.Closed && _con.Status == MyShipConnectorStatus.Connected; } }
+        // The player flies it, also after the command stop.
+        bool Hand { get { return _st == St.Idle && !Attached && Ok(_rc) && (_pilot || _rc.IsUnderControl); } }
         bool Flying { get { return _st != St.Idle && _st != St.Docked; } }
 
         // The connector of the base it is locked to, 0 = none.
@@ -614,7 +618,7 @@ namespace ScriptingClass
             Echo(_panel + "\nCzas " + Runtime.LastRunTimeMs.ToString("0.00") + " ms, instr. " + Runtime.CurrentInstructionCount + "\n" + LoadText());
             // Close to the port the place of a moving port must not be old.
             Runtime.UpdateFrequency = _st == St.Dock || _st == St.Leave ? UpdateFrequency.Update1
-                : (_st == St.Idle && !_pilot || _st == St.Docked && !_wantOut) && !_foe && _t >= _loudT ? UpdateFrequency.Update100 : UpdateFrequency.Update10;
+                : (_st == St.Idle && !Hand || _st == St.Docked && !_wantOut) && !_foe && _t >= _loudT ? UpdateFrequency.Update100 : UpdateFrequency.Update10;
         }
 
         // Where the base is: from her answer about the port (by radio or over the laser), from the connector, from her laser antennas.
@@ -662,6 +666,7 @@ namespace ScriptingClass
             if (_llPeer != 0) _peer = _llPeer;
             _linked = LaserOn || Joined() || Reached();
             if (_linked) _linkT = _t; else _upT = _t;
+            LinkLog();
         }
 
         // The link stands: the player in the base reaches the drone. LaserOn of the module also wants a word of the script of the base in the last 9 s;
@@ -689,6 +694,48 @@ namespace ScriptingClass
                 if (Vector3D.Distance(to, BallNow()) < _ballR + 300 || _llAt.Exists(x => Vector3D.Distance(x, to) < 50)) return true;
             }
             return false;
+        }
+
+        // What the script sees of the link, to compare with what the player sees: a line for every change, every 500 m and every 30 s.
+        readonly List<string> _linkLog = new List<string>();
+        string _linkWas = ""; double _linkLogT = -1e9, _linkLookT = -1e9, _linkKm, _linkSaveT = -1e9;
+
+        void LinkLog()
+        {
+            if (LinkLogMax <= 0 || Attached || !_ballKnown || _llAnt.Count == 0 || _t - _linkLookT < 1) return;
+            _linkLookT = _t;
+            double km = Vector3D.Distance(_p, BallNow()) / 1000, age = _netT - _llGot;
+            long who = _llPeer != 0 ? _llPeer : _peer;
+            string what = _linked ? "LACZE" : "BRAK", far = "";
+            foreach (var a in _llAnt)
+            {
+                if (!Ok(a)) { what += " | uszkodzona"; continue; }
+                what += " | " + SideOf(a.WorldMatrix.Up) + " " + (a.IsWorking ? a.Status.ToString() : "nie dziala");
+                // How far from the base the point lies at which it is aimed.
+                far += " | zasieg " + (a.Range / 1000).ToString("0.0", NetAny) + " km, cel " + Math.Min(999999, Vector3D.Distance(a.TargetCoords, BallNow())).ToString("0") + " m od bazy";
+            }
+            // gra: the game says that the script of the base can be reached; baza: her last word is fresh; widzi: her own antennas are connected, by that word.
+            what += " | gra " + (who == 0 ? "?" : IGC.IsEndpointReachable(who) ? "tak" : "nie") + " | baza " + (_llPeer == 0 ? "nieznana" : age < 3 * LaserSay ? "mowi" : "milczy") + " | widzi " + (_llNot ? "nie" : _llOn.ToString());
+            if (what == _linkWas && Math.Abs(km - _linkKm) < 0.5 && _t - _linkLogT < 30) { LinkWrite(); return; }
+            _linkWas = what; _linkKm = km; _linkLogT = _t;
+            float radio = 0;
+            foreach (var a in _ants) if (Ok(a) && a.IsWorking && a.EnableBroadcasting) radio = Math.Max(radio, a.Radius);
+            _linkLog.Add("LL " + DateTime.Now.ToString("HH.mm.ss") + " " + km.ToString("0.00", NetAny) + " km " + what + far + " | slowo " + (age > 9999 ? "-" : age.ToString("0") + " s") + " | radio " + radio.ToString("0") + " m | " + _v.Length().ToString("0") + " m/s");
+            LinkWrite();
+        }
+
+        // The lines go below those of the player; 10 s apart, as every change of Custom Data is sent to all players.
+        void LinkWrite(bool now = false)
+        {
+            if (_linkLog.Count == 0 || _llAnt.Count == 0 || !Ok(_llAnt[0]) || !now && _t - _linkSaveT < 10) return;
+            _linkSaveT = _t;
+            var lines = new List<string>(_llAnt[0].CustomData.Split('\n'));
+            lines.RemoveAll(x => x.Trim().Length == 0);
+            lines.AddRange(_linkLog);
+            _linkLog.Clear();
+            int n = 0;
+            for (int i = lines.Count - 1; i >= 0; i--) if (lines[i].StartsWith("LL ") && ++n > LinkLogMax) lines.RemoveAt(i);
+            _llAnt[0].CustomData = string.Join("\n", lines);
         }
 
         // For the player. When the link stands but the base does not confirm it, that is in her script or her antennas; when there is none, what each antenna does.
@@ -868,24 +915,45 @@ namespace ScriptingClass
 
         // ---------- the way ahead ----------
 
-        // One ray of a camera at the nose along the way it flies, by turns in the middle and round it, as often as the camera has the range for it.
+        int _sweep, _eyeTurn;  // rays so far over the whole field of the cameras; whose turn it is, the way ahead or the field
+
+        // One ray of a camera at the nose. By turns along the way it flies (the middle and round it: nothing to fly into) and over the whole field in front, to find
+        // what lies aside. The second kind only when the camera has range left for the first: the way ahead never waits for it.
+        // Flown by the player the nose tells where to look, and it is only for the log: what is in the way is the business of the player.
         void Peek()
         {
-            if (_st != St.Patrol && _st != St.Home && !(_st == St.Flee && _self)) return;
+            bool hand = Hand;
+            if (!hand && _st != St.Patrol && _st != St.Home && !(_st == St.Flee && _self)) return;
             // All cameras at the nose take turns: the one that has gathered the most range.
             IMyCameraBlock eye = null;
             foreach (var o in _eyes) if (Ok(o) && o.IsWorking && (eye == null || o.AvailableScanRange > eye.AvailableScanRange)) eye = o;
             if (eye == null) return;
             double s = _v.Length(), look = Math.Min(PeekM, 300 + 5 * s + s * s / (1.1 * Math.Max(0.5, _acc))), most = eye.RaycastDistanceLimit;
+            if (hand) look = PeekM;
             if (most >= 0) look = Math.Min(look, most);
-            if (eye.AvailableScanRange < look + 20) return;
-            Vector3D f = s > 5 ? _v / s : eye.WorldMatrix.Forward, a = Vector3D.CalculatePerpendicularVector(f), b = f.Cross(a);
-            // With some cameras every other ray goes straight ahead, the rest round it, near and wide.
-            int k = _peek++ % (_eyes.Count > 2 ? 16 : 5);
-            bool wide = k > 8;
-            if (_eyes.Count > 2) k = k % 2 == 0 ? 0 : k / 2 + 1;
-            double w = k * Math.PI / 2 + (wide ? Math.PI / 4 : 0);
-            Vector3D at = eye.GetPosition() + f * look + (k == 0 ? Vector3D.Zero : (a * Math.Cos(w) + b * Math.Sin(w)) * (wide ? 40 : 12));
+            double wide = most >= 0 ? Math.Min(PeekM, most) : PeekM;
+            bool side = _eyeTurn % (hand ? 4 : 2) != 0;
+            // With one or two cameras everything goes into the way ahead; with more the cameras save for the field while it has its turn.
+            if (side && eye.AvailableScanRange < wide + (hand ? 20 : look)) { if (hand) return; _eyeTurn++; if (_eyes.Count > 2) return; side = false; }
+            if (!side && eye.AvailableScanRange < look + 20) return;
+            _eyeTurn++;
+            Vector3D f = side || hand || s <= 5 ? eye.WorldMatrix.Forward : _v / s, a = Vector3D.CalculatePerpendicularVector(f), b = f.Cross(a), at;
+            if (side)
+            {
+                // Points that fill the cone evenly and never repeat: every gap gets its ray in time.
+                _sweep++;
+                double cos = 1 - (1 - Math.Cos(MathHelper.ToRadians(Math.Max(0, eye.RaycastConeLimit - 1)))) * (_sweep * 0.7548776662 % 1), sin = Math.Sqrt(1 - cos * cos), w = 2 * Math.PI * (_sweep * 0.5698402910 % 1);
+                at = eye.GetPosition() + (f * cos + (a * Math.Cos(w) + b * Math.Sin(w)) * sin) * wide;
+            }
+            else
+            {
+                // Every other one straight ahead, the rest round it, near and far.
+                int k = hand ? 0 : _peek++ % 16;
+                bool outer = k > 8;
+                k = k % 2 == 0 ? 0 : k / 2 + 1;
+                double w = k * Math.PI / 2 + (outer ? Math.PI / 4 : 0);
+                at = eye.GetPosition() + f * look + (k == 0 ? Vector3D.Zero : (a * Math.Cos(w) + b * Math.Sin(w)) * (outer ? 40 : 12));
+            }
             if (!eye.CanScan(at)) return;
             var e = eye.Raycast(at);
             if (e.IsEmpty() || _grids.Contains(e.EntityId)) return;
@@ -897,6 +965,9 @@ namespace ScriptingClass
             if (!grid && e.Type != MyDetectedEntityType.Asteroid && e.Type != MyDetectedEntityType.Planet) return;
             bool planet = e.Type == MyDetectedEntityType.Planet;
             Stone(e);
+            if (hand) return;
+            // Seen aside: kept as an obstacle while there is room for those on the way, and not the rock the base stands on.
+            if (side && !_rocks.Exists(r => r.Id == e.EntityId) && (_rocks.Count >= 8 || _ballKnown && Vector3D.Distance(hit, BallNow()) < _ballR + RadioM)) return;
             double half = e.BoundingBox.HalfExtents.Length(), to = Vector3D.Distance(c, hit);
             // The box of an asteroid is much larger than the stone. How far the stone goes on this side the ray says; later rays make it larger.
             Bar(e.EntityId, c, planet ? to + 5000 : grid ? half + RockPad : Math.Min(half, to * 1.4) + RockPad, planet || !grid ? 3600 : 60, planet);
@@ -1002,7 +1073,7 @@ namespace ScriptingClass
         {
             bool fresh = port || _route.Count == 0 || _wp >= _route.Count;
             Route(fresh);
-            _far = !port && !Close(RadioM); _toBase = false; _wait = 0; _waitT = _t; _waitAt = -1; _linkT = Math.Max(_linkT, _t - LinkLost / 2);
+            _far = !port && !Close(RadioM); _toBase = false; _wait = 0; _waitT = _t; _waitAt = -1; _linkT = Math.Max(_linkT, _t - LinkStop);
             Enter(St.Patrol);
         }
 
@@ -1580,6 +1651,7 @@ namespace ScriptingClass
             double d = Vector3D.Distance(_p, q);
             Fly(q, Vector3D.Zero);
             _why = _toBase ? "szukam lacza: lece w strone bazy" : (_leg > 0 && !_random ? "okolica punktu " : "punkt ") + (_wp + 1) + "/" + _route.Count + (_random ? " (losowy)" : _leg > 0 ? ", odcinek " + _leg + "/" + AreaLegs : "") + ", " + (d / 1000).ToString("0.0") + " km";
+            if (!_toBase && NeedLink && _t - _linkT > 5) _why += "\nbez lacza, szukam za " + Math.Max(0, LinkStop - _t + _linkT).ToString("0") + " s";
         }
 
         // The AI blocks fly. When they do not (broken, or switched off on this server) the script does it, straight away from the enemy.

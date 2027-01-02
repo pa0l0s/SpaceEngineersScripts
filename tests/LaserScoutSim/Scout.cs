@@ -127,7 +127,7 @@ public class Scout
 
     P Camera(P c)
     {
-        c.V["RaycastDistanceLimit"] = -1.0; c.V["Charge"] = 0.0;
+        c.V["RaycastDistanceLimit"] = -1.0; c.V["RaycastConeLimit"] = 45f; c.V["Charge"] = 0.0;
         c.F["get_AvailableScanRange"] = a => c.Get<double>("Charge");
         Func<object[], bool> can = a =>
         {

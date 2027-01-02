@@ -2,7 +2,7 @@
 
 Skrypt małego drona zwiadowczego `LaserScoutDroneS` (small grid, sprawdzony na blokach z `_1`). Jeden blok programowalny. Dron sam patroluje do 100 km od bazy, milczy w radiu i trzyma z bazą łącze laserowe.
 
-**Stan:** przechodzi build, kompilator gry i testy w symulatorze (`tests/LaserScoutSim`, 50 testów). **W grze jeszcze nie latał.** Zacznij od [Do sprawdzenia w grze](#do-sprawdzenia-w-grze).
+**Stan:** przechodzi build, kompilator gry i testy w symulatorze (`tests/LaserScoutSim`, 54 testów). **W grze jeszcze nie latał.** Zacznij od [Do sprawdzenia w grze](#do-sprawdzenia-w-grze).
 
 ## Wgranie
 
@@ -49,10 +49,10 @@ Po restarcie serwera dron kontynuuje przerwany patrol.
 - **Dwie anteny, góra i dół:** w locie dron obraca się wokół dziobu tak, żeby jedna zawsze widziała bazę. Daleki cel leżący prosto od bazy osiąga łukiem, 25° od linii do niej (`LinkBow`, droga do 10% dłuższa), żeby laser nie szedł po jego własnym kadłubie. Gdy coś go obróci, od razu celuje ta z właściwej strony.
 - **Anteny laserowe muszą mieć czyste pole widzenia.** Gdy celują i nie łączą, najpierw sprawdź, czy nie zasłaniają ich bloki. Lekkie zasłonięcie wystarczyło, żeby łącze nie działało (w grze, 2027-01-01).
 - **Bez łącza nie leci na patrol:** tuż przy kadłubie baza zasłania własną antenę, więc dron odlatuje na 500 m, 1500 m, 1500 m z drugiej strony i 2500 m (`LinkPlaces`). W każdym miejscu staje bokiem do bazy i celuje 45 s. Gdy nigdzie się nie uda, dokuje i próbuje ponownie po 5 minutach.
-- **Łącze zerwane:** przez minutę leci w bok, żeby wyjść zza przeszkody, i łączy się ponownie (następnym razem w drugą stronę). Potem leci w stronę bazy, a gdy łącze wróci po drodze, kontynuuje patrol. Za drugim razem przechodzi do następnego punktu, a przy jednym zaczyna nowe okrążenie.
+- **Łącze zerwane:** przez 45 s (`LinkStop`) leci dalej po trasie, a antena celuje. Potem przez minutę leci w bok, żeby wyjść zza przeszkody, i łączy się ponownie (następnym razem w drugą stronę). Potem leci w stronę bazy, a gdy łącze wróci po drodze, kontynuuje patrol. Za drugim razem przechodzi do następnego punktu, a przy jednym zaczyna nowe okrążenie.
 - **Liczy się połączona antena skierowana na bazę,** nawet gdy skrypt bazy milczy. Panel pokazuje `LASER: polaczony`, a pod spodem `Skrypt bazy milczy od ... s`: wtedy sprawdź TrafficControl w bazie, bo zgłoszenia wrogów mogą nie dochodzić. Bez łącza jest `LASER: rozlaczony` i co robi każda antena.
 - **Baza trzyma jeden statek naraz.** Gdy ten dron patroluje, inne statki słyszą "zajęte".
-- **Kamera i stery z bazy:** dopóki jest łącze, w terminalu bazy widzisz bloki drona. Ruszysz sterami przez Remote Control, a skrypt je puszcza. Wraca do pracy 3 minuty po tym, jak przestaniesz sterować.
+- **Kamera i stery z bazy:** dopóki jest łącze, w terminalu bazy widzisz bloki drona. Ruszysz sterami przez Remote Control, a skrypt je puszcza. Wraca do pracy 3 minuty po tym, jak przestaniesz sterować. Zapis celów działa dalej, a kamery skanują do 4 km tam, gdzie patrzy dziób. Ucieczki i omijania przeszkód wtedy nie ma.
 
 ## Co wie baza
 
@@ -83,6 +83,14 @@ Po każdym dokowaniu dron bierze z bazy i co 10 s sprawdza, czy czegoś nie brak
 - Reaktory nie są ładowane pod korek: mieszczą setki kilogramów, co ogołociłoby bazę i dociążyło drona.
 - Brakującą amunicję zamawia w assemblerze bazy. `Nie dochodzi z bazy` na panelu znaczy, że baza ją ma, ale nie prowadzi tam przenośnik albo jest za mały.
 
+## Zapis łącza laserowego
+
+Custom Data **pierwszej anteny laserowej** drona. Linia przy każdej zmianie, co 500 m i co 30 s, najwyżej 200 (`LinkLogMax`, 0 = wyłączone). W porcie nic nie zapisuje.
+
+- **`LACZE` / `BRAK`:** co uznał skrypt. Dalej stan każdej anteny według gry (`Connected` = połączona).
+- **`gra tak/nie`:** czy gra pozwala wysłać wiadomość do skryptu bazy.
+- **`baza mowi/milczy`:** czy jej ostatnie słowo jest świeższe niż 9 s; `slowo` to jego wiek. `widzi` to jej połączone anteny, zapisane bitami.
+
 ## Zapis celów i asteroid
 
 Custom Data bloku **Remote Control** (nie PB: tam linie `GPS:` to trasa). Gotowe linie GPS do skopiowania, na przykład:
@@ -100,7 +108,9 @@ GPS:A 7000 asteroida 02.01 00.16:21000:9000:0:#FFB08040:
 ## Omijanie przeszkód
 
 - Dziób i kamery patrzą tam, gdzie dron leci, także przy omijaniu i hamowaniu. Dopóki nie patrzą, leci najwyżej 20 m/s (`BlindSpeed`).
-- Skanują na zmianę wszystkie kamery z dziobu, do 4 km: co drugi promień prosto, reszta dookoła. Im więcej kamer, tym gęściej. Asteroidę, statek i planetę dron omija.
+- Skanują na zmianę wszystkie kamery z dziobu. Połowa kolejek to promienie wzdłuż kursu: prosto i tuż dookoła. Asteroidę, statek i planetę dron omija.
+- Druga połowa przeczesuje cały stożek z przodu, do 44° w bok i 4 km, za każdym razem w innym miejscu. Te promienie lecą tylko z nadwyżki zasięgu kamer, więc pilnowanie kursu na nie nie czeka. Przy jednej lub dwóch kamerach prawie ich nie ma.
+- W locie 100 m/s z 6 kamerami to ok. 1,3 promienia w bok na sekundę: duże asteroidy wpadają, małą z boku łatwo przeoczyć. Kto chce obejrzeć okolicę dokładnie, zwalnia albo staje.
 - Czujnik (50 m dookoła) pilnuje boków i tyłu, gdzie kamery nie patrzą. Przy asteroidzie albo dużym statku obok dron zwalnia do 15 m/s (`TightSpeed`) i obchodzi przeszkodę. Przy 100 m/s 50 m nie wystarczy na hamowanie, tam chronią kamery. Bliżej niż 300 m od bazy omijanie czujnikiem jest wyłączone, żeby nie blokować portu. Zapis działa zawsze poza portem.
 - Nie gwarantuje to wykrycia małych skał i wraków: promień jest cienki. W ucieczce na blokach AI przeszkody omija gra.
 

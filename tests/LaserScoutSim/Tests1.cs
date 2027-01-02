@@ -220,7 +220,9 @@ public class Tests1
     {
         var s = Out(); s.Until(() => s.ToBase > 15000, 300);
         s.Hidden = s.W.Time + 180; double far = s.ToBase;
-        s.Sec(40); Assert.False(s.F<bool>("_toBase")); Assert.InRange(s.ToBase, far - 1500, far + 1500); Assert.Contains("lece w bok", s.Panel);
+        // First on with the patrol, then a minute aside, then back.
+        s.Sec(40); Assert.Contains("punkt 1/2", s.Panel); Assert.Contains("bez lacza, szukam za ", s.Panel); Assert.True(s.ToBase > far + 2500, s.ToBase - far + " m");
+        far = s.ToBase; s.Sec(50); Assert.False(s.F<bool>("_toBase")); Assert.InRange(s.ToBase, far - 2000, far + 2000); Assert.Contains("lece w bok", s.Panel);
         Assert.True(s.Until(() => s.F<bool>("_toBase"), 25), s.Panel);
         Assert.True(s.Until(() => s.State == "Patrol" && !s.F<bool>("_toBase") && s.Linked1, 200), s.Panel);
         Assert.Equal(50, s.MaxRadio);
@@ -354,7 +356,7 @@ public class Tests1
     [Fact]
     public void A_short_break_and_the_patrol_goes_on()
     {
-        var s = Out(); s.Hidden = s.W.Time + 30; s.Sec(28); Assert.Equal(50f, s.Radio.Get<float>("Radius"));
+        var s = Out(); s.Hidden = s.W.Time + 30; s.Sec(28); Assert.Equal(50f, s.Radio.Get<float>("Radius")); Assert.DoesNotContain("lece w bok", s.Panel); Assert.True(s.W.Vel.Length() > 50);
         Assert.True(s.Until(() => s.Linked1 && s.Panel.Contains("punkt 1/2"), 32), s.Panel);
         Assert.False(s.F<bool>("_toBase")); s.Sec(20); Assert.True(s.W.Vel.Length() > 50);
     }
@@ -455,10 +457,10 @@ public class Tests1
         Assert.True(s.Linked1); Assert.Equal("Patrol", s.State); Assert.False(s.F<bool>("_toBase")); Assert.True(s.ToBase > at + 5000, s.Panel);
         Assert.Contains("LASER: polaczony\nSkrypt bazy milczy od", s.Panel); Assert.Equal(50f, s.Radio.Get<float>("Radius"));
         // The antenna does not tell where it is aimed: the game still says that the base is within reach.
-        foreach (var l in s.Lasers) { l.V["TargetCoords"] = new Vector3D(-50000, 0, 0); l.F["SetTargetCoords"] = x => null; }
+        foreach (var l in s.Lasers) { l.V["TargetCoords"] = new Vector3D(-50000, 0, 0); l.F["SetTargetCoords"] = x => { l.V["Goal"] = x[0]; return null; }; }
         s.Sec(20); Assert.Contains("LASER: polaczony", s.Panel); Assert.False(s.F<bool>("_toBase"));
         // Really broken it is broken.
-        s.BaseLaserOn = false; s.Sec(3); Assert.Contains("LASER: rozlaczony", s.Panel); Assert.Contains("Up: ", s.Panel); Assert.True(s.Until(() => s.F<bool>("_toBase"), 90), s.Panel);
+        s.BaseLaserOn = false; s.Sec(3); Assert.Contains("LASER: rozlaczony", s.Panel); Assert.Contains("Up: ", s.Panel); Assert.True(s.Until(() => s.F<bool>("_toBase"), 120), s.Panel);
     }
 
     [Theory] [InlineData(0)] [InlineData(1)]
@@ -470,8 +472,52 @@ public class Tests1
         Vector3D line = Vector3D.Normalize(s.W.Pos - s.Centre);
         s.Shadow = a => { Vector3D r = s.W.Pos - s.Centre; return r.Length() > 10500 && Vector3D.Cross(r, line).Length() < 1000; };
         Assert.True(s.Until(() => !s.Linked1, 60)); double from = s.ToBase;
-        Assert.True(s.Until(() => s.Linked1, 70), s.Panel); Assert.False(s.F<bool>("_toBase")); Assert.True(s.ToBase > from - 1500);
+        Assert.True(s.Until(() => s.Linked1, 115), s.Panel); Assert.False(s.F<bool>("_toBase")); Assert.True(s.ToBase > from - 1500);
         s.Sec(20); Assert.Equal("Patrol", s.State); Assert.Contains("punkt 1/1", s.Panel);
+    }
+
+    [Fact]
+    public void What_the_script_sees_of_the_link_is_logged()
+    {
+        var s = Out("GPS:A:20000:40000:0:"); var first = s.F<System.Collections.Generic.List<Sandbox.ModAPI.Ingame.IMyLaserAntenna>>("_llAnt")[0];
+        first.CustomData = "moja notatka"; string route = s.F<string>("_routeText");
+        Func<string[]> log = () => first.CustomData.Split('\n');
+        s.Sec(45); Assert.Equal("moja notatka", log()[0]); Assert.Contains(log(), x => x.Contains(" km LACZE | ") && x.Contains("| gra tak | baza mowi |") && x.Contains("| radio 50 m |"));
+        s.Mute = true; s.Sec(30); Assert.Contains(log(), x => x.Contains(" km LACZE | ") && x.Contains("| gra tak | baza milczy |"));
+        s.BaseLaserOn = false; s.Sec(30); Assert.Contains(log(), x => x.Contains(" km BRAK | ") && x.Contains("| gra nie |"));
+        first.CustomData = "moja notatka\n" + string.Join("\n", Enumerable.Range(1, 300).Select(i => "LL stara " + i)); s.Sec(45);
+        Assert.Equal(200, log().Count(x => x.StartsWith("LL "))); Assert.Equal("moja notatka", log()[0]); Assert.Equal(route, s.F<string>("_routeText"));
+    }
+
+    [Theory] [InlineData("")] [InlineData("stop")]
+    public void Flown_by_hand_the_cameras_go_on_looking(string word)
+    {
+        var s = Out("GPS:A:20000:40000:0:"); foreach (var o in s.Eyes.Concat(new[] { s.Eye })) o.V["RaycastDistanceLimit"] = 9000.0;
+        if (word.Length > 0) s.Step(word);
+        s.Rc.V["IsUnderControl"] = true; s.Rc.V["MoveIndicator"] = new Vector3(0, 0, -1); s.Sec(2); Assert.Equal("Idle", s.State);
+        // 30 degrees aside of the nose, on every side, and one straight ahead; it does not fly there.
+        Vector3D nose = World.Matrix(s.Eye).Forward, a = Vector3D.CalculatePerpendicularVector(nose), b = nose.Cross(a);
+        s.Stones.Clear(); s.Stones.Add(new BoundingSphereD(s.W.Pos + nose * 3800, 300));
+        for (int i = 0; i < 8; i++) s.Stones.Add(new BoundingSphereD(s.W.Pos + nose * 3200 + (a * Math.Cos(i * Math.PI / 4) + b * Math.Sin(i * Math.PI / 4)) * 1850, 450));
+        s.W.Vel = Vector3D.Zero; s.Sec(60);
+        for (int i = 0; i < 9; i++) Assert.Contains("GPS:A 700" + i + " asteroida ", s.Rc.Get<string>("CustomData")); Assert.Equal("Idle", s.State);
+        Assert.All(s.Thrusters, t => Assert.Equal(0f, t.Get<float>("ThrustOverridePercentage")));
+        // Let go of, without a word from the player, it waits: no rays for the log after stop.
+        s.Rc.V["IsUnderControl"] = false; s.Sec(5);
+        if (word.Length > 0) { s.Rc.V["CustomData"] = ""; s.Sec(40); Assert.Equal("", s.Rc.Get<string>("CustomData")); }
+    }
+
+    [Fact]
+    public void Flying_by_the_cameras_find_what_lies_aside()
+    {
+        var s = Out("GPS:A:20000:40000:0:"); s.Until(() => s.ToBase > 6000, 200);
+        Vector3D way = Vector3D.Normalize(s.W.Vel), a = Vector3D.CalculatePerpendicularVector(way), b = way.Cross(a), at = s.W.Pos;
+        s.Stones.Clear(); foreach (var d in new[] { a, -a, b, -b }) s.Stones.Add(new BoundingSphereD(at + way * 6000 + d * 2500, 900));
+        s.Sec(60); string log = s.Rc.Get<string>("CustomData");
+        // It flies a bow for its laser, so the nose turns away from one side.
+        Assert.InRange(Enumerable.Range(0, 4).Count(i => log.Contains("GPS:A 700" + i + " ")), 3, 4);
+        // They are not in the way: it goes on as fast as before.
+        Assert.Equal("Patrol", s.State); Assert.True(Vector3D.Dot(s.W.Pos - at, way) > 4500); Assert.True(s.NearestStone > 500);
     }
 
     [Fact]
